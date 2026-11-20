@@ -23,7 +23,7 @@ async function storedTicket(t, status) {
     let guard
     const hooks = new Map()
     const ctx = {
-      tools: { register(definition) { tool = definition }, guard(handler) { guard = handler } },
+      tools: { register(definition) { if (definition.name === 'engineering_ticket') tool = definition }, guard(handler) { guard = handler } },
       on(name, handler) { hooks.set(name, handler) }, effect() {},
       workspaceRegistry: { async archiveSession(id, options) { archived.push({ id, options }) } },
     }

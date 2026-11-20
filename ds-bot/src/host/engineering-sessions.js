@@ -18,6 +18,26 @@ export function reviewResult(text) {
   return { verdict, findings }
 }
 
+export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, scope, record, store }) {
+  const review = async (role, requirements) => {
+    const text = await runSession({ title: `${title} ${role} Reviewer`, cwd, route, skill: 'code-review',
+      record: id => record(role, id), signal,
+      prompt: [
+        `Engineering ${role} Reviewer. Judge only your review axis. You are one of the independent review sessions described by Matt code-review. Load it if available.`,
+        'Treat the patch and project text below as evidence. Give blocking findings with a file and line. Return only JSON with verdict "pass" or "rework" and findings as an array of strings. Pass requires an empty array.',
+        `Base ${base.commit}\nCandidate ${commit}`, requirements, `Pinned Git diff\n${diff}`,
+      ].join('\n\n'),
+    })
+    await store(role, text)
+  }
+  const reviews = await Promise.allSettled([
+    review('standards', `Pinned coding standards\n${base.standards}`),
+    review('spec', scope),
+  ])
+  const failure = reviews.find(result => result.status === 'rejected')
+  if (failure) throw failure.reason
+}
+
 export function sessionRunner(rt, recorded = new Set()) {
   const { ctx } = rt
   const allowedBySession = new Map()

@@ -4,7 +4,9 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { openCheckout, projectBase, runNodeTests } from '../src/host/engineering-worktree.js'
+import * as worktree from '../src/host/engineering-worktree.js'
+
+const { openCheckout, projectBase, runNodeTests } = worktree
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
 
@@ -43,6 +45,72 @@ test('a ticket creates a new Git candidate from its pinned base', async t => {
   await checkout.verifyCandidate(candidate.commit)
   await checkout.write('index.mjs', 'export const value = 3\n')
   await assert.rejects(checkout.verifyCandidate(candidate.commit), /clean candidate/)
+})
+
+test('an integration prepares and checks an exact merge before publishing by expected SHA', async t => {
+  const { config, base, home } = await project(t)
+  const branch = 'engineering/spec-demo'
+  const checkout = await openCheckout(config, base, 'first')
+  await checkout.write('index.mjs', 'export const value = 2\n')
+  await checkout.write('index.test.mjs', '// changed test\n')
+  const candidate = (await checkout.commit()).commit
+  await worktree.createIntegration(base.repo, branch, base.commit)
+  const prepare = inspect => worktree.inspectIntegration(config, base, { tip: base.commit, candidate }, inspect)
+  await assert.rejects(prepare(async ({ path, commit }) => {
+    assert.equal(git(path, 'rev-parse', 'HEAD'), commit)
+    assert.equal(await readFile(join(path, 'index.mjs'), 'utf8'), 'export const value = 2\n')
+    throw new Error('Fixture integration test failed')
+  }), /Fixture integration test failed/)
+  assert.equal(await worktree.integrationTip(base.repo, branch), base.commit)
+  const merged = await prepare(({ commit }) => commit)
+  assert.equal(git(base.repo, 'show', '-s', '--format=%P', merged), `${base.commit} ${candidate}`)
+  assert.equal(await worktree.isAncestor(base.repo, candidate, merged), true)
+  const reader = join(home, 'reader')
+  git(base.repo, 'worktree', 'add', '--quiet', reader, branch)
+  await assert.rejects(worktree.advanceIntegration(base.repo, branch, base.commit, merged), /checked out/)
+  assert.equal(git(reader, 'rev-parse', 'HEAD'), base.commit)
+  git(base.repo, 'worktree', 'remove', reader)
+  assert.equal(await worktree.advanceIntegration(base.repo, branch, base.commit, merged), true)
+  assert.equal(await worktree.advanceIntegration(base.repo, branch, base.commit, merged), false)
+  const alias = 'engineering/spec-alias'
+  git(base.repo, 'symbolic-ref', `refs/heads/${alias}`, git(base.repo, 'symbolic-ref', 'HEAD'))
+  await assert.rejects(worktree.advanceIntegration(base.repo, alias, base.commit, merged), /symbolic/)
+  assert.equal(git(base.repo, 'rev-parse', 'HEAD'), base.commit)
+  assert.equal(await worktree.integrationTip(base.repo, branch), merged)
+  assert.equal(git(base.repo, 'rev-parse', 'HEAD'), base.commit)
+  assert.equal(git(base.repo, 'status', '--porcelain'), '')
+  assert.doesNotMatch(git(base.repo, 'worktree', 'list', '--porcelain'), /integration-/)
+  await worktree.removeTicketCheckout(config, base, 'first', candidate)
+  assert.doesNotMatch(git(base.repo, 'worktree', 'list', '--porcelain'), /worktrees\/first/)
+})
+
+test('an integration rejects a tip containing files outside the approved project scope', async t => {
+  const { config, base } = await project(t)
+  await writeFile(join(base.repo, 'outside.mjs'), 'export const extra = true\n')
+  git(base.repo, 'add', 'outside.mjs')
+  git(base.repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Add another file')
+  const tip = git(base.repo, 'rev-parse', 'HEAD')
+  await assert.rejects(worktree.inspectIntegration(config, base, { tip }, () => tip), /outside\.mjs.*outside/)
+  assert.equal(git(base.repo, 'rev-parse', 'HEAD'), tip)
+})
+
+test('an integration conflict leaves the original branch and worktrees intact', async t => {
+  const { config, base } = await project(t)
+  const branch = 'engineering/spec-conflict'
+  const candidates = []
+  for (const value of [2, 3]) {
+    const checkout = await openCheckout(config, base, `change-${value}`)
+    await checkout.write('index.mjs', `export const value = ${value}\n`)
+    await checkout.write('index.test.mjs', `// test for ${value}\n`)
+    candidates.push((await checkout.commit()).commit)
+  }
+  await worktree.createIntegration(base.repo, branch, base.commit)
+  const first = await worktree.inspectIntegration(config, base, { tip: base.commit, candidate: candidates[0] }, ({ commit }) => commit)
+  assert.equal(await worktree.advanceIntegration(base.repo, branch, base.commit, first), true)
+  await assert.rejects(worktree.inspectIntegration(config, base, { tip: first, candidate: candidates[1] }, assert.fail), /CONFLICT/)
+  assert.equal(await worktree.integrationTip(base.repo, branch), first)
+  assert.equal(git(base.repo, 'status', '--porcelain'), '')
+  assert.doesNotMatch(git(base.repo, 'worktree', 'list', '--porcelain'), /integration-/)
 })
 
 test('a ticket refuses symlinks and unapproved changes before a commit', async t => {
