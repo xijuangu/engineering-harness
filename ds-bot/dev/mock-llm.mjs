@@ -59,6 +59,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { engineeringReply } from './engineering-mock.mjs'
 
 const PORT = Number(process.env.MOCK_PORT ?? 8765)
 const LOG = process.env.MOCK_LOG ?? fileURLToPath(new URL('../../.dsh-test/mock.jsonl', import.meta.url))
@@ -186,6 +187,11 @@ function decide(body) {
     if (mode === '总截断' || (mode === '截断一次' && !retried)) return Object.assign([text(note(sections.slice(0, 3)))], { stop: 'max_tokens' })
     if (mode === '总缺节' || (mode === '缺节一次' && !retried)) return [text(note(sections.filter(([name]) => name !== 'Next step' && name !== 'Decisions')))]
     return [text(note(sections))]
+  }
+
+  if (process.env.MOCK_ENGINEERING === '1') {
+    const engineering = engineeringReply(messages, tools)
+    if (engineering !== undefined) return engineering
   }
 
   // A stopped call's result can share a message with the next group turn, which wins.
