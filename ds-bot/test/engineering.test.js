@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { install } from '../src/host/engineering.js'
-import { reviewResult } from '../src/host/engineering-sessions.js'
+import { reviewResult, sessionRunner } from '../src/host/engineering-sessions.js'
 
 test('engineering intake is opt-in and available only in a Main Bot own chat', async () => {
   const registrations = new Map()
@@ -37,4 +37,35 @@ test('each review must give a structured, unambiguous verdict', () => {
   assert.throws(() => reviewResult('It looks good.'), /valid review/)
   assert.throws(() => reviewResult('{"verdict":"pass","findings":["Blocking violation"]}'), /valid review/)
   assert.throws(() => reviewResult('{"verdict":"rework","findings":[]}'), /valid review/)
+})
+
+test('a task that cannot be archived cancels the turn and keeps its tool guard closed', async () => {
+  let guard
+  let cancelled
+  const ctx = {
+    on() { return () => {} },
+    tools: { get() {} },
+    sessionController: {
+      async create() { return { sessionId: 'task' } },
+      async prompt() {},
+      async wait() { return { reason: 'timeout' } },
+      async cancel({ sessionId }) { cancelled = sessionId },
+    },
+    sessionTitle: { async rename() {} },
+    workspaceRegistry: { async archiveSession() { throw new Error('archive failed') } },
+  }
+  const agent = {
+    session: { header: { cwd: '/ticket' } },
+    ctx: { tools: {
+      restrict() { return () => {} },
+      guard(handler) { guard = handler; return () => { guard = undefined } },
+      register() { return () => {} },
+    } },
+  }
+  const run = sessionRunner({ ctx, resolveAgent: async () => agent, selectSessionModel: async () => {} })
+  await assert.rejects(run({ title: 'Case', cwd: '/ticket', route: {}, prompt: 'Perform the case',
+    tools: [{ name: 'ticket_file' }], record: async () => {}, signal: new AbortController().signal }), /archive failed/)
+  assert.equal(cancelled, 'task')
+  assert.match(guard?.({ name: 'ticket_file' }) ?? '', /unavailable/)
+  assert.match(guard?.({ name: 'bash' }) ?? '', /unavailable/)
 })

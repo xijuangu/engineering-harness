@@ -30,6 +30,10 @@ export function sessionRunner(rt) {
     signal.throwIfAborted()
     const { sessionId } = await ctx.sessionController.create({ cwd, agentPreset: 'standard' })
     const disposers = []
+    let stopObserving
+    let allowed
+    let answer
+    let failure
     try {
       await record(sessionId)
       signal.throwIfAborted()
@@ -38,7 +42,7 @@ export function sessionRunner(rt) {
       await ctx.sessionTitle.rename(agent.session, title)
       await rt.selectSessionModel(sessionId, route)
       const hasSkill = ctx.tools.get('skill', agent) !== undefined
-      const allowed = new Set(tools.map(tool => tool.name))
+      allowed = new Set(tools.map(tool => tool.name))
       if (hasSkill) allowed.add('skill')
       allowedBySession.set(sessionId, allowed)
       try {
@@ -54,9 +58,9 @@ export function sessionRunner(rt) {
       }))
       for (const definition of tools) disposers.push(agent.ctx.tools.register(definition))
       let reason
-      disposers.push(ctx.on('session/event', (session, event) => {
+      stopObserving = ctx.on('session/event', (session, event) => {
         if (session.id === sessionId && event.type === 'turn/end') reason = event.data.reason
-      }))
+      })
 
       await ctx.sessionController.prompt({ requestId: randomUUID(), sessionId, mode: 'queue',
         content: [{ type: 'text', text: prompt }] }, signal)
@@ -65,14 +69,23 @@ export function sessionRunner(rt) {
         throw new Error(`${title} did not complete (${reason?.kind ?? result.reason}).`)
       }
       await ctx.sessions.flush(agent.session)
-      return result.output.records.map(record => textOf(record.event?.data?.message?.content)).find(Boolean) ?? ''
-    } finally {
-      try {
-        await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true })
-      } finally {
-        for (const dispose of disposers.reverse()) dispose?.()
-        allowedBySession.delete(sessionId)
-      }
+      answer = result.output.records.map(record => textOf(record.event?.data?.message?.content)).find(Boolean) ?? ''
+    } catch (error) {
+      failure = error
     }
+    // A failed archive leaves a live Session, so revoke tools before attempting it.
+    allowed?.clear()
+    stopObserving?.()
+    try {
+      await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true })
+    } catch (error) {
+      await ctx.sessionController.cancel({ sessionId }).catch(() => {})
+      if (failure) throw new AggregateError([failure, error], `${failure.message} Archiving also failed: ${error.message}`)
+      throw error
+    }
+    for (const dispose of disposers.reverse()) dispose?.()
+    allowedBySession.delete(sessionId)
+    if (failure) throw failure
+    return answer
   }
 }
