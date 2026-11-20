@@ -1,4 +1,5 @@
-import { afterTests, dialogue, example, firstSource, fixedSource, interrupted, navigation, navigationSkills } from './engineering-fixture.mjs'
+import { afterTests, dialogue, example, firstSource, fixedSource, interrupted, navigation, navigationSkills, projectNavigation } from './engineering-fixture.mjs'
+import { batchCommands, specReply } from './engineering-spec-fixture.mjs'
 
 const blocks = message => Array.isArray(message?.content) ? message.content : []
 const textOf = content => typeof content === 'string' ? content : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n')
@@ -6,7 +7,9 @@ const say = text => [{ type: 'text', text }]
 const use = (name, input = {}) => [{ type: 'tool_use', name, input }]
 const file = (action, path, content) => use('ticket_file', { action, file: path, ...(content === undefined ? {} : { content }) })
 const navigationMessages = [navigation.ask, navigation.correct, navigation.confirm]
-const mainMessages = [...navigationMessages, ...Object.values(dialogue).flatMap(message => [message, message.replace(example.id, interrupted.id)])]
+const projectMessages = [projectNavigation.ask, projectNavigation.confirm]
+const mainMessages = [...navigationMessages, ...projectMessages, ...Object.values(batchCommands),
+  ...Object.values(dialogue).flatMap(message => [message, message.replace(example.id, interrupted.id)])]
 
 export function engineeringReply(messages, tools, system) {
   const last = messages.at(-1)
@@ -17,7 +20,8 @@ export function engineeringReply(messages, tools, system) {
   const previousTool = result === undefined ? undefined : messages.flatMap(blocks).find(block => block.type === 'tool_use' && block.id === result.tool_use_id)
   const response = textOf(result?.content)
   const user = messages.findLast(message => message.role === 'user' && !blocks(message).some(block => block.type === 'tool_result'))
-  const request = fresh ?? textOf(user?.content)
+  const userText = textOf(user?.content)
+  const request = fresh ?? mainMessages.find(message => userText.includes(message)) ?? userText
   const currentInput = messages.slice(messages.findLastIndex(message => message.role === 'assistant') + 1)
     .map(message => textOf(message.content)).join('\n')
   const probe = /(?:^|\n)(?:\/[a-z-]+ )?Engineering skill check: ([a-z-]+)/.exec(currentInput)?.[1]
@@ -60,6 +64,26 @@ export function engineeringReply(messages, tools, system) {
         : say('已记录规格确认。下一步拆票，因为验收行为已经确定。')
     }
   }
+
+  if (projectMessages.includes(request)) {
+    if (!previousTool) return use('engineering_ticket', { action: 'overview' })
+    if (result.is_error) return say(`Navigation tool failed: ${response}`)
+    if (previousTool.name === 'engineering_ticket') {
+      return use('read', { file_path: `${JSON.parse(response).tracker}/main-scenarios/notes.md` })
+    }
+    if (response.includes('待整理规格')) return say('澄清已确认。下一步整理待确认的 Spec，因为拆票和评审需要可核对的验收条件。')
+    if (response.includes('单个可测试行为')) return say('下一步整理成一张可验收的 Ticket。目标是格式化输出，完成时用现有用例和新增断言核对。')
+    if (response.includes('没有可靠复现')) return say('下一步建立可重复的诊断反馈。先让故障稳定复现，再用同一个用例证明修复。')
+    if (response.includes('是否兼容已有下游')) return say('下一步解决旧代号兼容的决策。这个决定会改变范围和验收，之后再固化 Spec。')
+    const blocker = /当前阻塞：([^。\n]+)/.exec(response)?.[1]
+    const status = messages.flatMap(blocks).findLast(block => block.type === 'tool_result' && textOf(block.content).includes('"tickets"'))
+    const delivered = status && JSON.parse(textOf(status.content)).tickets.some(ticket => ticket.status === 'delivered')
+    if (blocker && delivered) return say(`已有 Ticket 交付。项目下一步处理${blocker}，完成后才能推进里程碑。`)
+    return say('Navigation tool failed: project evidence is incomplete.')
+  }
+
+  const batch = specReply({ request, previousTool, response, error: result?.is_error })
+  if (batch !== undefined) return batch
 
   if (request.startsWith('Engineering Implementer.')) {
     if (!previousTool) {

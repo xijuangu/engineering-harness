@@ -59,6 +59,17 @@ export const navigationSkills = {
   callable: ['diagnosing-bugs', 'prototype'],
 }
 
+export const projectNavigation = {
+  ask: '要把这件事做完，怎么走？',
+  confirm: '我确认这份澄清记录里的需求和决策。',
+  notes: '# 澄清记录\n已确认输出大写项目代号。工作跨多个会话，待整理规格。\n',
+  small: '# 小改动\n单个可测试行为：修正已有格式化输出的大小写。\n',
+  bug: '# 故障记录\n偶发编号格式异常。目前没有可靠复现。\n',
+  decision: '# 决策地图\n待决：是否兼容已有下游保存的旧代号。\n',
+  blocked: '# 项目里程碑\n当前阻塞：旧代号迁移策略。\n',
+  afterHandoff: '# 项目里程碑\n当前阻塞：发布环境确认。\n',
+}
+
 export const dialogue = {
   propose: '工程样例：我想规范工单编号的项目代号。',
   clarify: '范围确认：字母项目代号统一大写，正整数规则保持。用公共函数测试。',

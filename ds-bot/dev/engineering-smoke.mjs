@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { modelsFor } from '../src/client/agent-routes.js'
-import { beforeSource, beforeTests, dialogue, example, fixedSource, interrupted, navigation, navigationSkills, sampleStandards } from './engineering-fixture.mjs'
+import { beforeSource, beforeTests, dialogue, example, fixedSource, interrupted, navigation, navigationSkills, projectNavigation, sampleStandards } from './engineering-fixture.mjs'
+import { batchCommands, specFiles, specSources, specTests } from './engineering-spec-fixture.mjs'
 
 const [skillsArg, evidenceArg] = process.argv.slice(2)
 if (!skillsArg) throw new Error('Usage: node dev/engineering-smoke.mjs /path/to/Matt-Skills [new-evidence-directory]')
@@ -21,6 +22,8 @@ const repo = join(sandbox, 'fixture')
 const mockLog = join(home, 'model.jsonl')
 const evidence = join(home, 'bot', 'engineering', example.id)
 const interruptionEvidence = join(home, 'bot', 'engineering', interrupted.id)
+const batchEvidence = id => join(home, 'bot', 'engineering', '.specs', id)
+const memberState = id => loadJson(join(home, 'bot', 'engineering', id, 'state.json'))
 const children = []
 
 async function eventually(label, predicate, timeout = 40_000) {
@@ -114,6 +117,7 @@ try {
   await mkdir(repo)
   await writeFile(join(repo, example.source), beforeSource)
   await writeFile(join(repo, example.tests), beforeTests)
+  for (const [name, content] of Object.entries(specFiles)) await writeFile(join(repo, name), content)
   const companionTest = 'issue-number.test.mjs'
   await writeFile(join(repo, companionTest), `import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -148,7 +152,7 @@ test('supports valid issue numbers', () => {
   }))
   const overlay = join(home, 'engineering.patch.yml')
   await writeFile(overlay, JSON.stringify([{ id: 'bot', config: { engineering: {
-    repo, worktrees: join(sandbox, 'worktrees'), sourceFiles: [example.source], testFiles: [example.tests, companionTest],
+    repo, worktrees: join(sandbox, 'worktrees'), sourceFiles: [example.source, ...specSources], testFiles: [example.tests, companionTest, ...specTests],
   } } }]))
   const mock = await start([join(plugin, 'dev/mock-llm.mjs')], {
     MOCK_PORT: '0', MOCK_DELAY_MS: '170', MOCK_LOG: mockLog, MOCK_ENGINEERING: '1',
@@ -208,6 +212,24 @@ test('supports valid issue numbers', () => {
   }
   console.log('PASS Main loaded the pinned workflow guide and all six phase-three Skills through their allowed entry points')
 
+  const projectFolder = join(repo, '.scratch', 'main-scenarios')
+  const projectNotes = join(projectFolder, 'notes.md')
+  await mkdir(projectFolder, { recursive: true })
+  await writeFile(projectNotes, projectNavigation.notes)
+  await send(projectNavigation.confirm)
+  await reply(/澄清已确认。下一步整理待确认的 Spec/)
+  for (const [notes, expected] of [
+    [projectNavigation.small, /下一步整理成一张可验收的 Ticket/],
+    [projectNavigation.bug, /下一步建立可重复的诊断反馈/],
+    [projectNavigation.decision, /下一步解决旧代号兼容的决策/],
+  ]) {
+    await writeFile(projectNotes, notes)
+    await send(projectNavigation.ask)
+    await reply(expected)
+  }
+  assert.deepEqual(await attempts(), [])
+  console.log('PASS Main proposed the next step after Grill and took three distinct paths from the same question')
+
   await send(example.privateContext)
   await send(dialogue.propose)
   await reply(/验收可以从 formatIssueCode/)
@@ -261,6 +283,18 @@ test('supports valid issue numbers', () => {
   }
   console.log('PASS fresh rework and two isolated, read-only review Sessions over one pinned Git diff')
 
+  await writeFile(projectNotes, projectNavigation.blocked)
+  await send(projectNavigation.ask)
+  await reply(/已有 Ticket 交付。项目下一步处理旧代号迁移策略/)
+  const oldPart = (await chat()).sessionId
+  await api('bot-new-part', { botId: main })
+  await eventually('Main advanced to a fresh part', async () => (await chat()).sessionId !== oldPart)
+  await writeFile(projectNotes, projectNavigation.afterHandoff)
+  await send(projectNavigation.ask)
+  await reply(/已有 Ticket 交付。项目下一步处理发布环境确认/)
+  assert.equal((await loadJson(join(home, 'bot/state.json'))).mainBotIds[0], main)
+  console.log('PASS Main distinguished Ticket delivery from a blocked project and reread changed evidence after handoff')
+
   const previousSession = (await chat()).sessionId
   await stop(web.child)
   web = await boot()
@@ -304,6 +338,93 @@ test('supports valid issue numbers', () => {
   assert.notEqual(recovered.sessions.implementer, abandoned.sessions.implementer)
   console.log('PASS running rework was refused and a fresh run delivered after a hard stop')
 
+  const batchPath = id => join(batchEvidence(id), 'state.json')
+  const settled = async (id, status) => {
+    const result = await eventually(`${id} batch to settle`, async () => {
+      const current = await loadJson(batchPath(id)).catch(error => {
+        if (error.code !== 'ENOENT') throw error
+      })
+      return current?.status && current.status !== 'running' && current
+    }, 120_000)
+    assert.equal(result.status, status, JSON.stringify({ error: result.error, failures: result.failures }))
+    return result
+  }
+  await send(batchCommands.invalid)
+  await reply(/Engineering Spec request failed:.*cycle/)
+  await assert.rejects(loadJson(batchPath('cyclic')), { code: 'ENOENT' })
+  await send(batchCommands.happy)
+  let healthy = await settled('parser', 'delivered')
+  await reply(/Engineering Spec parser delivered/)
+  const [project, number, parser] = await Promise.all(['parser-project', 'parser-number', 'parser-parser'].map(memberState))
+  assert.equal(project.attempts[0].base.commit, base)
+  assert.equal(number.attempts[0].base.commit, base)
+  assert.equal(git(repo, 'merge-base', project.attempts[0].candidate, parser.attempts[0].base.commit), project.attempts[0].candidate)
+  assert.equal(git(repo, 'merge-base', number.attempts[0].candidate, parser.attempts[0].base.commit), number.attempts[0].candidate)
+  assert.equal(Object.values(healthy.integrated).length, 3)
+  assert.deepEqual(Object.values(healthy.review.reviews).map(review => review.verdict).sort(), ['pass', 'pass'])
+  assert.equal(new Set(Object.values(healthy.review.sessions)).size, 2)
+  assert.equal(healthy.review.commit, git(repo, 'rev-parse', healthy.branch))
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), base)
+  for (const ticket of [project, number, parser]) {
+    const attempt = ticket.attempts[0]
+    assert.deepEqual(attempt.reviews, {})
+    await assert.rejects(realpath(attempt.worktree), { code: 'ENOENT' })
+  }
+  await send(batchCommands.happy)
+  await reply(/Engineering Spec receipt:.*"id":"parser","status":"delivered"/)
+  assert.equal((await memberState('parser-project')).attempts.length, 1)
+  await send(batchCommands.duplicate)
+  await reply(/Engineering Spec request failed:.*parser-project is already in use/)
+  console.log('PASS Spec admitted two parallel Tickets, held dependencies, and reviewed the final integration SHA')
+
+  await send(batchCommands.failure)
+  const blocked = await settled('recover-parser', 'blocked')
+  await reply(/Engineering Spec recover-parser blocked/)
+  assert.match(blocked.failures['recover-parser-number'].error, /Integration tests failed/)
+  const failed = (await memberState('recover-parser-number')).attempts[0]
+  assert.deepEqual(failed.checks, { baseline: 0, red: 1, green: 0 })
+  await assert.rejects(memberState('recover-parser-parser'), { code: 'ENOENT' })
+  assert.equal(git(repo, 'rev-parse', blocked.branch), blocked.integrated['recover-parser-project'].commit)
+  await send(batchCommands.rework)
+  const repaired = await eventually('failed batch to be delivered after rework', async () => {
+    const current = await loadJson(batchPath('recover-parser'))
+    return current.status === 'delivered' && current
+  }, 120_000)
+  await reply(/Engineering Spec recover-parser delivered/)
+  const retried = (await memberState('recover-parser-number')).attempts.at(-1)
+  assert.equal(retried.number, 2)
+  assert.equal(retried.base.commit, blocked.integrated['recover-parser-project'].commit)
+  assert.equal(git(repo, 'merge-base', failed.candidate, repaired.review.commit), failed.base.commit)
+  assert.equal(git(repo, 'rev-parse', repaired.branch), repaired.review.commit)
+  console.log('PASS full integration tests blocked a locally green Ticket and explicit rework delivered')
+
+  // Reproduce the persisted state where Git moved but the final acknowledgement did not reach disk.
+  const verifiedTip = healthy.review.commit
+  await stop(web.child)
+  healthy.pending = healthy.integrated['parser-parser']
+  delete healthy.integrated['parser-parser']
+  delete healthy.review
+  healthy.status = 'running'
+  healthy.stage = 'integration'
+  await writeFile(batchPath('parser'), `${JSON.stringify(healthy, null, 2)}\n`)
+  web = await boot()
+  api = await connect(web.url)
+  await api('state')
+  await send(batchCommands.status)
+  await reply(/Engineering Spec receipt:.*"id":"parser","status":"interrupted"/)
+  const reconciled = await loadJson(batchPath('parser'))
+  assert.equal(reconciled.pending, undefined)
+  assert.equal(reconciled.integrated['parser-parser'].commit, verifiedTip)
+  await send(batchCommands.resume)
+  healthy = await eventually('batch verified after resume', async () => {
+    const current = await loadJson(batchPath('parser'))
+    return current.status === 'delivered' && current
+  }, 120_000)
+  assert.equal(healthy.review.commit, verifiedTip)
+  assert.equal(git(repo, 'rev-parse', healthy.branch), verifiedTip)
+  assert.equal((await memberState('parser-parser')).attempts.length, 1)
+  console.log('PASS restart reconciled the published Git commit and resume did not merge the Ticket twice')
+
   if (output) {
     await mkdir(output)
     for (const name of ['spec.md', 'ticket.md', 'retro.md']) await copyFile(join(evidence, name), join(output, name))
@@ -321,6 +442,28 @@ test('supports valid issue numbers', () => {
     const refs = [git(repo, 'symbolic-ref', 'HEAD'), ...[first, second].map(attempt => `refs/heads/${attempt.branch}`)]
     git(repo, 'bundle', 'create', join(output, 'candidates.bundle'), ...refs)
     git(repo, 'bundle', 'verify', join(output, 'candidates.bundle'))
+    const batchOutput = join(output, 'batches')
+    await mkdir(batchOutput)
+    for (const batch of [healthy, repaired]) {
+      await mkdir(join(batchOutput, batch.id))
+      for (const name of ['integrated-tests.txt', 'integrated.diff', 'standards.md', 'spec.md']) {
+        await copyFile(join(batch.review.evidence, name), join(batchOutput, batch.id, name))
+      }
+    }
+    const failureLog = (await readdir(batchEvidence('recover-parser')))
+      .find(name => name.startsWith('integration-recover-parser-number-1-'))
+    assert.ok(failureLog, 'Expected evidence of the failed integration')
+    await copyFile(join(batchEvidence('recover-parser'), failureLog), join(batchOutput, 'failed-integration.txt'))
+    const batches = [healthy, repaired].map(batch => ({
+      id: batch.id, base: batch.base.commit, branch: batch.branch, commit: batch.review.commit,
+      integrated: batch.integrated, reviews: batch.review.reviews,
+    }))
+    await writeFile(join(batchOutput, 'verification.json'), `${JSON.stringify({ batches, reconciledWithoutNewMerge: true,
+      failedAttempt: { candidate: failed.candidate, branch: failed.branch, checks: failed.checks },
+    }, null, 2)}\n`)
+    const integrationRefs = [git(repo, 'symbolic-ref', 'HEAD'), ...batches.map(batch => `refs/heads/${batch.branch}`), `refs/heads/${failed.branch}`]
+    git(repo, 'bundle', 'create', join(batchOutput, 'candidates.bundle'), ...integrationRefs)
+    git(repo, 'bundle', 'verify', join(batchOutput, 'candidates.bundle'))
     console.log(`Saved the test evidence and verified Git bundle in ${output}`)
   }
 } finally {
