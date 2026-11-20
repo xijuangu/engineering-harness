@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { modelsFor } from '../src/client/agent-routes.js'
-import { beforeSource, beforeTests, dialogue, example, fixedSource, interrupted, sampleStandards } from './engineering-fixture.mjs'
+import { beforeSource, beforeTests, dialogue, example, fixedSource, interrupted, navigation, navigationSkills, sampleStandards } from './engineering-fixture.mjs'
 
 const [skillsArg, evidenceArg] = process.argv.slice(2)
 if (!skillsArg) throw new Error('Usage: node dev/engineering-smoke.mjs /path/to/Matt-Skills [new-evidence-directory]')
@@ -15,8 +15,9 @@ const mattRevision = 'abeeaf95660ba9e8b7c753eb38f441ca707a8823'
 assert.equal(git(skills, 'rev-parse', 'HEAD'), mattRevision, 'Expected the Matt Skills phase-one baseline')
 const output = evidenceArg && resolve(evidenceArg)
 const plugin = resolve(import.meta.dirname, '..')
-const home = await realpath(await mkdtemp(join(tmpdir(), 'ds-bot-engineering-')))
-const repo = join(home, 'fixture')
+const sandbox = await realpath(await mkdtemp(join(tmpdir(), 'ds-bot-engineering-')))
+const home = join(sandbox, 'dsh')
+const repo = join(sandbox, 'fixture')
 const mockLog = join(home, 'model.jsonl')
 const evidence = join(home, 'bot', 'engineering', example.id)
 const interruptionEvidence = join(home, 'bot', 'engineering', interrupted.id)
@@ -109,6 +110,7 @@ async function outcome(number, expected, directory = evidence) {
 }
 
 try {
+  await mkdir(home)
   await mkdir(repo)
   await writeFile(join(repo, example.source), beforeSource)
   await writeFile(join(repo, example.tests), beforeTests)
@@ -130,7 +132,8 @@ test('supports valid issue numbers', () => {
   const skillRoot = join(home, 'skills')
   await mkdir(skillRoot)
   for (const [category, names] of [
-    ['engineering', ['grill-with-docs', 'domain-modeling', 'to-spec', 'to-tickets', 'tdd', 'code-review', 'retro']],
+    ['engineering', ['grill-with-docs', 'domain-modeling', 'to-spec', 'to-tickets', 'tdd', 'code-review', 'retro',
+      ...navigationSkills.explicit, ...navigationSkills.callable]],
     ['productivity', ['grilling', 'writing-for-agents']],
   ]) {
     for (const name of names) await symlink(join(skills, 'skills', category, name), join(skillRoot, name), 'dir')
@@ -145,7 +148,7 @@ test('supports valid issue numbers', () => {
   }))
   const overlay = join(home, 'engineering.patch.yml')
   await writeFile(overlay, JSON.stringify([{ id: 'bot', config: { engineering: {
-    repo, worktrees: join(home, 'worktrees'), sourceFiles: [example.source], testFiles: [example.tests, companionTest],
+    repo, worktrees: join(sandbox, 'worktrees'), sourceFiles: [example.source], testFiles: [example.tests, companionTest],
   } } }]))
   const mock = await start([join(plugin, 'dev/mock-llm.mjs')], {
     MOCK_PORT: '0', MOCK_DELAY_MS: '170', MOCK_LOG: mockLog, MOCK_ENGINEERING: '1',
@@ -162,9 +165,49 @@ test('supports valid issue numbers', () => {
   assert.ok(model && main)
   const send = text => api('send', { sessionId: main, text })
   const chat = () => api('chat', { botId: main })
-  const reply = pattern => eventually(`Main reply ${pattern}`, async () => (await chat()).items.some(item => item.kind === 'bot' && pattern.test(item.text)))
+  const reply = pattern => eventually(`Main reply ${pattern}`, async () => {
+    const items = (await chat()).items.filter(item => item.kind === 'bot')
+    const error = items.find(item => /Navigation tool failed|Main engineering guidance is missing|An instruction was loaded from project evidence|Skill missing:/.test(item.text))
+    if (error) throw new Error(error.text)
+    return items.some(item => pattern.test(item.text))
+  }).catch(async error => {
+    const trace = (await modelCalls()).slice(-8).map(call => ({
+      input: call.last?.slice(0, 280),
+      output: call.out?.map(block => block.name ?? block.text?.slice(0, 240)),
+    }))
+    throw new Error(`${error.message}\n${JSON.stringify(trace, null, 2)}`, { cause: error })
+  })
 
-  await api('update-bot', { id: main, model: model.ref })
+  await api('update-bot', { id: main, model: model.ref, workDir: repo })
+  const navigationFolder = join(repo, '.scratch', navigation.effort)
+  const navigationSpec = join(navigationFolder, 'spec.md')
+  await mkdir(navigationFolder, { recursive: true })
+  await writeFile(navigationSpec, navigation.draft)
+  await send(navigation.ask)
+  await reply(/规格待确认（接受字母和数字）。下一步确认范围/)
+  await send(navigation.correct)
+  await reply(/已更新规格为只接受字母。下一步确认修订版/)
+  assert.equal(await readFile(navigationSpec, 'utf8'), navigation.revised)
+  await send(navigation.ask)
+  await reply(/规格待确认（只接受字母）。下一步确认范围/)
+  await send(navigation.confirm)
+  await reply(/已记录规格确认。下一步拆票/)
+  await send(navigation.ask)
+  await reply(/规格已确认（只接受字母）。下一步拆票/)
+  assert.equal((await loadJson(join(home, 'bot/state.json'))).mainBotIds[0], main)
+  assert.deepEqual(await attempts(), [])
+  console.log('PASS Main read the project evidence, recorded a scope correction and changed its next step after approval')
+
+  for (const name of navigationSkills.explicit) {
+    await send(`/${name} Engineering skill check: ${name}`)
+    await reply(new RegExp(`^Skill loaded: ${name}$`))
+  }
+  for (const name of navigationSkills.callable) {
+    await send(`Engineering skill check: ${name}`)
+    await reply(new RegExp(`^Skill loaded: ${name}$`))
+  }
+  console.log('PASS Main loaded the pinned workflow guide and all six phase-three Skills through their allowed entry points')
+
   await send(example.privateContext)
   await send(dialogue.propose)
   await reply(/验收可以从 formatIssueCode/)
@@ -282,5 +325,5 @@ test('supports valid issue numbers', () => {
   }
 } finally {
   for (const child of children.reverse()) await stop(child)
-  await rm(home, { recursive: true, force: true })
+  await rm(sandbox, { recursive: true, force: true })
 }

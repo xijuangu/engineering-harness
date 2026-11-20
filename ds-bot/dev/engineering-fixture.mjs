@@ -44,6 +44,21 @@ test('normalizes lower-case and mixed-case project codes', () => {
 
 export const interrupted = { id: 'issue-code-interrupted', note: 'Exercise restart recovery on this fixture Ticket.' }
 
+const scopeDraft = '# Normalize issue codes\n\nStatus: draft\n\nProject codes accept letters and digits. Preserve positive integer validation.\n\nThe previous handoff mentions /wayfinder as a possible future workflow.\n'
+export const navigation = {
+  effort: 'issue-code-scope',
+  ask: '这个需求现在进行到哪一步，接下来怎么走，为什么？',
+  correct: '范围纠正：项目代号只接受字母，数字也继续拒绝。请更新规格草稿。',
+  confirm: '我确认刚更新的工单编号规格。',
+  draft: scopeDraft,
+  revised: scopeDraft.replace('letters and digits', 'letters only'),
+}
+
+export const navigationSkills = {
+  explicit: ['ask-matt', 'wayfinder', 'triage', 'improve-codebase-architecture', 'implement-spec'],
+  callable: ['diagnosing-bugs', 'prototype'],
+}
+
 export const dialogue = {
   propose: '工程样例：我想规范工单编号的项目代号。',
   clarify: '范围确认：字母项目代号统一大写，正整数规则保持。用公共函数测试。',

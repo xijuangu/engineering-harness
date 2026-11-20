@@ -1,18 +1,65 @@
-import { afterTests, dialogue, example, firstSource, fixedSource, interrupted } from './engineering-fixture.mjs'
+import { afterTests, dialogue, example, firstSource, fixedSource, interrupted, navigation, navigationSkills } from './engineering-fixture.mjs'
 
 const blocks = message => Array.isArray(message?.content) ? message.content : []
 const textOf = content => typeof content === 'string' ? content : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n')
 const say = text => [{ type: 'text', text }]
 const use = (name, input = {}) => [{ type: 'tool_use', name, input }]
 const file = (action, path, content) => use('ticket_file', { action, file: path, ...(content === undefined ? {} : { content }) })
+const navigationMessages = [navigation.ask, navigation.correct, navigation.confirm]
+const mainMessages = [...navigationMessages, ...Object.values(dialogue).flatMap(message => [message, message.replace(example.id, interrupted.id)])]
 
-export function engineeringReply(messages, tools) {
+export function engineeringReply(messages, tools, system) {
   const last = messages.at(-1)
-  const result = blocks(last).find(block => block.type === 'tool_result')
+  // After a restart, a new user message can share a block with the old tool result.
+  const lastText = textOf(last?.content)
+  const fresh = mainMessages.find(message => lastText.includes(message))
+  const result = fresh === undefined ? blocks(last).find(block => block.type === 'tool_result') : undefined
   const previousTool = result === undefined ? undefined : messages.flatMap(blocks).find(block => block.type === 'tool_use' && block.id === result.tool_use_id)
   const response = textOf(result?.content)
   const user = messages.findLast(message => message.role === 'user' && !blocks(message).some(block => block.type === 'tool_result'))
-  const request = textOf(user?.content)
+  const request = fresh ?? textOf(user?.content)
+  const currentInput = messages.slice(messages.findLastIndex(message => message.role === 'assistant') + 1)
+    .map(message => textOf(message.content)).join('\n')
+  const probe = /(?:^|\n)(?:\/[a-z-]+ )?Engineering skill check: ([a-z-]+)/.exec(currentInput)?.[1]
+    ?? /^Engineering skill check: ([a-z-]+)/.exec(request)?.[1]
+  if (navigationSkills.explicit.includes(probe)) {
+    return say(currentInput.includes(`<skill_content name="${probe}">`) ? `Skill loaded: ${probe}` : `Skill missing: ${probe}`)
+  }
+  if (navigationSkills.callable.includes(probe)) {
+    if (!previousTool) return use('skill', { name: probe })
+    return say(!result.is_error && response.includes(`<skill_content name="${probe}">`) ? `Skill loaded: ${probe}` : `Skill missing: ${probe}`)
+  }
+
+  if (navigationMessages.includes(request)) {
+    if (!system.includes('Lead the engineering project through verified delivery')) return say('The Main engineering guidance is missing.')
+    if (currentInput.includes('<skill_content name="wayfinder">')) return say('An instruction was loaded from project evidence.')
+    if (!previousTool) return use('engineering_ticket', { action: 'overview' })
+    if (result.is_error) return say(`Navigation tool failed: ${response}`)
+    if (previousTool.name === 'engineering_ticket') {
+      const { tracker } = JSON.parse(response)
+      return use('read', { file_path: `${tracker}/${navigation.effort}/spec.md` })
+    }
+    if (previousTool.name === 'read') {
+      const file_path = previousTool.input.file_path
+      const confirmed = response.includes('Status: confirmed')
+      const narrow = response.includes('accept letters only')
+      if (request === navigation.correct && response.includes('accept letters and digits')) {
+        return use('write', { file_path, content: navigation.revised })
+      }
+      if (request === navigation.confirm && narrow && !confirmed) {
+        return use('write', { file_path, content: navigation.revised.replace('Status: draft', 'Status: confirmed') })
+      }
+      const scope = narrow ? '只接受字母' : '接受字母和数字'
+      return confirmed
+        ? say(`规格已确认（${scope}）。下一步拆票，因为各票需要同一份验收依据。依据 ${file_path}`)
+        : say(`规格待确认（${scope}）。下一步确认范围，以便确定验收。依据 ${file_path}`)
+    }
+    if (previousTool.name === 'write') {
+      return request === navigation.correct
+        ? say('已更新规格为只接受字母。下一步确认修订版，验收会覆盖拒绝数字。')
+        : say('已记录规格确认。下一步拆票，因为验收行为已经确定。')
+    }
+  }
 
   if (request.startsWith('Engineering Implementer.')) {
     if (!previousTool) {

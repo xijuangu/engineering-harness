@@ -1,18 +1,20 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { openCheckout, projectBase, runNodeTests } from './engineering-worktree.js'
 import { reviewResult, sessionRunner } from './engineering-sessions.js'
 import { output } from './tools.js'
 
 const MAIN_GUIDANCE = [
-  'Engineering Tickets run in the configured project. Use the user’s Main chat to discuss the desired behavior, constraints, and the public test seam.',
-  'Present a short Spec and a single Ticket with explicit acceptance criteria. Wait for the user to confirm those before using engineering_ticket start.',
-  'An accepted run is asynchronous. You can keep talking with the user and use engineering_ticket status. Report a candidate as delivered only when the tool confirms it.',
-  'If changes are requested, explain the concrete findings and use rework with the latest attempt number when the user authorizes rework.',
-  'After delivery, inspect the reported evidence and use retro to retain a concrete process improvement or follow-up grounded in the run.',
+  'Lead the engineering project through verified delivery in this chat. Work backward from the user’s goal and acceptance criteria to the next decision or result.',
+  'For a project status or next-step question, call engineering_ticket overview. Read the relevant project decisions, local tracker files and current Ticket status before answering. Look up the original confirmation with read_own_chat when the approved scope is unclear.',
+  'Choose the Matt workflow that fits the work. Clarify decisions with grill-with-docs. For a bounded change, use one small Ticket. For an unclear larger effort, use wayfinder to expose decisions and prototype when a decision needs observable behavior. Use triage for incoming raw issues and diagnosing-bugs to establish a reproducible failure. Use architecture review for observed structural friction.',
+  'For work that spans sessions, turn confirmed decisions into a Spec and split it into testable Tickets. Explain the remaining path, dependencies, decisions the user needs to make and what will count as done. Follow the invocation rules of the relevant Skill.',
+  'When a milestone settles, proactively tell the user what is evidenced, the next useful action and why it matters. After a scope correction, check which decisions, Specs or Tickets it affects and use the revised acceptance criteria.',
+  'Before engineering_ticket start, present the short Spec and Ticket with explicit acceptance criteria and wait for the user to confirm them. You can keep talking while a run is active. Report delivery when engineering_ticket status or a verified completion receipt confirms it.',
+  'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. After delivery, ground any Retro improvement in the run evidence.',
 ].join('\n')
 
 const ticketId = /^[a-z0-9][a-z0-9-]{0,39}$/
@@ -86,6 +88,31 @@ export function install(rt) {
       if (error.code === 'ENOENT') return undefined
       throw error
     }
+  }
+
+  async function overview(owner) {
+    const repo = configured.repo
+    if (typeof repo !== 'string' || !isAbsolute(repo)) throw new Error('Engineering requires an absolute project path.')
+    const entries = await readdir(root, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    const tickets = []
+    let unreadable = 0
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !ticketId.test(entry.name)) continue
+      try {
+        const ticket = await find(entry.name)
+        if (ticket?.owner !== owner || ticket.project?.repo !== repo) continue
+        const attempt = ticket.attempts.at(-1)
+        tickets.push({ id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate })
+      } catch {
+        unreadable += 1
+      }
+    }
+    tickets.sort((left, right) => Number(left.status === 'delivered') - Number(right.status === 'delivered') || left.id.localeCompare(right.id))
+    return JSON.stringify({ repo, tracker: join(repo, '.scratch'), tickets: tickets.slice(0, 24),
+      ...(tickets.length > 24 ? { remaining: tickets.length - 24 } : {}), ...(unreadable ? { unreadable } : {}) })
   }
 
   async function save(ticket) {
@@ -304,10 +331,10 @@ export function install(rt) {
   }
 
   ctx.tools.register(defineTool({
-    name: 'engineering_ticket', description: 'Start an approved engineering Ticket, check its status, rework a specific failed attempt, or save its delivery retrospective.',
+    name: 'engineering_ticket', description: 'Read the configured project overview, start an approved Ticket, check one Ticket, rework a specific attempt, or save a delivery retrospective.',
     parameters: {
-      action: { type: 'string', enum: ['start', 'status', 'rework', 'retro'], required: true },
-      id: { type: 'string', required: true, description: 'Stable lowercase Ticket slug' },
+      action: { type: 'string', enum: ['overview', 'start', 'status', 'rework', 'retro'], required: true },
+      id: { type: 'string', description: 'Stable lowercase Ticket slug, required for actions other than overview' },
       spec: textParam('Approved Spec Markdown for start'), ticket: textParam('Approved Ticket Markdown for start'),
       attempt: { type: 'integer', description: 'Current attempt number for rework' },
       text: textParam('Evidence-based retrospective Markdown for retro'),
@@ -316,7 +343,8 @@ export function install(rt) {
       await rt.refresh()
       const owner = ownerOf(exec.agent)
       if (owner === undefined) throw new Error('Only a Main Bot can manage engineering Tickets in its own chat.')
-      if (!ticketId.test(args.id)) throw new Error('Use a lowercase Ticket slug of at most 40 characters.')
+      if (args.action === 'overview') return overview(owner)
+      if (typeof args.id !== 'string' || !ticketId.test(args.id)) throw new Error('Use a lowercase Ticket slug of at most 40 characters.')
       const prior = commands.get(args.id) ?? Promise.resolve()
       const action = prior.catch(() => {}).then(() => handle(args, exec, owner))
       commands.set(args.id, action)

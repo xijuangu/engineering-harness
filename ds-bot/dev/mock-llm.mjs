@@ -190,7 +190,7 @@ function decide(body) {
   }
 
   if (process.env.MOCK_ENGINEERING === '1') {
-    const engineering = engineeringReply(messages, tools)
+    const engineering = engineeringReply(messages, tools, system)
     if (engineering !== undefined) return engineering
   }
 

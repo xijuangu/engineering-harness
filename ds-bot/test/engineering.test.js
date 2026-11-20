@@ -11,7 +11,8 @@ async function storedTicket(t, status) {
   t.after(() => rm(home, { recursive: true, force: true }))
   const directory = join(home, 'engineering', 'case')
   const state = join(directory, 'state.json')
-  const ticket = { id: 'case', owner: 'main', base: { commit: 'base' }, spec: 'Spec', body: 'Ticket', attempts: [
+  const repo = join(home, 'project')
+  const ticket = { id: 'case', owner: 'main', project: { repo }, base: { commit: 'base' }, spec: 'Spec', body: 'Ticket', attempts: [
     { number: 1, runId: 'old-run', status, stage: 'implementation', sessions: { implementer: 'legacy-task' } },
   ] }
   await mkdir(directory, { recursive: true })
@@ -26,14 +27,35 @@ async function storedTicket(t, status) {
       on(name, handler) { hooks.set(name, handler) }, effect() {},
       workspaceRegistry: { async archiveSession(id, options) { archived.push({ id, options }) } },
     }
-    install({ ctx, config: { engineering: configured ? {} : undefined }, home,
+    install({ ctx, config: { engineering: configured ? { repo } : undefined }, home,
       chatOwners: new Map([['chat', 'main']]), isMain: id => id === 'main',
       refresh: async () => {}, readOnly: () => readOnly ? 'Another Host owns this Bot home.' : undefined, ownsHomeLock: () => !readOnly,
       warn: assert.fail })
-    return { guard, hooks, call: (action, args) => tool.execute({ action, id: 'case', ...args }, { agent: { id: 'chat' } }) }
+    return { guard, hooks, call: (action, args) => tool.execute({ action, ...(action === 'overview' ? {} : { id: 'case' }), ...args }, { agent: { id: 'chat' } }) }
   }
-  return { open, archived, read: async () => JSON.parse(await readFile(state, 'utf8')) }
+  async function put(overrides) {
+    const target = join(home, 'engineering', overrides.id)
+    await mkdir(target, { recursive: true })
+    await writeFile(join(target, 'state.json'), JSON.stringify({ ...ticket, ...overrides }))
+  }
+  return { open, archived, repo, put, read: async () => JSON.parse(await readFile(state, 'utf8')) }
 }
+
+test('project overview reads fresh Ticket summaries for this Main and configured repository', async t => {
+  const { open, repo, put, archived, read } = await storedTicket(t, 'running')
+  const { call } = open({ readOnly: true })
+  await put({ id: 'other-main', owner: 'another-main' })
+  await put({ id: 'other-project', project: { repo: join(repo, 'other') } })
+  const snapshot = JSON.parse(await call('overview'))
+  assert.equal(snapshot.repo, repo)
+  assert.equal(snapshot.tracker, join(repo, '.scratch'))
+  assert.deepEqual(snapshot.tickets, [{ id: 'case', attempt: 1, status: 'running', stage: 'implementation' }])
+  assert.deepEqual(archived, [])
+  assert.equal((await read()).attempts[0].status, 'running')
+  await put({ id: 'case', attempts: [{ number: 1, status: 'rework', stage: 'review', candidate: 'candidate' }] })
+  assert.deepEqual(JSON.parse(await call('overview')).tickets,
+    [{ id: 'case', attempt: 1, status: 'rework', stage: 'review', candidate: 'candidate' }])
+})
 
 test('rework refuses missing and stale attempt numbers explicitly', async t => {
   const { open, read } = await storedTicket(t, 'rework')
@@ -71,12 +93,14 @@ test('stored engineering task sessions stay closed after a Host restart', async 
 
 test('engineering intake is opt-in and available only in a Main Bot own chat', async () => {
   const registrations = new Map()
+  let section
   const ctx = {
     tools: {
       register(definition, options) { registrations.set(definition.name, { definition, options }); return () => {} },
       guard() {},
     },
     on() {},
+    systemPrompt: { section(options) { section = options } },
     effect(installEffect) { installEffect() },
   }
   const runtime = {
@@ -93,6 +117,13 @@ test('engineering intake is opt-in and available only in a Main Bot own chat', a
   assert.equal(await options.when({ agent: { id: 'worker' } }), false)
   assert.equal(await options.when({ agent: { id: 'main-in-a-group' } }), false)
   await assert.rejects(definition.execute({ action: 'status', id: 'case' }, { agent: { id: 'worker' } }), /Main Bot/)
+  await assert.rejects(definition.execute({ action: 'overview' }, { agent: { id: 'worker' } }), /Main Bot/)
+  await assert.rejects(definition.execute({ action: 'status' }, { agent: { id: 'current-main' } }), /Ticket slug/)
+  assert.equal(section.text({ agent: { id: 'worker' } }), '')
+  const guidance = section.text({ agent: { id: 'current-main' } })
+  assert.match(guidance, /engineering_ticket overview/)
+  assert.match(guidance, /scope correction/)
+  assert.match(guidance, /When a milestone settles/)
 })
 
 test('each review must give a structured, unambiguous verdict', () => {
