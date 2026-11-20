@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { modelsFor } from '../src/client/agent-routes.js'
-import { beforeSource, beforeTests, dialogue, example, fixedSource, sampleStandards } from './engineering-fixture.mjs'
+import { beforeSource, beforeTests, dialogue, example, fixedSource, interrupted, sampleStandards } from './engineering-fixture.mjs'
 
 const [skillsArg, evidenceArg] = process.argv.slice(2)
 if (!skillsArg) throw new Error('Usage: node dev/engineering-smoke.mjs /path/to/Matt-Skills [new-evidence-directory]')
@@ -19,6 +19,7 @@ const home = await realpath(await mkdtemp(join(tmpdir(), 'ds-bot-engineering-'))
 const repo = join(home, 'fixture')
 const mockLog = join(home, 'model.jsonl')
 const evidence = join(home, 'bot', 'engineering', example.id)
+const interruptionEvidence = join(home, 'bot', 'engineering', interrupted.id)
 const children = []
 
 async function eventually(label, predicate, timeout = 40_000) {
@@ -82,22 +83,22 @@ async function connect(url) {
 }
 
 const loadJson = async path => JSON.parse(await readFile(path, 'utf8'))
-async function attempts() {
-  try { return (await loadJson(join(evidence, 'state.json'))).attempts } catch (error) {
+const modelCalls = async () => (await readFile(mockLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+async function attempts(directory = evidence) {
+  try { return (await loadJson(join(directory, 'state.json'))).attempts } catch (error) {
     if (error.code !== 'ENOENT') throw error
     return []
   }
 }
 
-async function outcome(number, expected) {
+async function outcome(number, expected, directory = evidence) {
   const attempt = await eventually(`attempt ${number} to settle`, async () => {
-    const found = (await attempts())[number - 1]
+    const found = (await attempts(directory))[number - 1]
     return found && found.status !== 'running' && found
   }, 120_000)
   if (attempt.status !== expected) {
-    const reply = await readFile(join(evidence, `attempt-${number}`, 'implementer.md'), 'utf8').catch(() => '')
-    const trace = (await readFile(mockLog, 'utf8')).trim().split('\n').slice(-14).map(line => {
-      const call = JSON.parse(line)
+    const reply = await readFile(join(directory, `attempt-${number}`, 'implementer.md'), 'utf8').catch(() => '')
+    const trace = (await modelCalls()).slice(-14).map(call => {
       return { last: call.last?.slice(0, 130), taskTools: call.last?.startsWith('Engineering ') ? call.toolNames : undefined,
         out: call.out?.map(block => block.name ?? block.text?.slice(0, 100)) }
     })
@@ -111,6 +112,15 @@ try {
   await mkdir(repo)
   await writeFile(join(repo, example.source), beforeSource)
   await writeFile(join(repo, example.tests), beforeTests)
+  const companionTest = 'issue-number.test.mjs'
+  await writeFile(join(repo, companionTest), `import assert from 'node:assert/strict'
+import test from 'node:test'
+import { formatIssueCode } from './${example.source}'
+
+test('supports valid issue numbers', () => {
+  assert.equal(formatIssueCode('SRE', 42), 'SRE-42')
+})
+`)
   await writeFile(join(repo, 'CODING_STANDARDS.md'), sampleStandards)
   git(repo, 'init', '-q')
   git(repo, 'add', '.')
@@ -135,7 +145,7 @@ try {
   }))
   const overlay = join(home, 'engineering.patch.yml')
   await writeFile(overlay, JSON.stringify([{ id: 'bot', config: { engineering: {
-    repo, worktrees: join(home, 'worktrees'), sourceFiles: [example.source], testFiles: [example.tests],
+    repo, worktrees: join(home, 'worktrees'), sourceFiles: [example.source], testFiles: [example.tests, companionTest],
   } } }]))
   const mock = await start([join(plugin, 'dev/mock-llm.mjs')], {
     MOCK_PORT: '0', MOCK_DELAY_MS: '170', MOCK_LOG: mockLog, MOCK_ENGINEERING: '1',
@@ -173,6 +183,8 @@ try {
   console.log('PASS real baseline, assertion red and green; independent Standards Review requested changes')
 
   await send(dialogue.start)
+  await reply(/Engineering ticket receipt:.*"attempt":1,"status":"rework"/)
+  assert.equal((await attempts()).length, 1)
   await send(dialogue.rework)
   const second = await outcome(2, 'delivered')
   await reply(/Engineering ticket issue-code delivered/)
@@ -186,7 +198,10 @@ try {
   assert.equal(`${git(repo, 'show', `${second.candidate}:${example.source}`)}\n`, fixedSource)
   assert.equal(await readFile(join(repo, example.source), 'utf8'), beforeSource)
 
-  const calls = (await readFile(mockLog, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+  for (const name of ['baseline', 'red', 'green']) {
+    assert.match(await readFile(join(evidence, 'attempt-2', `${name}.txt`), 'utf8'), /^ok 1 - supports valid issue numbers$/m)
+  }
+  const calls = await modelCalls()
   const taskCalls = calls.filter(call => /Engineering (Implementer|(?:standards|spec) Reviewer)\./.test(call.last))
   assert.equal(taskCalls.length, 6)
   assert.ok(taskCalls.every(call => !call.watchHit), 'A worker or reviewer received Main-only context')
@@ -217,6 +232,35 @@ try {
   assert.equal((await attempts()).length, 2)
   console.log('PASS process restart retained Main, delivery evidence and Retro')
 
+  const recoveryMessage = name => dialogue[name].replace(example.id, interrupted.id)
+  await send(recoveryMessage('start'))
+  await reply(/Engineering ticket receipt:.*"id":"issue-code-interrupted","attempt":1,"status":"running"/)
+  const abandoned = await eventually('the live Implementer in the interruption fixture', async () => {
+    const [attempt] = await attempts(interruptionEvidence)
+    const invoked = (await modelCalls()).some(call => call.last?.startsWith('Engineering Implementer.') && call.last.includes(interrupted.note))
+    return invoked && attempt?.status === 'running' && attempt.sessions.implementer && attempt
+  })
+  await send(recoveryMessage('rework'))
+  await reply(/Engineering request failed:.*Attempt 1 is still running/)
+  assert.equal((await attempts(interruptionEvidence)).length, 1)
+  web.child.kill('SIGKILL')
+  await eventually('hard stop of the test Host', () => exited(web.child))
+  assert.equal((await attempts(interruptionEvidence))[0].status, 'running')
+
+  web = await boot()
+  api = await connect(web.url)
+  await api('state')
+  assert.equal((await chat()).sessionId, previousSession)
+  await send(recoveryMessage('status'))
+  await reply(/Engineering ticket receipt:.*"id":"issue-code-interrupted","attempt":1,"status":"interrupted"/)
+  assert.equal((await attempts(interruptionEvidence))[0].status, 'interrupted')
+  await send(recoveryMessage('rework'))
+  const recovered = await outcome(2, 'delivered', interruptionEvidence)
+  await reply(/Engineering ticket issue-code-interrupted delivered/)
+  assert.notEqual(recovered.worktree, abandoned.worktree)
+  assert.notEqual(recovered.sessions.implementer, abandoned.sessions.implementer)
+  console.log('PASS running rework was refused and a fresh run delivered after a hard stop')
+
   if (output) {
     await mkdir(output)
     for (const name of ['spec.md', 'ticket.md', 'retro.md']) await copyFile(join(evidence, name), join(output, name))
@@ -231,7 +275,8 @@ try {
       base, ticket: example.id, mainStableAfterRestart: true, isolatedTaskSessions: sessions.length,
       attempts: [first, second].map(({ number, candidate, branch, checks, reviews, status }) => ({ number, candidate, branch, checks, reviews, status })) }
     await writeFile(join(output, 'verification.json'), `${JSON.stringify(result, null, 2)}\n`)
-    git(repo, 'bundle', 'create', join(output, 'candidates.bundle'), '--branches')
+    const refs = [git(repo, 'symbolic-ref', 'HEAD'), ...[first, second].map(attempt => `refs/heads/${attempt.branch}`)]
+    git(repo, 'bundle', 'create', join(output, 'candidates.bundle'), ...refs)
     git(repo, 'bundle', 'verify', join(output, 'candidates.bundle'))
     console.log(`Saved the test evidence and verified Git bundle in ${output}`)
   }

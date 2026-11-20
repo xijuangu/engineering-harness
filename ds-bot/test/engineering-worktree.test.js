@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { openCheckout, projectBase } from '../src/host/engineering-worktree.js'
+import { openCheckout, projectBase, runNodeTests } from '../src/host/engineering-worktree.js'
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
 
@@ -59,3 +59,58 @@ test('a ticket refuses symlinks and unapproved changes before a commit', async t
   await assert.rejects(checkout.commit(), /unexpected\.mjs/)
   assert.equal(git(checkout.path, 'rev-parse', 'HEAD'), base.commit)
 })
+
+test('a Ticket requires pinned coding standards in a regular Git file', async t => {
+  const { config, base } = await project(t)
+  const standards = join(config.repo, 'CODING_STANDARDS.md')
+  await rm(standards)
+  await symlink('index.mjs', standards)
+  git(config.repo, 'add', 'CODING_STANDARDS.md')
+  git(config.repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Use a linked file')
+  await assert.rejects(projectBase(config), /CODING_STANDARDS\.md must be a regular/)
+  const savedBase = { ...base, commit: git(config.repo, 'rev-parse', 'HEAD'), standards: 'index.mjs' }
+  await assert.rejects(openCheckout(config, savedBase, 'saved-ticket'), /CODING_STANDARDS\.md must be a regular/)
+})
+
+test('test evidence distinguishes executed cases from empty or fully skipped runs', async () => {
+  const run = (stdout, exitCode) => testReports({ 'index.test.mjs': { stdout, exitCode } })
+  const summary = (tests, pass, fail, skipped) => `\n1..${tests}\n# tests ${tests}\n# suites 0\n# pass ${pass}\n# fail ${fail}\n# cancelled 0\n# skipped ${skipped}\n# todo 0\n# duration_ms 1.5\n`
+  assert.equal((await run(`TAP version 13${summary(0, 0, 0, 0)}`, 0)).passed, false)
+  const loaded = `TAP version 13\n# Subtest: index.test.mjs\nok 1 - index.test.mjs${summary(1, 1, 0, 0)}`
+  assert.equal((await run(loaded, 0)).passed, false)
+  assert.equal((await run(`TAP version 13\nok 1 - demo # SKIP${summary(1, 0, 0, 1)}`, 0)).passed, false)
+  const green = await run(`TAP version 13\nok 1 - demo${summary(1, 1, 0, 0)}`, 0)
+  assert.equal(green.passed, true)
+  assert.equal(green.executed, 1)
+  const red = await run(`TAP version 13\nnot ok 1 - demo\n  ---\n  code: 'ERR_ASSERTION'\n  ...${summary(1, 0, 1, 0)}`, 1)
+  assert.equal(red.assertionFailed, true)
+  assert.equal(red.executed, 1)
+  assert.equal((await run("not ok 1 - demo\n  code: 'ERR_ASSERTION'\n", 1)).assertionFailed, false)
+})
+
+test('the runner invokes each configured test file and requires every file to pass green', async () => {
+  const footer = (pass, fail) => `\n1..1\n# tests 1\n# suites 0\n# pass ${pass}\n# fail ${fail}\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1.5\n`
+  const result = await testReports({
+    'first.test.mjs': { exitCode: 0, stdout: `TAP version 13\nok 1 - first${footer(1, 0)}` },
+    'second.test.mjs': { exitCode: 1, stdout: `TAP version 13\nnot ok 1 - second\n  code: ERR_ASSERTION${footer(0, 1)}` },
+  })
+  assert.equal(result.executed, 2)
+  assert.equal(result.exitCode, 1)
+  assert.equal(result.passed, false)
+  assert.equal(result.assertionFailed, true)
+})
+
+function testReports(files) {
+  const output = text => ({ readFrom: () => ({ text, lossy: false }) })
+  const services = {
+    sandbox: { async confine(argv) { return { argv, enforcement: 'full' } } },
+    subprocess: { spawn({ argv }) {
+      const [file, ...extra] = argv.slice(argv.indexOf('--test-reporter=tap') + 1)
+      assert.deepEqual(extra, [])
+      const { stdout, exitCode } = files[file.slice(2)]
+      return { done: Promise.resolve({ exitCode }), terminate() {}, async waitForExit() { return true },
+        collected: { stdout: output(stdout), stderr: output('') } }
+    } },
+  }
+  return runNodeTests({ get: name => services[name] }, '/ticket', Object.keys(files), new AbortController().signal)
+}

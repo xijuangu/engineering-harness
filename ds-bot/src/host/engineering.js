@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -33,15 +34,38 @@ async function atomicWrite(path, content) {
 }
 
 function testText(result) {
-  return [`Command: ${JSON.stringify(result.command)}`, `Exit code: ${result.exitCode}`, '', result.stdout, result.stderr].join('\n')
+  return result.runs.map(run => [`Command: ${JSON.stringify(run.command)}`, `Exit code: ${run.exitCode}`, '', run.stdout, run.stderr].join('\n')).join('\n')
+}
+
+function recordedSessions(root, warn) {
+  const sessions = new Set()
+  let directories
+  try { directories = readdirSync(root, { withFileTypes: true }) } catch (error) {
+    if (error.code !== 'ENOENT') warn('engineering: could not read the ticket directory: %s', error)
+    return sessions
+  }
+  for (const entry of directories) {
+    if (!entry.isDirectory() || !ticketId.test(entry.name)) continue
+    try {
+      const ticket = JSON.parse(readFileSync(join(root, entry.name, 'state.json'), 'utf8'))
+      for (const attempt of ticket.attempts) {
+        for (const id of Object.values(attempt.sessions ?? {})) if (typeof id === 'string') sessions.add(id)
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') warn('engineering: could not read the Sessions for %s: %s', entry.name, error)
+    }
+  }
+  return sessions
 }
 
 export function install(rt) {
   const configured = rt.config.engineering
-  if (!configured) return
   const { ctx } = rt
   const root = join(rt.home, 'engineering')
-  const runSession = sessionRunner(rt)
+  if (!configured && !existsSync(root)) return
+  // Older Tickets used ordinary DSH Session ids. Keep their Sessions closed too.
+  const runSession = sessionRunner(rt, recordedSessions(root, rt.warn))
+  if (!configured) return
   const active = new Map()
   const commands = new Map()
   let closing = false
@@ -54,6 +78,7 @@ export function install(rt) {
   function checkWrite() {
     const reason = rt.readOnly()
     if (reason !== undefined) throw new Error(reason)
+    if (!rt.ownsHomeLock()) throw new Error('This Host must hold the Bot home lock to change engineering Tickets.')
   }
 
   async function find(id) {
@@ -70,8 +95,7 @@ export function install(rt) {
 
   function report(ticket) {
     const attempt = ticket.attempts.at(-1)
-    const status = attempt.status === 'running' && !active.has(ticket.id) ? 'interrupted' : attempt.status
-    return JSON.stringify({ id: ticket.id, attempt: attempt.number, status, stage: attempt.stage,
+    return JSON.stringify({ id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage,
       base: ticket.base.commit, worktree: attempt.worktree, branch: attempt.branch, candidate: attempt.candidate,
       checks: attempt.checks, reviews: attempt.reviews, error: attempt.error,
       evidence: join(root, ticket.id), retro: ticket.retro === true })
@@ -81,8 +105,10 @@ export function install(rt) {
     const controller = new AbortController()
     const finished = Promise.resolve().then(() => execute(ticket, attempt, controller.signal)).catch(error => {
       rt.warn('engineering: could not settle %s: %s', ticket.id, error)
-    }).finally(() => active.delete(ticket.id))
-    active.set(ticket.id, { controller, finished })
+    }).finally(() => {
+      if (active.get(ticket.id)?.runId === attempt.runId) active.delete(ticket.id)
+    })
+    active.set(ticket.id, { runId: attempt.runId, controller, finished })
   }
 
   async function execute(ticket, attempt, signal) {
@@ -114,8 +140,9 @@ export function install(rt) {
       }
       const baseline = await test()
       await check('baseline', baseline)
-      if (baseline.exitCode !== 0) throw new Error('Tests must pass on the pinned base before implementation.')
+      if (!baseline.passed) throw new Error('At least one test must run and the suite must pass on the pinned base before implementation.')
 
+      let redExecuted
       const fileTool = defineTool({
         name: 'ticket_file', description: 'Read or replace a file from this Ticket’s allowed list. Record a failing test before editing source.',
         parameters: {
@@ -141,7 +168,10 @@ export function install(rt) {
             if (!changed.length || changed.some(file => !testFiles.includes(file))) throw new Error('Edit a test file first, keeping source unchanged for the red check.')
           }
           const result = await test(AbortSignal.any([signal, exec.signal]))
-          if (red && result.assertionFailed) await check('red', result)
+          if (red && result.assertionFailed) {
+            redExecuted = result.executed
+            await check('red', result)
+          }
           return testText(result).slice(-12_000)
         },
       })
@@ -173,7 +203,7 @@ export function install(rt) {
       const green = await test()
       await checkout.verifyCandidate(candidate.commit)
       await check('green', green)
-      if (green.exitCode !== 0) throw new Error('Host verification of the candidate tests failed.')
+      if (!green.passed || green.executed < redExecuted) throw new Error('Host verification requires a passing suite with at least as many executed tests as the red run.')
       attempt.stage = 'review'
       await persist()
 
@@ -207,7 +237,7 @@ export function install(rt) {
     }
     await persist()
     if (!closing) {
-      await rt.deliver({ toId: ticket.owner, fromName: 'Engineering Harness', role: 'reply', recordExchange: false,
+      await rt.deliver({ toId: ticket.owner, fromName: 'Engineering Harness', role: 'reply', recordExchange: false, exchangeId: attempt.runId,
         text: `Engineering Ticket settled. Report the verified state to the user.\n${report(ticket)}` })
     }
   }
@@ -215,6 +245,18 @@ export function install(rt) {
   async function handle(args, exec, owner) {
     const current = await find(args.id)
     if (current && current.owner !== owner) throw new Error('This Ticket belongs to another Main Bot.')
+    const previous = current?.attempts.at(-1)
+    if (previous?.status === 'running' && active.get(args.id)?.runId !== previous.runId
+      && !closing && rt.readOnly() === undefined && rt.ownsHomeLock()) {
+      previous.status = 'interrupted'
+      previous.error = 'The previous Host stopped before recording the outcome of this attempt.'
+      await save(current)
+      await Promise.all(Object.values(previous.sessions ?? {}).map(async id => {
+        try { await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true }) } catch (error) {
+          rt.warn('engineering: could not archive interrupted Session %s: %s', id, error)
+        }
+      }))
+    }
     if (args.action === 'status') return current ? report(current) : 'No engineering Ticket with that id.'
     if (closing) throw new Error('The engineering Host is stopping.')
     checkWrite()
@@ -232,11 +274,11 @@ export function install(rt) {
       return report(current)
     }
     if (args.action === 'rework') {
-      if (!current) throw new Error('No engineering Ticket with that id.')
-      const previous = current.attempts.at(-1)
-      if (active.has(args.id) || args.attempt !== previous.number) return report(current)
+      if (!previous) throw new Error('No engineering Ticket with that id.')
+      if (!Number.isSafeInteger(args.attempt) || args.attempt < 1) throw new Error('Rework requires the current attempt number from status.')
+      if (args.attempt !== previous.number) throw new Error(`Attempt ${previous.number} is current. Rework was not started.`)
+      if (previous.status === 'running') throw new Error(`Attempt ${previous.number} is still running. Rework was not started.`)
       if (previous.status === 'delivered') throw new Error('The Ticket already has a delivered candidate.')
-      if (previous.status === 'running') previous.status = 'interrupted'
     }
     const { provider, model, reasoningEffort } = exec.agent.session.requestHeader()?.config ?? {}
     if (!provider || !model || rt.isLocalAgentRoute?.(provider)) throw new Error('Select a DSH model route for Main before running an engineering Ticket.')
@@ -271,7 +313,7 @@ export function install(rt) {
       text: textParam('Evidence-based retrospective Markdown for retro'),
     }, output,
     async execute(args, exec) {
-      await rt.load()
+      await rt.refresh()
       const owner = ownerOf(exec.agent)
       if (owner === undefined) throw new Error('Only a Main Bot can manage engineering Tickets in its own chat.')
       if (!ticketId.test(args.id)) throw new Error('Use a lowercase Ticket slug of at most 40 characters.')

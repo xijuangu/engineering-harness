@@ -42,6 +42,8 @@ test('normalizes lower-case and mixed-case project codes', () => {
 })
 `
 
+export const interrupted = { id: 'issue-code-interrupted', note: 'Exercise restart recovery on this fixture Ticket.' }
+
 export const dialogue = {
   propose: '工程样例：我想规范工单编号的项目代号。',
   clarify: '范围确认：字母项目代号统一大写，正整数规则保持。用公共函数测试。',

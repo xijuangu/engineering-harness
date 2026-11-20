@@ -1,4 +1,4 @@
-import { afterTests, dialogue, example, firstSource, fixedSource } from './engineering-fixture.mjs'
+import { afterTests, dialogue, example, firstSource, fixedSource, interrupted } from './engineering-fixture.mjs'
 
 const blocks = message => Array.isArray(message?.content) ? message.content : []
 const textOf = content => typeof content === 'string' ? content : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n')
@@ -15,7 +15,11 @@ export function engineeringReply(messages, tools) {
   const request = textOf(user?.content)
 
   if (request.startsWith('Engineering Implementer.')) {
-    if (!previousTool) return use('skill', { name: 'tdd' })
+    if (!previousTool) {
+      const response = use('skill', { name: 'tdd' })
+      if (request.includes(interrupted.note) && !request.includes('Previous attempt to address')) response.delay = 5000
+      return response
+    }
     if (previousTool.name === 'skill') {
       if (result.is_error || !response.includes('Test-Driven Development')) return say(`The pinned tdd skill was not loaded. ${response.slice(0, 350)}`)
       return file('read', example.source)
@@ -55,11 +59,13 @@ export function engineeringReply(messages, tools) {
     if (result.is_error) return say(`Engineering request failed: ${response}`)
     return say(`Engineering ticket receipt: ${response}`)
   }
-  if (request.includes(dialogue.start)) {
-    return use('engineering_ticket', { action: 'start', id: example.id, spec: example.spec, ticket: example.ticket })
+  const id = request.includes(interrupted.id) ? interrupted.id : example.id
+  if (request.includes(dialogue.start.replace(example.id, id))) {
+    const ticket = id === interrupted.id ? `${example.ticket}\n\n${interrupted.note}` : example.ticket
+    return use('engineering_ticket', { action: 'start', id, spec: example.spec, ticket })
   }
-  if (request.includes(dialogue.status)) return use('engineering_ticket', { action: 'status', id: example.id })
-  if (request.includes(dialogue.rework)) return use('engineering_ticket', { action: 'rework', id: example.id, attempt: 1 })
+  if (request.includes(dialogue.status.replace(example.id, id))) return use('engineering_ticket', { action: 'status', id })
+  if (request.includes(dialogue.rework.replace(example.id, id))) return use('engineering_ticket', { action: 'rework', id, attempt: 1 })
   if (request.includes(dialogue.retro)) return use('engineering_ticket', {
     action: 'retro', id: example.id,
     text: '# Retro\n\nThe first candidate passed behavioral tests while Standards flagged an unreassigned let. The retry kept the same public test and used const. Add a prefer-const lint check when this sample adopts a project linter, so the same mechanical issue is visible before review.',

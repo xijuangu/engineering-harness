@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { textOf } from './text.js'
 
+const TASK_SESSION_PREFIX = 'session-engineering-'
+const CLOSED_TOOLS = new Set()
+const UNAVAILABLE = 'This tool is unavailable in the engineering task Session.'
+
 export function reviewResult(text) {
   const json = text.trim().replace(/^```(?:json)?\s*([\s\S]+?)\s*```$/i, '$1')
   let result
@@ -14,13 +18,20 @@ export function reviewResult(text) {
   return { verdict, findings }
 }
 
-export function sessionRunner(rt) {
+export function sessionRunner(rt, recorded = new Set()) {
   const { ctx } = rt
   const allowedBySession = new Map()
+  const isTask = id => id?.startsWith(TASK_SESSION_PREFIX) || recorded.has(id)
+  const allowedFor = id => allowedBySession.get(id) ?? (isTask(id) ? CLOSED_TOOLS : undefined)
+
+  // A task can be opened by DSH as an ordinary Session after a process restart.
+  // Admit steps and tools only while this runner has set up its role.
+  ctx.on('agent/pre-step', ({ agent }, next) => isTask(agent.id) && !allowedBySession.has(agent.id) ? { kind: 'reject' } : next())
+  ctx.tools.guard(({ agent, name }) => allowedFor(agent?.id)?.has(name) === false ? UNAVAILABLE : undefined)
 
   // An agent-local tool can remain visible after restrict() masks inherited tools.
   ctx.on('llm/stream', (options, next) => {
-    const allowed = allowedBySession.get(options.sessionId)
+    const allowed = allowedFor(options.sessionId)
     if (!allowed || !options.tools?.some(tool => !allowed.has(tool.name))) return next()
     return ctx.llm.stream({ ...options, tools: options.tools.filter(tool => allowed.has(tool.name)),
       ...(options.toolChoice?.type === 'tool' && !allowed.has(options.toolChoice.name) ? { toolChoice: undefined } : {}) })
@@ -28,23 +39,28 @@ export function sessionRunner(rt) {
 
   return async function run({ cwd, title, route, prompt, tools = [], skill, record, signal }) {
     signal.throwIfAborted()
-    const { sessionId } = await ctx.sessionController.create({ cwd, agentPreset: 'standard' })
+    const requested = `${TASK_SESSION_PREFIX}${randomUUID()}`
+    await record(requested)
+    signal.throwIfAborted()
+    const { sessionId } = await ctx.sessionController.create({ cwd, agentPreset: 'standard', sessionId: requested })
     const disposers = []
     let stopObserving
-    let allowed
     let answer
     let failure
     try {
-      await record(sessionId)
+      if (sessionId !== requested) {
+        recorded.add(sessionId)
+        await record(sessionId)
+        throw new Error('DSH returned a different task Session id.')
+      }
       signal.throwIfAborted()
       const agent = await rt.resolveAgent(sessionId)
       if (agent.session.header.cwd !== cwd) throw new Error('The task Session opened outside its assigned worktree.')
       await ctx.sessionTitle.rename(agent.session, title)
       await rt.selectSessionModel(sessionId, route)
       const hasSkill = ctx.tools.get('skill', agent) !== undefined
-      allowed = new Set(tools.map(tool => tool.name))
+      const allowed = new Set(tools.map(tool => tool.name))
       if (hasSkill) allowed.add('skill')
-      allowedBySession.set(sessionId, allowed)
       try {
         disposers.push(agent.ctx.tools.restrict({ allow: hasSkill ? ['skill'] : [] }))
       } catch (error) {
@@ -52,7 +68,7 @@ export function sessionRunner(rt) {
         disposers.push(agent.ctx.tools.restrict({ allow: [] }))
       }
       disposers.push(agent.ctx.tools.guard(exec => {
-        if (!allowed.has(exec.name)) return 'This tool is unavailable in the engineering task Session.'
+        if (allowedFor(sessionId)?.has(exec.name) !== true) return UNAVAILABLE
         if (exec.name === 'skill' && exec.arguments?.name !== skill) return `Only the ${skill} Skill is available in this role.`
         return undefined
       }))
@@ -62,6 +78,7 @@ export function sessionRunner(rt) {
         if (session.id === sessionId && event.type === 'turn/end') reason = event.data.reason
       })
 
+      allowedBySession.set(sessionId, allowed)
       await ctx.sessionController.prompt({ requestId: randomUUID(), sessionId, mode: 'queue',
         content: [{ type: 'text', text: prompt }] }, signal)
       const result = await ctx.sessionController.wait({ sessionId, timeoutMs: 180_000, maxMessages: 24 }, signal)
@@ -74,7 +91,7 @@ export function sessionRunner(rt) {
       failure = error
     }
     // A failed archive leaves a live Session, so revoke tools before attempting it.
-    allowed?.clear()
+    allowedBySession.delete(sessionId)
     stopObserving?.()
     try {
       await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true })
@@ -84,7 +101,6 @@ export function sessionRunner(rt) {
       throw error
     }
     for (const dispose of disposers.reverse()) dispose?.()
-    allowedBySession.delete(sessionId)
     if (failure) throw failure
     return answer
   }

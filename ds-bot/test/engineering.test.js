@@ -1,7 +1,73 @@
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { install } from '../src/host/engineering.js'
 import { reviewResult, sessionRunner } from '../src/host/engineering-sessions.js'
+
+async function storedTicket(t, status) {
+  const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-state-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const directory = join(home, 'engineering', 'case')
+  const state = join(directory, 'state.json')
+  const ticket = { id: 'case', owner: 'main', base: { commit: 'base' }, spec: 'Spec', body: 'Ticket', attempts: [
+    { number: 1, runId: 'old-run', status, stage: 'implementation', sessions: { implementer: 'legacy-task' } },
+  ] }
+  await mkdir(directory, { recursive: true })
+  await writeFile(state, JSON.stringify(ticket))
+  const archived = []
+  function open({ readOnly = false, configured = true } = {}) {
+    let tool
+    let guard
+    const hooks = new Map()
+    const ctx = {
+      tools: { register(definition) { tool = definition }, guard(handler) { guard = handler } },
+      on(name, handler) { hooks.set(name, handler) }, effect() {},
+      workspaceRegistry: { async archiveSession(id, options) { archived.push({ id, options }) } },
+    }
+    install({ ctx, config: { engineering: configured ? {} : undefined }, home,
+      chatOwners: new Map([['chat', 'main']]), isMain: id => id === 'main',
+      refresh: async () => {}, readOnly: () => readOnly ? 'Another Host owns this Bot home.' : undefined, ownsHomeLock: () => !readOnly,
+      warn: assert.fail })
+    return { guard, hooks, call: (action, args) => tool.execute({ action, id: 'case', ...args }, { agent: { id: 'chat' } }) }
+  }
+  return { open, archived, read: async () => JSON.parse(await readFile(state, 'utf8')) }
+}
+
+test('rework refuses missing and stale attempt numbers explicitly', async t => {
+  const { open, read } = await storedTicket(t, 'rework')
+  const { call } = open()
+  await assert.rejects(call('rework'), /requires the current attempt number/)
+  await assert.rejects(call('rework', { attempt: 2 }), /Attempt 1 is current/)
+  assert.equal((await read()).attempts.length, 1)
+})
+
+test('only the writable Host reconciles an abandoned run and archives its task sessions', async t => {
+  const { open, archived, read } = await storedTicket(t, 'running')
+  assert.equal(JSON.parse(await open({ readOnly: true }).call('status')).status, 'running')
+  assert.equal((await read()).attempts[0].status, 'running')
+  assert.deepEqual(archived, [])
+  const report = JSON.parse(await open().call('status'))
+  assert.equal(report.status, 'interrupted')
+  assert.equal(report.stage, 'implementation')
+  assert.equal((await read()).attempts[0].status, 'interrupted')
+  assert.deepEqual(archived, [{ id: 'legacy-task', options: { stopActivity: true } }])
+})
+
+test('stored engineering task sessions stay closed after a Host restart', async t => {
+  const { open } = await storedTicket(t, 'running')
+  const { hooks, guard } = open({ configured: false })
+  const preStep = hooks.get('agent/pre-step')
+  const next = async () => ({ kind: 'enter', messages: [] })
+  for (const id of ['legacy-task', 'session-engineering-9a4cd2e2-c0e4-46db-9337-19a9e9230479']) {
+    const agent = { id }
+    assert.deepEqual(await preStep({ agent }, next), { kind: 'reject' })
+    assert.match(guard({ agent, name: 'skill' }), /unavailable/)
+  }
+  assert.equal((await preStep({ agent: { id: 'chat' } }, next)).kind, 'enter')
+  assert.equal(guard({ agent: { id: 'chat' }, name: 'skill' }), undefined)
+})
 
 test('engineering intake is opt-in and available only in a Main Bot own chat', async () => {
   const registrations = new Map()
@@ -14,7 +80,7 @@ test('engineering intake is opt-in and available only in a Main Bot own chat', a
     effect(installEffect) { installEffect() },
   }
   const runtime = {
-    ctx, config: {}, home: '/unused', load: async () => {},
+    ctx, config: {}, home: '/unused', load: async () => {}, refresh: async () => {},
     chatOwners: new Map([['current-main', 'main'], ['worker', 'worker']]),
     isMain: id => id === 'main',
   }
@@ -42,11 +108,16 @@ test('each review must give a structured, unambiguous verdict', () => {
 test('a task that cannot be archived cancels the turn and keeps its tool guard closed', async () => {
   let guard
   let cancelled
+  let recorded
   const ctx = {
     on() { return () => {} },
-    tools: { get() {} },
+    tools: { get() {}, guard() {} },
     sessionController: {
-      async create() { return { sessionId: 'task' } },
+      async create({ sessionId }) {
+        assert.match(sessionId, /^session-engineering-/)
+        assert.equal(sessionId, recorded)
+        return { sessionId }
+      },
       async prompt() {},
       async wait() { return { reason: 'timeout' } },
       async cancel({ sessionId }) { cancelled = sessionId },
@@ -64,8 +135,8 @@ test('a task that cannot be archived cancels the turn and keeps its tool guard c
   }
   const run = sessionRunner({ ctx, resolveAgent: async () => agent, selectSessionModel: async () => {} })
   await assert.rejects(run({ title: 'Case', cwd: '/ticket', route: {}, prompt: 'Perform the case',
-    tools: [{ name: 'ticket_file' }], record: async () => {}, signal: new AbortController().signal }), /archive failed/)
-  assert.equal(cancelled, 'task')
+    tools: [{ name: 'ticket_file' }], record: async id => { recorded = id }, signal: new AbortController().signal }), /archive failed/)
+  assert.equal(cancelled, recorded)
   assert.match(guard?.({ name: 'ticket_file' }) ?? '', /unavailable/)
   assert.match(guard?.({ name: 'bash' }) ?? '', /unavailable/)
 })

@@ -37,11 +37,17 @@ function validate(config) {
   return files
 }
 
+async function requireStandardsFile(repo, commit, signal) {
+  const entry = await git(repo, ['ls-tree', commit, '--', 'CODING_STANDARDS.md'], signal)
+  if (!/^100(?:644|755) blob /.test(entry)) throw new Error('The pinned CODING_STANDARDS.md must be a regular Git file.')
+}
+
 export async function projectBase(config, signal) {
   validate(config)
   const repo = await realpath(config.repo)
   if ((await git(repo, ['rev-parse', '--show-toplevel'], signal)).trim() !== repo) throw new Error('Engineering repo must be the Git project root.')
   const commit = (await git(repo, ['rev-parse', 'HEAD^{commit}'], signal)).trim()
+  await requireStandardsFile(repo, commit, signal)
   const standards = await git(repo, ['show', `${commit}:CODING_STANDARDS.md`], signal)
   if (!standards.trim() || standards.length > MAX_FILE) throw new Error('The pinned CODING_STANDARDS.md must be non-empty and fit the review input.')
   return { repo, commit, standards }
@@ -52,6 +58,7 @@ export async function openCheckout(config, base, name, signal) {
   if (!/^[a-z0-9][a-z0-9-]{0,90}$/.test(name) || !SHA.test(base.commit) || await realpath(config.repo) !== base.repo) {
     throw new Error('Invalid engineering worktree identity or base.')
   }
+  await requireStandardsFile(base.repo, base.commit, signal)
   const root = resolve(config.worktrees)
   await mkdir(root, { recursive: true })
   const physicalRoot = await realpath(root)
@@ -124,11 +131,23 @@ export async function openCheckout(config, base, name, signal) {
 
 export async function runNodeTests(ctx, path, files, signal) {
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
-  const argv = [process.execPath, '--permission', `--allow-fs-read=${path}`, '--test', '--test-isolation=none', '--test-reporter=tap',
-    ...files.map(file => `./${file}`)]
   const sandbox = ctx.get('sandbox')
   const subprocess = ctx.get('subprocess')
   if (!sandbox || !subprocess) throw new Error('Engineering tests require DSH sandbox and subprocess services.')
+  // In this Node permission mode, a CLI run only loads the first positional file.
+  // Keep a single deadline while collecting separate TAP evidence for each file.
+  const runs = []
+  for (const file of files) runs.push(await runTestFile({ sandbox, subprocess, path, file, timeout }))
+  const executed = runs.reduce((total, run) => total + run.executed, 0)
+  const failure = runs.find(run => run.exitCode !== 0)
+  return { runs, executed, exitCode: failure ? failure.exitCode : 0,
+    passed: executed > 0 && runs.every(run => run.passed),
+    assertionFailed: runs.some(run => run.assertionFailed) && runs.every(run => run.passed || run.assertionFailed) }
+}
+
+async function runTestFile({ sandbox, subprocess, path, file, timeout }) {
+  timeout.throwIfAborted()
+  const argv = [process.execPath, '--permission', `--allow-fs-read=${path}`, '--test', '--test-isolation=none', '--test-reporter=tap', `./${file}`]
   const confined = await sandbox.confine(argv, { mode: 'read-only', workspaceRoot: path }, timeout)
   if (confined.enforcement !== 'full') throw new Error('Engineering tests require full read-only sandbox enforcement.')
   const child = subprocess.spawn({
@@ -149,8 +168,18 @@ export async function runNodeTests(ctx, path, files, signal) {
   const stdout = child.collected.stdout.readFrom(0)
   const stderr = child.collected.stderr.readFrom(0)
   if (stdout.lossy || stderr.lossy) throw new Error('Engineering test output exceeds the evidence budget.')
+  const text = stdout.text.replaceAll('\r\n', '\n').trimEnd()
+  const summary = /\n1\.\.\d+\n# tests (\d+)\n# suites (\d+)\n# pass (\d+)\n# fail (\d+)\n# cancelled (\d+)\n# skipped (\d+)\n# todo (\d+)\n# duration_ms [\d.]+$/.exec(text)
+  const [tests, suites, pass, fail, cancelled, skipped, todo] = summary?.slice(1).map(Number) ?? []
+  const valid = text.startsWith('TAP version 13\n') && cancelled === 0 && tests === pass + fail + skipped + todo
+  const name = /^# Subtest: (.*)$/m.exec(text)?.[1]
+  // Node also reports a file it merely loaded as one test, named after the file.
+  const fileOnly = tests === 1 && suites === 0 && name?.replace(/\\+/g, '/') === file
+  const executed = valid && !fileOnly ? pass + fail : 0
   return {
     command: ['node', ...argv.slice(1)], exitCode: result.exitCode, stdout: stdout.text, stderr: stderr.text,
-    assertionFailed: result.exitCode === 1 && /^not ok\b/m.test(stdout.text) && /^\s+code: ['"]?ERR_ASSERTION['"]?\s*$/m.test(stdout.text),
+    executed, passed: valid && result.exitCode === 0 && fail === 0,
+    assertionFailed: valid && result.exitCode === 1 && executed > 0 && fail > 0
+      && /^\s*not ok\b/m.test(text) && /^\s+code: ['"]?ERR_ASSERTION['"]?\s*$/m.test(text),
   }
 }
