@@ -78,20 +78,25 @@ export function install(rt) {
   async function overview(owner) {
     const repo = configured.repo
     if (typeof repo !== 'string' || !isAbsolute(repo)) throw new Error('Engineering requires an absolute project path.')
+    const batches = await specs.overview(owner)
     const tickets = []
     let unreadable = 0
     for (const id of await storedIds(root)) {
       try {
-        const ticket = await find(id)
-        if (ticket?.owner !== owner || ticket.project?.repo !== repo) continue
-        const attempt = ticket.attempts.at(-1)
-        tickets.push({ id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate, batch: ticket.batch })
+        const summary = await inOrder(commands, id, async () => {
+          const wasActive = active.has(id)
+          const ticket = await find(id)
+          if (ticket?.owner !== owner || ticket.project?.repo !== repo) return
+          if (ticket.batch === undefined && !wasActive) await reconcileTicket(ticket)
+          const attempt = ticket.attempts.at(-1)
+          return { id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate, batch: ticket.batch }
+        })
+        if (summary) tickets.push(summary)
       } catch {
         unreadable += 1
       }
     }
     tickets.sort((left, right) => Number(left.status === 'delivered') - Number(right.status === 'delivered') || left.id.localeCompare(right.id))
-    const batches = await specs.overview(owner)
     return JSON.stringify({ repo, tracker: join(repo, '.scratch'), tickets: tickets.slice(0, 24), ...(batches.length ? { batches } : {}),
       ...(tickets.length > 24 ? { remaining: tickets.length - 24 } : {}), ...(unreadable ? { unreadable } : {}) })
   }
@@ -281,22 +286,35 @@ export function install(rt) {
     return { finished: launch(ticket, attempt, ticket.batch === undefined ? undefined : signal) }
   }
 
-  async function beginMember(batch, member, base, signal, retryReason) {
-    let ticket = await find(member.id)
-    if (ticket && (ticket.batch !== batch.id || ticket.owner !== batch.owner)) throw new Error('A batch Ticket id is already in use.')
-    if (active.has(member.id)) throw new Error('The batch Ticket is already running.')
-    if (!ticket) {
-      const { sourceFiles, testFiles, review } = member
-      ticket = await initializeTicket({ id: member.id, batch: batch.id, owner: batch.owner,
-        project: { ...batch.project, sourceFiles, testFiles }, base, spec: batch.spec, body: member.ticket, review })
+  function readMember(batch, id, reconcile) {
+    const read = async () => {
+      const wasActive = active.has(id)
+      const ticket = await find(id)
+      if (ticket && (ticket.batch !== batch.id || ticket.owner !== batch.owner)) throw new Error('A batch Ticket id is already in use.')
+      if (reconcile && !wasActive) await reconcileTicket(ticket)
+      return ticket
     }
-    return begin(ticket, batch.route, signal, { base, retryReason })
+    return reconcile ? inOrder(commands, id, read) : read()
+  }
+
+  function beginMember(batch, member, base, signal, retryReason) {
+    return inOrder(commands, member.id, async () => {
+      let ticket = await readMember(batch, member.id)
+      if (active.has(member.id)) throw new Error('The batch Ticket is already running.')
+      if (!ticket) {
+        const { sourceFiles, testFiles, review } = member
+        ticket = await initializeTicket({ id: member.id, batch: batch.id, owner: batch.owner,
+          project: { ...batch.project, sourceFiles, testFiles }, base, spec: batch.spec, body: member.ticket, review })
+      }
+      return begin(ticket, batch.route, signal, { base, retryReason })
+    })
   }
 
   async function handle(args, exec, owner) {
+    const wasActive = active.has(args.id)
     const current = await find(args.id)
     if (current && current.owner !== owner) throw new Error('This Ticket belongs to another Main Bot.')
-    await reconcileTicket(current)
+    if (!wasActive) await reconcileTicket(current)
     const previous = current?.attempts.at(-1)
     if (args.action === 'status') return current ? report(current) : 'No engineering Ticket with that id.'
     if (closing) throw new Error('The engineering Host is stopping.')
@@ -349,12 +367,12 @@ export function install(rt) {
       if (owner === undefined) throw new Error('Only a Main Bot can manage engineering Tickets in its own chat.')
       if (args.action === 'overview') return overview(owner)
       if (typeof args.id !== 'string' || !ticketId.test(args.id)) throw new Error('Use a lowercase Ticket slug of at most 40 characters.')
-      const handleRequest = () => handle(args, exec, owner)
-      return inOrder(commands, args.id, args.action === 'start' ? () => admit(handleRequest) : handleRequest)
+      const request = () => inOrder(commands, args.id, () => handle(args, exec, owner))
+      return args.action === 'start' ? admit(request) : request()
     },
   }), { when: async ({ agent }) => { await rt.load(); return ownerOf(agent) !== undefined } })
 
-  const specs = installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, admit, find, reconcileTicket, beginMember, archiveSessions, runSession })
+  const specs = installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, admit, find, readMember, beginMember, archiveSessions, runSession })
   ctx.effect(() => ctx.systemPrompt?.section({ name: 'engineering-ticket', order: 641, interpolate: false,
     text: ({ agent }) => ownerOf(agent) === undefined ? '' : MAIN_GUIDANCE }))
   ctx.effect(() => async () => {

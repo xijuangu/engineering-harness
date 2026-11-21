@@ -65,15 +65,19 @@ export const specSources = modules.map(module => module.file)
 export const specTests = [...modules.map(module => module.test), 'batch-compatibility.test.mjs']
 
 export const batchCommands = {
+  overview: '现在项目在哪一步？重启后接下来该做什么？',
   happy: '批准工单解析的三个依赖票，一起开工。',
   failure: '批准返工演练批次，按已确认的规格开工。',
   rework: '批准返工演练的编号票，重做当前第一次尝试。',
   status: '查询工单解析批次的已合入状态。',
   resume: '继续工单解析批次，复核已合入结果。',
+  resumeReview: '恢复编号批次，检查现有评审结果。',
+  reworkReview: '批准编号票按最终评审意见重做第二次尝试。',
   invalid: '验证这个循环依赖批次的输入。',
   duplicate: '验证这个工单编号已被批次占用。',
 }
 
+export const finalReviewFinding = 'batch-number.mjs:1 accepts a number where the public input must be text.'
 const batchSpec = 'Return { project: "OPS", issue: 12 } for parseIssueCode("ops-12"). Reject malformed codes, zero and unsafe integers.'
 const conflictMarker = 'Integration fixture: the first number candidate intentionally demonstrates a cross-Ticket mismatch.'
 
@@ -88,12 +92,26 @@ function startArgs(id, needsRework = false) {
 export function specReply({ request, previousTool, response, error }) {
   const say = text => [{ type: 'text', text }]
   const use = (name, input) => [{ type: 'tool_use', name, input }]
+  if (request === batchCommands.overview) {
+    if (!previousTool) return use('engineering_ticket', { action: 'overview' })
+    if (error) return say(`Navigation tool failed: ${response}`)
+    const { tickets, batches = [] } = JSON.parse(response)
+    const next = tickets.filter(ticket => ticket.batch === undefined && ticket.status === 'interrupted')
+      .map(ticket => `工单 ${ticket.id} 已中断，下一步确认返工。`)
+    for (const batch of batches) {
+      if (batch.status === 'interrupted') next.push(`批次 ${batch.id} 已中断，下一步恢复批次。`)
+      if (batch.status === 'blocked' && batch.stage === 'review') next.push(`批次 ${batch.id} 等待评审返工。`)
+    }
+    return say([`Project receipt: ${response}`, ...next].join('\n'))
+  }
   if (previousTool?.name === 'engineering_spec') return say(`Engineering Spec ${error ? 'request failed' : 'receipt'}: ${response}`)
   if (request === batchCommands.happy) return use('engineering_spec', startArgs('parser'))
   if (request === batchCommands.failure) return use('engineering_spec', startArgs('recover-parser', true))
   if (request === batchCommands.rework) return use('engineering_spec', { action: 'rework', id: 'recover-parser', ticketId: 'recover-parser-number', attempt: 1 })
   if (request === batchCommands.status) return use('engineering_spec', { action: 'status', id: 'parser' })
   if (request === batchCommands.resume) return use('engineering_spec', { action: 'resume', id: 'parser' })
+  if (request === batchCommands.resumeReview) return use('engineering_spec', { action: 'resume', id: 'recover-parser' })
+  if (request === batchCommands.reworkReview) return use('engineering_spec', { action: 'rework', id: 'recover-parser', ticketId: 'recover-parser-number', attempt: 2 })
   if (request === batchCommands.invalid) return use('engineering_spec', {
     action: 'start', id: 'cyclic', spec: batchSpec, tickets: [{ id: 'cyclic-ticket', ticket: batchSpec, blockedBy: ['cyclic-ticket'] }],
   })
@@ -108,6 +126,7 @@ export function specReply({ request, previousTool, response, error }) {
   const module = modules.find(candidate => request.includes(`\n${candidate.ticket}`))
   if (!module) return
   const wrong = module.part === 'number' && request.includes(conflictMarker) && !request.includes('Previous attempt to address')
+  const guardInputType = module.part === 'number' && request.includes(finalReviewFinding)
   if (!previousTool) {
     const next = use('skill', { name: 'tdd' })
     if (wrong) next.delay = 3200
@@ -117,11 +136,14 @@ export function specReply({ request, previousTool, response, error }) {
   if (previousTool.name === 'skill') return use('ticket_file', { action: 'read', file: module.file })
   if (previousTool.name === 'ticket_file' && previousTool.input.action === 'read') {
     const check = wrong ? "assert.equal(parseNumber('12'), '12')" : module.check
-    return use('ticket_file', { action: 'write', file: module.test, content: testsFor(module, check) })
+    const cases = guardInputType ? `${check}\n  assert.equal(parseNumber(12), null)` : check
+    return use('ticket_file', { action: 'write', file: module.test, content: testsFor(module, cases) })
   }
   if (previousTool.name === 'ticket_file') return use('ticket_test', {})
   if (previousTool.name === 'ticket_test' && response.includes('ERR_ASSERTION')) {
-    const content = wrong ? module.code.replace('? Number(text)', '? String(Number(text))') : module.code
+    let content = module.code
+    if (wrong) content = module.code.replace('? Number(text)', '? String(Number(text))')
+    if (guardInputType) content = module.code.replace('text => ', "text => typeof text === 'string' && ")
     return use('ticket_file', { action: 'write', file: module.file, content })
   }
   return say('The Ticket tests are green.')

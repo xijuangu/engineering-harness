@@ -38,7 +38,7 @@ async function storedTicket(t, status) {
     await mkdir(target, { recursive: true })
     await writeFile(join(target, 'state.json'), JSON.stringify({ ...ticket, ...overrides }))
   }
-  return { open, archived, repo, put, read: async () => JSON.parse(await readFile(state, 'utf8')) }
+  return { open, archived, home, repo, put, read: async () => JSON.parse(await readFile(state, 'utf8')) }
 }
 
 test('project overview reads fresh Ticket summaries for this Main and configured repository', async t => {
@@ -55,6 +55,34 @@ test('project overview reads fresh Ticket summaries for this Main and configured
   await put({ id: 'case', attempts: [{ number: 1, status: 'rework', stage: 'review', candidate: 'candidate' }] })
   assert.deepEqual(JSON.parse(await call('overview')).tickets,
     [{ id: 'case', attempt: 1, status: 'rework', stage: 'review', candidate: 'candidate' }])
+})
+
+test('the first writable project overview reconciles abandoned standalone and batch work', async t => {
+  const { open, archived, home, repo, put, read } = await storedTicket(t, 'running')
+  const directory = join(home, 'engineering', '.specs', 'batch')
+  const path = join(directory, 'state.json')
+  const batch = { id: 'batch', owner: 'main', project: { repo }, status: 'running', stage: 'integration',
+    tickets: [{ id: 'member' }], integrated: {}, failures: {} }
+  await mkdir(directory, { recursive: true })
+  await writeFile(path, JSON.stringify(batch))
+  await put({ id: 'member', batch: batch.id, attempts: [
+    { number: 1, runId: 'old-member', status: 'running', stage: 'implementation', sessions: { implementer: 'batch-worker' } },
+  ] })
+  const snapshot = JSON.parse(await open({ readOnly: true }).call('overview'))
+  assert.deepEqual(snapshot.tickets.map(ticket => ticket.status), ['running', 'running'])
+  assert.equal(snapshot.batches[0].status, 'running')
+  assert.deepEqual(archived, [])
+
+  const { call } = open()
+  const replies = await Promise.all([call('overview'), call('overview')])
+  for (const text of replies) {
+    const state = JSON.parse(text)
+    assert.deepEqual(state.tickets.map(ticket => [ticket.id, ticket.status]), [['case', 'interrupted'], ['member', 'interrupted']])
+    assert.deepEqual(state.batches, [{ id: 'batch', status: 'interrupted', stage: 'integration' }])
+  }
+  assert.equal((await read()).attempts[0].status, 'interrupted')
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).status, 'interrupted')
+  assert.deepEqual(archived.map(({ id }) => id).sort(), ['batch-worker', 'legacy-task'])
 })
 
 test('rework refuses missing and stale attempt numbers explicitly', async t => {

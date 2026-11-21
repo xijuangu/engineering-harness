@@ -88,7 +88,7 @@ export function engineeringReply(messages, tools, system) {
   if (request.startsWith('Engineering Implementer.')) {
     if (!previousTool) {
       const response = use('skill', { name: 'tdd' })
-      if (request.includes(interrupted.note) && !request.includes('Previous attempt to address')) response.delay = 5000
+      if (request.includes(interrupted.note) && !request.includes('Previous attempt to address')) response.delay = 12000
       return response
     }
     if (previousTool.name === 'skill') {

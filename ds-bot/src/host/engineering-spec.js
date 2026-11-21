@@ -57,6 +57,15 @@ export async function reconcileIntegration(batch, tip, includes) {
 
 const errorText = error => String(error.message ?? error).slice(0, 1500)
 const byTicket = entries => Object.assign(Object.create(null), entries)
+const REWORK_REQUIRED = 'Final review requested changes. Rework the relevant Ticket using its current attempt.'
+const reviewRejected = review => ['standards', 'spec'].some(role => review?.reviews?.[role]?.verdict === 'rework')
+
+function blockForReview(batch) {
+  batch.status = 'blocked'
+  batch.stage = 'review'
+  batch.error = REWORK_REQUIRED
+}
+
 const memberSchema = {
   type: 'object', additionalProperties: false,
   properties: { id: { type: 'string', required: true }, ticket: { type: 'string', required: true },
@@ -65,7 +74,7 @@ const memberSchema = {
     review: { type: 'boolean', description: 'Require separate dual-axis review for this high-risk Ticket.' } },
 }
 
-export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, admit, find, reconcileTicket, beginMember, archiveSessions, runSession }) {
+export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, admit, find, readMember, beginMember, archiveSessions, runSession }) {
   const { ctx } = rt
   const directory = join(root, '.specs')
   const pathOf = (id, name) => join(directory, id, name)
@@ -88,16 +97,19 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
   }
 
   const reserved = async id => (await manifests()).some(batch => batch.tickets.some(member => member.id === id))
-  const overview = async owner => (await manifests()).filter(batch => batch.owner === owner && batch.project.repo === project.repo)
-    .map(({ id, status, stage }) => ({ id, status, stage }))
+  async function overview(owner) {
+    const summaries = await Promise.all((await storedIds(directory)).map(id => inOrder(commands, id, async () => {
+      const wasActive = active.has(id)
+      const batch = await load(id)
+      if (batch?.owner !== owner || batch.project.repo !== project.repo) return
+      if (!wasActive) await recover(batch)
+      return { id, status: batch.status, stage: batch.stage }
+    })))
+    return summaries.filter(Boolean)
+  }
 
   async function records(batch, reconcile = false) {
-    return new Map(await Promise.all(batch.tickets.map(async ({ id }) => {
-      const ticket = await find(id)
-      if (ticket && (ticket.batch !== batch.id || ticket.owner !== batch.owner)) throw new Error('A batch Ticket id is already in use.')
-      if (reconcile) await reconcileTicket(ticket)
-      return [id, ticket]
-    })))
+    return new Map(await Promise.all(batch.tickets.map(async ({ id }) => [id, await readMember(batch, id, reconcile)])))
   }
 
   const tipOf = (batch, signal) => integrationTip(batch.base.repo, batch.branch, signal)
@@ -122,14 +134,24 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
 
   async function recover(batch) {
     if (closing || active.has(batch.id) || rt.readOnly() !== undefined || !rt.ownsHomeLock()) return
-    const reconciled = batch.pending && await reconcileIntegration(batch, await tipOf(batch), includes(batch))
-    if (batch.status === 'running') {
+    const abandoned = batch.status === 'running'
+    const rejected = batch.status !== 'delivered' && reviewRejected(batch.review)
+    const tip = batch.pending || rejected ? await tipOf(batch) : undefined
+    const reconciled = batch.pending && await reconcileIntegration(batch, tip, includes(batch))
+    const needsRework = rejected && tip !== undefined && tip === batch.review.commit
+    const blockChanged = needsRework && (batch.status !== 'blocked' || batch.stage !== 'review' || batch.error !== REWORK_REQUIRED)
+    if (blockChanged) {
+      blockForReview(batch)
+    } else if (abandoned) {
       batch.status = 'interrupted'
       batch.error = 'The previous Host stopped before settling this batch. Use resume to continue from recorded evidence.'
-      await save(batch)
+    }
+    if (blockChanged || abandoned || reconciled) await save(batch)
+    if (abandoned) {
       await records(batch, true)
       await archiveSessions(batch.review?.sessions)
-    } else if (reconciled) await save(batch)
+    }
+    return needsRework
   }
 
   async function integrate(batch, member, attempt, signal) {
@@ -164,6 +186,10 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
     for (const item of Object.values(batch.integrated)) {
       if (!tip || !await includes(batch, signal)(item.commit, tip)) throw new Error('The integration branch lost a recorded merge.')
     }
+    if (batch.review?.commit === tip && reviewRejected(batch.review)) {
+      blockForReview(batch)
+      return
+    }
     const evidence = pathOf(batch.id, `review-${randomUUID()}`)
     await mkdir(evidence, { mode: 0o700 })
     batch.stage = 'review'
@@ -192,8 +218,7 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
       })
     })
     if (!['standards', 'spec'].every(role => batch.review.reviews[role]?.verdict === 'pass')) {
-      batch.status = 'blocked'
-      batch.error = 'Final review requested changes. Rework the relevant Ticket using its current attempt.'
+      blockForReview(batch)
       return
     }
     signal.throwIfAborted()
@@ -314,16 +339,18 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
   }
 
   async function handle(args, exec, owner) {
+    const wasActive = active.has(args.id)
     const batch = await load(args.id)
     if (batch && (batch.owner !== owner || batch.project.repo !== project.repo)) throw new Error('This Spec belongs to another Main Bot or project.')
-    if (batch) await recover(batch)
+    const needsRework = batch && !wasActive && await recover(batch)
     if (args.action === 'status') return batch ? report(batch) : 'No engineering Spec with that id.'
     if (closing) throw new Error('The engineering Host is stopping.')
     checkWrite()
     if (args.action === 'start') return start(args, batch, owner, exec)
     if (!batch) throw new Error('No engineering Spec with that id.')
-    if (active.has(batch.id)) throw new Error('This Spec is still running.')
+    if (wasActive || active.has(batch.id)) throw new Error('This Spec is still running.')
     if (batch.status === 'delivered') throw new Error('This Spec already has a delivered integration commit.')
+    if (args.action === 'resume' && needsRework) return report(batch)
     if (args.action === 'rework') {
       if (!batch.tickets.some(member => member.id === args.ticketId)) throw new Error('Select a Ticket from this Spec.')
       const current = await records(batch, true)

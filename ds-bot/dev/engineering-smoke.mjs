@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { modelsFor } from '../src/client/agent-routes.js'
 import { beforeSource, beforeTests, dialogue, example, fixedSource, interrupted, navigation, navigationSkills, projectNavigation, sampleStandards } from './engineering-fixture.mjs'
-import { batchCommands, specFiles, specSources, specTests } from './engineering-spec-fixture.mjs'
+import { batchCommands, finalReviewFinding, specFiles, specSources, specTests } from './engineering-spec-fixture.mjs'
 
 const [skillsArg, evidenceArg] = process.argv.slice(2)
 if (!skillsArg) throw new Error('Usage: node dev/engineering-smoke.mjs /path/to/Matt-Skills [new-evidence-directory]')
@@ -317,6 +317,8 @@ test('supports valid issue numbers', () => {
     const invoked = (await modelCalls()).some(call => call.last?.startsWith('Engineering Implementer.') && call.last.includes(interrupted.note))
     return invoked && attempt?.status === 'running' && attempt.sessions.implementer && attempt
   })
+  await send(batchCommands.overview)
+  await reply(/Project receipt:.*"id":"issue-code-interrupted","attempt":1,"status":"running"/)
   await send(recoveryMessage('rework'))
   await reply(/Engineering request failed:.*Attempt 1 is still running/)
   assert.equal((await attempts(interruptionEvidence)).length, 1)
@@ -328,6 +330,9 @@ test('supports valid issue numbers', () => {
   api = await connect(web.url)
   await api('state')
   assert.equal((await chat()).sessionId, previousSession)
+  await send(batchCommands.overview)
+  await reply(/工单 issue-code-interrupted 已中断，下一步确认返工。/)
+  assert.equal((await attempts(interruptionEvidence))[0].status, 'interrupted')
   await send(recoveryMessage('status'))
   await reply(/Engineering ticket receipt:.*"id":"issue-code-interrupted","attempt":1,"status":"interrupted"/)
   assert.equal((await attempts(interruptionEvidence))[0].status, 'interrupted')
@@ -336,7 +341,7 @@ test('supports valid issue numbers', () => {
   await reply(/Engineering ticket issue-code-interrupted delivered/)
   assert.notEqual(recovered.worktree, abandoned.worktree)
   assert.notEqual(recovered.sessions.implementer, abandoned.sessions.implementer)
-  console.log('PASS running rework was refused and a fresh run delivered after a hard stop')
+  console.log('PASS Main overview distinguished active and abandoned Ticket work around a hard stop')
 
   const batchPath = id => join(batchEvidence(id), 'state.json')
   const settled = async (id, status) => {
@@ -386,7 +391,7 @@ test('supports valid issue numbers', () => {
   await assert.rejects(memberState('recover-parser-parser'), { code: 'ENOENT' })
   assert.equal(git(repo, 'rev-parse', blocked.branch), blocked.integrated['recover-parser-project'].commit)
   await send(batchCommands.rework)
-  const repaired = await eventually('failed batch to be delivered after rework', async () => {
+  let repaired = await eventually('failed batch to be delivered after rework', async () => {
     const current = await loadJson(batchPath('recover-parser'))
     return current.status === 'delivered' && current
   }, 120_000)
@@ -407,9 +412,25 @@ test('supports valid issue numbers', () => {
   healthy.status = 'running'
   healthy.stage = 'integration'
   await writeFile(batchPath('parser'), `${JSON.stringify(healthy, null, 2)}\n`)
+
+  // Reproduce a stop after one final verdict was written for a tested commit.
+  const reviewedTip = repaired.review.commit
+  const recordedReview = { ...repaired.review, evidence: join(batchEvidence(repaired.id), 'review-before-stop'),
+    reviews: { standards: { verdict: 'rework', findings: [finalReviewFinding] } } }
+  await mkdir(recordedReview.evidence)
+  for (const name of ['integrated-tests.txt', 'integrated.diff']) {
+    await copyFile(join(repaired.review.evidence, name), join(recordedReview.evidence, name))
+  }
+  await writeFile(join(recordedReview.evidence, 'standards.md'), `${JSON.stringify(recordedReview.reviews.standards)}\n`)
+  await writeFile(batchPath(repaired.id), `${JSON.stringify({ ...repaired, status: 'running', stage: 'review', review: recordedReview }, null, 2)}\n`)
   web = await boot()
   api = await connect(web.url)
   await api('state')
+  await send(batchCommands.overview)
+  await reply(/批次 parser 已中断，下一步恢复批次。/)
+  await reply(/批次 recover-parser 等待评审返工。/)
+  assert.equal((await loadJson(batchPath('parser'))).status, 'interrupted')
+  assert.equal((await loadJson(batchPath(repaired.id))).status, 'blocked')
   await send(batchCommands.status)
   await reply(/Engineering Spec receipt:.*"id":"parser","status":"interrupted"/)
   const reconciled = await loadJson(batchPath('parser'))
@@ -424,6 +445,29 @@ test('supports valid issue numbers', () => {
   assert.equal(git(repo, 'rev-parse', healthy.branch), verifiedTip)
   assert.equal((await memberState('parser-parser')).attempts.length, 1)
   console.log('PASS restart reconciled the published Git commit and resume did not merge the Ticket twice')
+
+  const beforeResume = (await modelCalls()).length
+  await send(batchCommands.resumeReview)
+  await reply(/Engineering Spec receipt:.*"id":"recover-parser","status":"blocked","stage":"review".*Rework the relevant Ticket/)
+  assert.deepEqual((await loadJson(batchPath(repaired.id))).review, recordedReview)
+  assert.equal(git(repo, 'rev-parse', repaired.branch), reviewedTip)
+  assert.ok((await modelCalls()).slice(beforeResume).every(call => !/^Engineering (standards|spec) Reviewer\./.test(call.last)))
+
+  await send(batchCommands.reworkReview)
+  repaired = await eventually('batch delivered after its recorded review rework', async () => {
+    const current = await loadJson(batchPath('recover-parser'))
+    return current.status === 'delivered' && current
+  }, 120_000)
+  assert.notEqual(repaired.review.commit, reviewedTip)
+  assert.equal(git(repo, 'rev-parse', repaired.branch), repaired.review.commit)
+  assert.deepEqual(Object.values(repaired.review.reviews).map(review => review.verdict).sort(), ['pass', 'pass'])
+  const afterReview = (await memberState('recover-parser-number')).attempts.at(-1)
+  assert.equal(afterReview.number, 3)
+  assert.equal(afterReview.base.commit, reviewedTip)
+  assert.equal(repaired.integrated['recover-parser-number'].candidate, afterReview.candidate)
+  assert.match(git(repo, 'show', `${repaired.review.commit}:batch-number.mjs`), /typeof text === 'string'/)
+  assert.match(await readFile(join(recordedReview.evidence, 'standards.md'), 'utf8'), /public input must be text/)
+  console.log('PASS recovery preserved a final rework verdict and explicit rework passed review on a new integration commit')
 
   if (output) {
     await mkdir(output)
