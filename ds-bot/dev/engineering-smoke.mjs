@@ -5,11 +5,14 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { modelsFor } from '../src/client/agent-routes.js'
+import { runContinuity } from './engineering-continuity.mjs'
 import { beforeSource, beforeTests, dialogue, example, fixedSource, interrupted, navigation, navigationSkills, projectNavigation, sampleStandards } from './engineering-fixture.mjs'
 import { batchCommands, finalReviewFinding, specFiles, specSources, specTests } from './engineering-spec-fixture.mjs'
 
-const [skillsArg, evidenceArg] = process.argv.slice(2)
-if (!skillsArg) throw new Error('Usage: node dev/engineering-smoke.mjs /path/to/Matt-Skills [new-evidence-directory]')
+const args = process.argv.slice(2)
+const continuity = args.includes('--continuity')
+const [skillsArg, evidenceArg] = args.filter(arg => arg !== '--continuity')
+if (!skillsArg) throw new Error('Usage: node dev/engineering-smoke.mjs /path/to/Matt-Skills [new-evidence-directory] [--continuity]')
 const skills = await realpath(skillsArg)
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8' }).trim()
 const mattRevision = 'abeeaf95660ba9e8b7c753eb38f441ca707a8823'
@@ -19,6 +22,7 @@ const plugin = resolve(import.meta.dirname, '..')
 const sandbox = await realpath(await mkdtemp(join(tmpdir(), 'ds-bot-engineering-')))
 const home = join(sandbox, 'dsh')
 const repo = join(sandbox, 'fixture')
+const gates = join(sandbox, 'continuity-gates')
 const mockLog = join(home, 'model.jsonl')
 const evidence = join(home, 'bot', 'engineering', example.id)
 const interruptionEvidence = join(home, 'bot', 'engineering', interrupted.id)
@@ -151,12 +155,21 @@ test('supports valid issue numbers', () => {
     dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'ds-bot'] } },
   }))
   const overlay = join(home, 'engineering.patch.yml')
-  await writeFile(overlay, JSON.stringify([{ id: 'bot', config: { engineering: {
-    repo, worktrees: join(sandbox, 'worktrees'), sourceFiles: [example.source, ...specSources], testFiles: [example.tests, companionTest, ...specTests],
-  } } }]))
+  const engineering = { repo, worktrees: join(sandbox, 'worktrees'),
+    sourceFiles: [example.source, ...specSources], testFiles: [example.tests, companionTest, ...specTests] }
+  const patches = [{ id: 'bot', config: { engineering, ...(continuity ? { checkRatio: 0.45 } : {}) } }]
+  if (continuity) {
+    await mkdir(gates)
+    patches.push({ id: 'llm-deepseek', config: { models: [
+      { id: 'deepseek-flash', contextWindow: 100_000, maxTokens: 8000, inputModalities: ['text', 'image'] },
+      { id: 'deepseek-v4-pro', contextWindow: 100_000, maxTokens: 8000 },
+    ] } })
+  }
+  await writeFile(overlay, JSON.stringify(patches))
   const mock = await start([join(plugin, 'dev/mock-llm.mjs')], {
     MOCK_PORT: '0', MOCK_DELAY_MS: '170', MOCK_LOG: mockLog, MOCK_ENGINEERING: '1',
     MOCK_LOG_TOOLS: '1', MOCK_LOG_CHARS: '14000', MOCK_WATCH: example.privateContext,
+    ...(continuity && { MOCK_ENGINEERING_GATES: gates }),
   }, /ds-bot mock on (http:\/\/127\.0\.0\.1:\d+\/v1)\s/)
   const boot = () => start(['--import', join(plugin, 'test/harness-resolve.mjs'), join(plugin, 'dev/harness/node_modules/.bin/dsh'),
     '--profile', 'web', '--patch', overlay, '--no-open', '--host', '127.0.0.1', '--port', '0'],
@@ -469,6 +482,18 @@ test('supports valid issue numbers', () => {
   assert.match(await readFile(join(recordedReview.evidence, 'standards.md'), 'utf8'), /public input must be text/)
   console.log('PASS recovery preserved a final rework verdict and explicit rework passed review on a new integration commit')
 
+  const continued = continuity && await runContinuity({
+    api: (...args) => api(...args),
+    eventually, git, main, home, repo, gates, modelCalls, flash: model.ref,
+    restart: async () => {
+      web.child.kill('SIGKILL')
+      await eventually('hard stop during continuity case', () => exited(web.child))
+      web = await boot()
+      api = await connect(web.url)
+      await api('state')
+    },
+  })
+
   if (output) {
     await mkdir(output)
     for (const name of ['spec.md', 'ticket.md', 'retro.md']) await copyFile(join(evidence, name), join(output, name))
@@ -508,6 +533,15 @@ test('supports valid issue numbers', () => {
     const integrationRefs = [git(repo, 'symbolic-ref', 'HEAD'), ...batches.map(batch => `refs/heads/${batch.branch}`), `refs/heads/${failed.branch}`]
     git(repo, 'bundle', 'create', join(batchOutput, 'candidates.bundle'), ...integrationRefs)
     git(repo, 'bundle', 'verify', join(batchOutput, 'candidates.bundle'))
+    if (continued) {
+      const environment = { fork: git(plugin, 'rev-parse', 'HEAD'), workingTreeChanges: Boolean(git(plugin, 'status', '--porcelain')),
+        dsh: result.dsh, mattRevision, node: process.version }
+      await writeFile(join(output, 'continuity.json'), `${JSON.stringify({ environment, ...continued }, null, 2)}\n`)
+      const branches = [git(repo, 'symbolic-ref', 'HEAD'), ...[continued.formatter, continued.batch].map(work => `refs/heads/${work.branch}`)]
+      const bundle = join(output, 'continuity.bundle')
+      git(repo, 'bundle', 'create', bundle, ...branches)
+      git(repo, 'bundle', 'verify', bundle)
+    }
     console.log(`Saved the test evidence and verified Git bundle in ${output}`)
   }
 } finally {

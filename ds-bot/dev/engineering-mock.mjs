@@ -1,5 +1,6 @@
 import { afterTests, dialogue, example, firstSource, fixedSource, interrupted, navigation, navigationSkills, projectNavigation } from './engineering-fixture.mjs'
 import { batchCommands, specReply } from './engineering-spec-fixture.mjs'
+import { continuity, continuityReply } from './engineering-continuity.mjs'
 
 const blocks = message => Array.isArray(message?.content) ? message.content : []
 const textOf = content => typeof content === 'string' ? content : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n')
@@ -9,6 +10,7 @@ const file = (action, path, content) => use('ticket_file', { action, file: path,
 const navigationMessages = [navigation.ask, navigation.correct, navigation.confirm]
 const projectMessages = [projectNavigation.ask, projectNavigation.confirm]
 const mainMessages = [...navigationMessages, ...projectMessages, ...Object.values(batchCommands),
+  ...Object.values(continuity.messages),
   ...Object.values(dialogue).flatMap(message => [message, message.replace(example.id, interrupted.id)])]
 
 export function engineeringReply(messages, tools, system) {
@@ -17,7 +19,8 @@ export function engineeringReply(messages, tools, system) {
   const lastText = textOf(last?.content)
   const fresh = mainMessages.find(message => lastText.includes(message))
   const result = fresh === undefined ? blocks(last).find(block => block.type === 'tool_result') : undefined
-  const previousTool = result === undefined ? undefined : messages.flatMap(blocks).find(block => block.type === 'tool_use' && block.id === result.tool_use_id)
+  const history = messages.flatMap(blocks)
+  const previousTool = result === undefined ? undefined : history.find(block => block.type === 'tool_use' && block.id === result.tool_use_id)
   const response = textOf(result?.content)
   const user = messages.findLast(message => message.role === 'user' && !blocks(message).some(block => block.type === 'tool_result'))
   const userText = textOf(user?.content)
@@ -33,6 +36,9 @@ export function engineeringReply(messages, tools, system) {
     if (!previousTool) return use('skill', { name: probe })
     return say(!result.is_error && response.includes(`<skill_content name="${probe}">`) ? `Skill loaded: ${probe}` : `Skill missing: ${probe}`)
   }
+
+  const continued = continuityReply({ request, previousTool, response, error: result?.is_error, history })
+  if (continued !== undefined) return continued
 
   if (navigationMessages.includes(request)) {
     if (!system.includes('Lead the engineering project through verified delivery')) return say('The Main engineering guidance is missing.')
@@ -89,6 +95,7 @@ export function engineeringReply(messages, tools, system) {
     if (!previousTool) {
       const response = use('skill', { name: 'tdd' })
       if (request.includes(interrupted.note) && !request.includes('Previous attempt to address')) response.delay = 12000
+      if (request.includes(continuity.formatNote)) response.gate = 'formatter'
       return response
     }
     if (previousTool.name === 'skill') {
@@ -103,7 +110,7 @@ export function engineeringReply(messages, tools, system) {
     }
     if (previousTool.name === 'ticket_file') return use('ticket_test')
     if (previousTool.name === 'ticket_test' && /ERR_ASSERTION/.test(response)) {
-      const implementation = request.includes('Previous attempt to address') ? fixedSource : firstSource
+      const implementation = request.includes('Previous attempt to address') || request.includes(continuity.formatNote) ? fixedSource : firstSource
       return file('write', example.source, implementation)
     }
     return say('The public tests are green. The Host can verify the candidate.')

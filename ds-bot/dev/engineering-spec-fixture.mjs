@@ -78,10 +78,11 @@ export const batchCommands = {
 }
 
 export const finalReviewFinding = 'batch-number.mjs:1 accepts a number where the public input must be text.'
+export const downstreamHoldNote = 'Hold the first downstream Implementer to exercise process restart.'
 const batchSpec = 'Return { project: "OPS", issue: 12 } for parseIssueCode("ops-12"). Reject malformed codes, zero and unsafe integers.'
 const conflictMarker = 'Integration fixture: the first number candidate intentionally demonstrates a cross-Ticket mismatch.'
 
-function startArgs(id, needsRework = false) {
+export function startArgs(id, needsRework = false) {
   const [project, number, parser] = modules.map(({ part, ticket: text, file, test }) => ({
     id: `${id}-${part}`, ticket: text, sourceFiles: [file], testFiles: [test], blockedBy: [],
   }))
@@ -130,6 +131,7 @@ export function specReply({ request, previousTool, response, error }) {
   if (!previousTool) {
     const next = use('skill', { name: 'tdd' })
     if (wrong) next.delay = 3200
+    if (module.part === 'parser' && request.includes(downstreamHoldNote) && !request.includes('Previous attempt to address')) next.gate = 'parser'
     return next
   }
   if (error) return say(`Ticket tool failed: ${response}`)
