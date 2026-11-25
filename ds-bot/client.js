@@ -1851,7 +1851,11 @@ var JA = {
   "Confirm merge": "マージを確定",
   "Merged": "マージ済み",
   "Batch": "バッチ",
-  "Ticket": "チケット"
+  "Ticket": "チケット",
+  "View diff": "Diff を表示",
+  "Hide diff": "Diff を閉じる",
+  "Commit": "コミット",
+  "No recorded diff for this delivery.": "この納品には Diff が記録されていません。"
 };
 var HOST_ERRORS_JA = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "メールサーバー $1 に接続できませんでした。サーバーアドレスを確認してください。"],
@@ -4324,7 +4328,11 @@ var KO = {
   "Confirm merge": "병합 확인",
   "Merged": "병합됨",
   "Batch": "배치",
-  "Ticket": "티켓"
+  "Ticket": "티켓",
+  "View diff": "Diff 보기",
+  "Hide diff": "Diff 숨기기",
+  "Commit": "커밋",
+  "No recorded diff for this delivery.": "이 배포에는 기록된 Diff가 없습니다."
 };
 var HOST_ERRORS_KO = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "메일 서버 $1에 연결할 수 없습니다. 서버 주소를 확인하세요."],
@@ -6798,7 +6806,11 @@ var ES = {
   "Confirm merge": "Confirmar fusión",
   "Merged": "Fusionado",
   "Batch": "Lote",
-  "Ticket": "Ticket"
+  "Ticket": "Ticket",
+  "View diff": "Ver diff",
+  "Hide diff": "Ocultar diff",
+  "Commit": "Commit",
+  "No recorded diff for this delivery.": "Esta entrega no tiene un diff registrado."
 };
 var HOST_ERRORS_ES = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "No se pudo conectar con el servidor de correo en $1. Comprueba la dirección del servidor."],
@@ -9228,7 +9240,11 @@ var FR = {
   "Confirm merge": "Confirmer la fusion",
   "Merged": "Fusionné",
   "Batch": "Lot",
-  "Ticket": "Ticket"
+  "Ticket": "Ticket",
+  "View diff": "Voir le diff",
+  "Hide diff": "Masquer le diff",
+  "Commit": "Commit",
+  "No recorded diff for this delivery.": "Cette livraison n’a pas de diff enregistré."
 };
 var HOST_ERRORS_FR = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Impossible de joindre le serveur de messagerie à l’adresse $1. Vérifiez l’adresse du serveur."],
@@ -11701,7 +11717,11 @@ var DE = {
   "Confirm merge": "Zusammenführen bestätigen",
   "Merged": "Zusammengeführt",
   "Batch": "Batch",
-  "Ticket": "Ticket"
+  "Ticket": "Ticket",
+  "View diff": "Diff anzeigen",
+  "Hide diff": "Diff ausblenden",
+  "Commit": "Commit",
+  "No recorded diff for this delivery.": "Für diese Lieferung ist kein Diff gespeichert."
 };
 var HOST_ERRORS_DE = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Mailserver unter $1 nicht erreichbar. Bitte prüfe die Serveradresse."],
@@ -14078,7 +14098,11 @@ var ZH = {
   "Confirm merge": "确认合并",
   "Merged": "已合并",
   "Batch": "批次",
-  "Ticket": "任务单"
+  "Ticket": "任务单",
+  "View diff": "查看 Diff",
+  "Hide diff": "收起 Diff",
+  "Commit": "提交",
+  "No recorded diff for this delivery.": "这次交付没有记录 Diff。"
 };
 var HOST_ERRORS = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "连不上邮件服务器 $1，请检查服务器地址。"],
@@ -15000,6 +15024,7 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     engineeringRemove: (payload) => after(call2("engineering-project-remove", payload)),
     engineeringMergeTicket: (payload) => after(call2("engineering-ticket-merge", payload)),
     engineeringMergeBatch: (payload) => after(call2("engineering-spec-merge", payload)),
+    engineeringDiff: (payload) => call2("engineering-diff", payload),
     schedules: () => call2("schedules"),
     scheduleCreate: (task) => call2("schedule-create", task),
     scheduleDelete: (sessionId, id) => call2("schedule-delete", { sessionId, id }),
@@ -36733,9 +36758,31 @@ var import_react51 = require("react");
 var shortSha = (sha) => typeof sha === "string" && sha ? sha.slice(0, 7) : "";
 function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
   const [confirming, setConfirming] = (0, import_react51.useState)(false);
+  const [diffOpen, setDiffOpen] = (0, import_react51.useState)(false);
+  const [diff, setDiff] = (0, import_react51.useState)(null);
+  const [diffError, setDiffError] = (0, import_react51.useState)(null);
+  const [diffLoading, setDiffLoading] = (0, import_react51.useState)(false);
   const sha = kind === "batch" ? item.commit : item.candidate;
   const mergeKey = `${kind}:${item.id}`;
   const isDelivered = item.status === "delivered" && !item.merged;
+  const canDiff = Boolean(sha) && Boolean(actions?.engineeringDiff) && (item.status === "delivered" || item.merged === true) && (kind === "batch" || !item.batch);
+  const toggleDiff = async () => {
+    if (diffOpen) {
+      setDiffOpen(false);
+      return;
+    }
+    setDiffOpen(true);
+    if (diff !== null || diffLoading) return;
+    setDiffLoading(true);
+    setDiffError(null);
+    try {
+      setDiff(await actions.engineeringDiff({ owner, kind, id: item.id }));
+    } catch (error) {
+      setDiffError(error?.message ?? String(error));
+    } finally {
+      setDiffLoading(false);
+    }
+  };
   const confirmMerge = async () => {
     const call2 = kind === "batch" ? actions.engineeringMergeBatch : actions.engineeringMergeTicket;
     const ok = await run2(call2({ owner, id: item.id, confirm: true }).then(() => onReload()));
@@ -36759,6 +36806,29 @@ function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
       item.merge?.mergeCommit ? (0, import_react51.createElement)("span", { className: "bt-eng-mono" }, `-> ${shortSha(item.merge.mergeCommit)}`) : null
     ) : null,
     item.error ? (0, import_react51.createElement)("div", { className: "bt-eng-err" }, item.error) : null,
+    canDiff ? (0, import_react51.createElement)(
+      "div",
+      { className: "bt-eng-actions" },
+      (0, import_react51.createElement)("button", {
+        type: "button",
+        className: "bt-soft bt-soft-sm",
+        "aria-expanded": diffOpen,
+        onClick: () => {
+          void toggleDiff();
+        }
+      }, t(diffOpen ? "Hide diff" : "View diff"))
+    ) : null,
+    diffOpen ? (0, import_react51.createElement)(
+      "div",
+      { className: "bt-eng-diff" },
+      (0, import_react51.createElement)(
+        "div",
+        { className: "bt-eng-meta" },
+        (0, import_react51.createElement)("span", null, t("Commit")),
+        (0, import_react51.createElement)("span", { className: "bt-eng-mono" }, diff?.sha ?? sha)
+      ),
+      diffLoading ? (0, import_react51.createElement)("div", { className: "bt-note" }, t("Loading…")) : diffError ? (0, import_react51.createElement)("div", { className: "bt-eng-err", role: "alert" }, t(diffError)) : diff ? (0, import_react51.createElement)("pre", { className: "bt-eng-patch" }, diff.diff) : null
+    ) : null,
     isDelivered && !confirming ? (0, import_react51.createElement)(
       "div",
       { className: "bt-eng-actions" },
@@ -36881,6 +36951,8 @@ var ENGINEERING_CSS = `
 .bt-eng-merged{color:var(--bt-green)}
 .bt-eng-confirm{color:var(--bt-accent-ink);background:var(--bt-accent)}
 .bt-eng-err{font-size:12px;color:var(--bt-danger)}
+.bt-eng-diff{display:flex;flex-direction:column;gap:4px}
+.bt-eng-patch{margin:0;padding:8px 10px;border-radius:8px;border:1px solid var(--bt-line);background:var(--bt-main);color:var(--bt-ink);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;line-height:16px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}
 `;
 
 // src/client/settings.js

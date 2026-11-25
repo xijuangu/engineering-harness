@@ -5,9 +5,32 @@ const shortSha = sha => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '')
 
 function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
   const [confirming, setConfirming] = useState(false)
+  const [diffOpen, setDiffOpen] = useState(false)
+  const [diff, setDiff] = useState(null)
+  const [diffError, setDiffError] = useState(null)
+  const [diffLoading, setDiffLoading] = useState(false)
   const sha = kind === 'batch' ? item.commit : item.candidate
   const mergeKey = `${kind}:${item.id}`
   const isDelivered = item.status === 'delivered' && !item.merged
+  const canDiff = Boolean(sha) && Boolean(actions?.engineeringDiff)
+    && (item.status === 'delivered' || item.merged === true) && (kind === 'batch' || !item.batch)
+  const toggleDiff = async () => {
+    if (diffOpen) {
+      setDiffOpen(false)
+      return
+    }
+    setDiffOpen(true)
+    if (diff !== null || diffLoading) return
+    setDiffLoading(true)
+    setDiffError(null)
+    try {
+      setDiff(await actions.engineeringDiff({ owner, kind, id: item.id }))
+    } catch (error) {
+      setDiffError(error?.message ?? String(error))
+    } finally {
+      setDiffLoading(false)
+    }
+  }
   const confirmMerge = async () => {
     const call = kind === 'batch' ? actions.engineeringMergeBatch : actions.engineeringMergeTicket
     const ok = await run(call({ owner, id: item.id, confirm: true }).then(() => onReload()))
@@ -25,6 +48,24 @@ function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
           item.merge?.mergeCommit ? h('span', { className: 'bt-eng-mono' }, `-> ${shortSha(item.merge.mergeCommit)}`) : null)
       : null,
     item.error ? h('div', { className: 'bt-eng-err' }, item.error) : null,
+    canDiff
+      ? h('div', { className: 'bt-eng-actions' },
+          h('button', {
+            type: 'button', className: 'bt-soft bt-soft-sm', 'aria-expanded': diffOpen,
+            onClick: () => { void toggleDiff() },
+          }, t(diffOpen ? 'Hide diff' : 'View diff')))
+      : null,
+    diffOpen
+      ? h('div', { className: 'bt-eng-diff' },
+          h('div', { className: 'bt-eng-meta' },
+            h('span', null, t('Commit')),
+            h('span', { className: 'bt-eng-mono' }, diff?.sha ?? sha)),
+          diffLoading
+            ? h('div', { className: 'bt-note' }, t('Loading…'))
+            : diffError
+              ? h('div', { className: 'bt-eng-err', role: 'alert' }, t(diffError))
+              : diff ? h('pre', { className: 'bt-eng-patch' }, diff.diff) : null)
+      : null,
     isDelivered && !confirming
       ? h('div', { className: 'bt-eng-actions' },
           h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setConfirming(true) }, t('Merge…')))
@@ -124,4 +165,6 @@ export const ENGINEERING_CSS = `
 .bt-eng-merged{color:var(--bt-green)}
 .bt-eng-confirm{color:var(--bt-accent-ink);background:var(--bt-accent)}
 .bt-eng-err{font-size:12px;color:var(--bt-danger)}
+.bt-eng-diff{display:flex;flex-direction:column;gap:4px}
+.bt-eng-patch{margin:0;padding:8px 10px;border-radius:8px;border:1px solid var(--bt-line);background:var(--bt-main);color:var(--bt-ink);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;line-height:16px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}
 `

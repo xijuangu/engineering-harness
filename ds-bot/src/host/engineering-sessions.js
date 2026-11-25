@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
+import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { textOf } from './text.js'
 
 const TASK_SESSION_PREFIX = 'session-engineering-'
@@ -29,6 +31,25 @@ function parseArguments(raw) {
   try { return JSON.parse(raw) } catch { return {} }
 }
 
+const EXIT_CODE = /\[exit code: (\d+)\]$/
+const STILL_RUNNING = /\[still running after \d+ms; moved to background job [^\]]+\]$/
+const STOPPED = /\[(?:timed out after \d+ms|killed by signal: [^\]]+|stopped: [^\]]+)\]$/
+
+// The bash tool reports a subprocess exit as a public marker; a non-zero exit is a
+// failed command, not a failed tool call. Only the tool's own errors are `error`.
+function commandOutcome(output, isError) {
+  if (isError) return { status: 'error' }
+  const tail = String(output ?? '').trimEnd()
+  if (STILL_RUNNING.test(tail)) return { status: 'running' }
+  const exit = EXIT_CODE.exec(tail)
+  if (exit) {
+    const exitCode = Number(exit[1])
+    return exitCode === 0 ? { status: 'ok', exitCode } : { status: 'failed', exitCode }
+  }
+  if (STOPPED.test(tail)) return { status: 'failed' }
+  return { status: 'ok' }
+}
+
 function formatVerificationTrace(commands, skills) {
   const lines = []
   if (skills.length > 0) lines.push(`Loaded Skills: ${skills.join(', ')}`)
@@ -36,7 +57,8 @@ function formatVerificationTrace(commands, skills) {
     lines.push('No shell verification commands were executed in the Implementer session.')
   } else {
     for (const entry of commands) {
-      lines.push(`$ ${entry.command} [status: ${entry.isError ? 'error' : 'ok'}]`)
+      const detail = entry.status === 'failed' && entry.exitCode !== undefined ? ` (exit ${entry.exitCode})` : ''
+      lines.push(`$ ${entry.command} [status: ${entry.status}${detail}]`)
       if (entry.output) lines.push(entry.output)
     }
   }
@@ -125,9 +147,21 @@ export function sessionRunner(rt, recorded = new Set()) {
       await ctx.sessionTitle.rename(agent.session, title)
       await rt.selectSessionModel(sessionId, route)
 
+      const sandboxPolicy = ctx.get?.('sandboxPolicy')
+      const approval = ctx.get?.('approval')
+      if (typeof sandboxPolicy?.resolve !== 'function' || typeof approval?.overrideOf !== 'function') {
+        throw new Error('The engineering task Session needs the DSH sandbox and approval policy services.')
+      }
+      // No configured preset bundles these two roles with `never` approval, so write
+      // both public knobs directly and check what they actually resolve to. DSH may
+      // label the unmatched combination `custom`; that label is presentation only.
       const sandboxMode = role === 'review' ? 'read-only' : 'workspace-write'
-      ctx.get?.('permissionPresets')?.set?.(agent.session, sandboxMode)
-      ctx.get?.('approval')?.setPolicy?.(agent, 'never')
+      setSandboxMode(agent.session, sandboxMode)
+      setApprovalPolicy(agent.session, 'never')
+      const effectiveMode = sandboxPolicy.resolve({ session: agent.session })?.mode
+      if (effectiveMode !== sandboxMode) throw new Error(`The task Session did not apply the ${sandboxMode} sandbox.`)
+      const effectiveApproval = approval.overrideOf(agent.session) ?? approval.config?.policy
+      if (effectiveApproval !== 'never') throw new Error('The task Session did not apply the never approval policy.')
 
       const requestedTools = allowedTools ?? (role === 'review' ? REVIEWER_TOOLS : IMPLEMENTER_TOOLS)
       const registeredTools = requestedTools.filter(name => ctx.tools.get(name, agent) !== undefined)
@@ -167,9 +201,10 @@ export function sessionRunner(rt, recorded = new Set()) {
           if (call.name === 'bash' || call.name === 'pwsh') {
             const rawContent = event.data?.message?.content ?? event.data?.content
             const rawText = typeof rawContent === 'string' ? rawContent : textOf(rawContent)
-            const isError = Boolean(event.data?.message?.isError ?? event.data?.isError)
+            const isError = Boolean(event.data?.message?.isError ?? event.data?.isError ?? event.data?.error !== undefined)
             const command = typeof call.args.command === 'string' ? call.args.command : JSON.stringify(call.args)
-            commands.push({ command: command.slice(0, 500), isError, output: rawText.slice(-1500) })
+            const outcome = commandOutcome(rawText, isError)
+            commands.push({ command: command.slice(0, 500), ...outcome, output: rawText.slice(-1500) })
           }
         }
       })

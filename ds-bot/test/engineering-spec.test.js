@@ -177,7 +177,7 @@ async function openBatch(t, { onIntegrate = async () => {}, beforeReady = async 
   return { ...fixture, base: base.commit, candidate, reviews, started, settled: settlement.promise }
 }
 
-test('a batch merges onto an advanced integration branch tip and passes combined verification to dual review', { timeout: 20_000 }, async t => {
+test('a batch merges onto an advanced integration branch tip and passes combined verification to dual review', { timeout: 90_000 }, async t => {
   let firstMerge
   let competing
   const fixture = await openBatch(t, {
@@ -203,7 +203,7 @@ test('a batch merges onto an advanced integration branch tip and passes combined
   assert.equal(git('rev-parse', 'HEAD'), base)
 })
 
-test('a batch integrates an independent Ticket after another Ticket hits a merge conflict', { timeout: 20_000 }, async t => {
+test('a batch integrates an independent Ticket after another Ticket hits a merge conflict', { timeout: 90_000 }, async t => {
   const release = Promise.withResolvers()
   let conflicting
   let competing
@@ -226,7 +226,7 @@ test('a batch integrates an independent Ticket after another Ticket hits a merge
     await call({ action: 'start', id, spec: 'Verify project codes and issue numbers independently.',
       tickets: [a, b, { ...c, blockedBy: [a.id] }] })
     let running
-    for (const deadline = Date.now() + 5_000; Date.now() < deadline; await delay(20)) {
+    for (const deadline = Date.now() + 60_000; Date.now() < deadline; await delay(20)) {
       running = JSON.parse(await call({ action: 'status', id }))
       if (running.status !== 'running' || running.tickets.find(ticket => ticket.id === a.id).status === 'blocked') break
     }

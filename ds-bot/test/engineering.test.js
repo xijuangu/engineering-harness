@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { install } from '../src/host/engineering.js'
+import { initialEngineeringProject, install } from '../src/host/engineering.js'
 import { reviewPair, reviewResult, sessionRunner } from '../src/host/engineering-sessions.js'
 
 async function storedTicket(t, status) {
@@ -12,7 +12,13 @@ async function storedTicket(t, status) {
   t.after(() => rm(home, { recursive: true, force: true }))
   const directory = join(home, 'engineering', 'case')
   const state = join(directory, 'state.json')
-  const repo = join(home, 'project')
+  const repoRaw = join(home, 'project')
+  await mkdir(repoRaw)
+  await writeFile(join(repoRaw, 'README.md'), '# Fixture\n')
+  execFileSync('git', ['-C', repoRaw, 'init', '-q'])
+  execFileSync('git', ['-C', repoRaw, 'add', '.'])
+  execFileSync('git', ['-C', repoRaw, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'Fixture'])
+  const repo = await realpath(repoRaw)
   const ticket = { id: 'case', owner: 'main', project: { repo }, base: { commit: 'base' }, spec: 'Spec', body: 'Ticket', attempts: [
     { number: 1, runId: 'old-run', status, stage: 'implementation', sessions: { implementer: 'legacy-task' } },
   ] }
@@ -225,6 +231,121 @@ test('multi-project registry persists across restarts and follows Main working f
   assert.equal(removed.projects[0].repo, repoA)
 })
 
+test('the startup seed canonicalizes, updates stored config, and runtime removal sticks until an explicit restart seed', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-seed-'))
+  t.after(async () => {
+    delete process.env.DS_BOT_INITIAL_ENGINEERING_PROJECT
+    await rm(home, { recursive: true, force: true })
+  })
+  const makeRepo = async name => {
+    const dir = join(home, name)
+    await mkdir(dir)
+    await writeFile(join(dir, 'README.md'), `# ${name}\n`)
+    execFileSync('git', ['-C', dir, 'init', '-q'])
+    execFileSync('git', ['-C', dir, 'add', '.'])
+    execFileSync('git', ['-C', dir, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'init'])
+    return realpath(dir)
+  }
+  const repo = await makeRepo('repo')
+  const alias = join(home, 'alias')
+  await symlink(repo, alias)
+  const oldWorktrees = join(home, 'old-worktrees')
+  const seedWorktrees = join(home, 'seed-worktrees')
+  const registryPath = join(home, 'engineering', 'projects.json')
+  await mkdir(join(home, 'engineering'), { recursive: true })
+  await writeFile(registryPath, JSON.stringify({
+    activeByOwner: {}, projects: { [repo]: { repo, worktrees: oldWorktrees, name: 'Stale', updatedAt: 1 } },
+  }))
+  let mainWorkDir = repo
+  const mount = (configured, initial = '') => {
+    process.env.DS_BOT_INITIAL_ENGINEERING_PROJECT = initial
+    const tools = new Map()
+    const ctx = { tools: { register(definition) { tools.set(definition.name, definition) }, guard() {} }, on() {}, effect() {} }
+    install({
+      ctx, config: configured ? { engineering: configured } : {}, home,
+      chatOwners: new Map([['main-chat', 'main']]), isMain: id => id === 'main',
+      workDirOf: () => mainWorkDir,
+      botOf: () => ({ name: 'Main', workDir: mainWorkDir }),
+      cleanWorkDir: async path => (path ? realpath(path) : undefined),
+      sessionsOfBot: () => ['main-chat'],
+      approveFolder: async () => {},
+      updateBot: async (_owner, patch) => {
+        if (patch.workDir !== undefined) mainWorkDir = patch.workDir === '' ? undefined : patch.workDir
+      },
+      load: async () => {}, refresh: async () => {}, readOnly: () => undefined, ownsHomeLock: () => true, warn() {},
+    })
+    return (name, args) => tools.get(name).execute(args, { agent: { id: 'main-chat' }, signal: new AbortController().signal })
+  }
+
+  let call = mount(undefined, JSON.stringify({ repo: alias, worktrees: seedWorktrees, name: 'Seed' }))
+  const listed = JSON.parse(await call('engineering_project', { action: 'list' }))
+  assert.equal(listed.projects.length, 1)
+  assert.equal(listed.projects[0].repo, repo)
+  assert.equal(listed.projects[0].worktrees, seedWorktrees)
+  assert.equal(listed.projects[0].name, 'Seed')
+  const stored = JSON.parse(await readFile(registryPath, 'utf8'))
+  assert.equal(stored.projects[repo].worktrees, seedWorktrees)
+  assert.equal(stored.projects[repo].name, 'Seed')
+
+  const removed = JSON.parse(await call('engineering_project', { action: 'remove', repo }))
+  assert.deepEqual(removed.projects, [])
+  assert.equal(mainWorkDir, undefined, 'removing the active project also leaves its working folder')
+  assert.deepEqual(JSON.parse(await call('engineering_project', { action: 'list' })).projects, [])
+  assert.equal(JSON.parse(await call('engineering_ticket', { action: 'overview' })).repo, null)
+  assert.deepEqual(JSON.parse(await readFile(registryPath, 'utf8')).projects, {})
+
+  // An explicitly supplied initial project is registered again on the next start.
+  call = mount(undefined, JSON.stringify({ repo: alias, worktrees: seedWorktrees, name: 'Seed' }))
+  assert.equal(JSON.parse(await call('engineering_project', { action: 'list' })).projects.length, 1)
+  await call('engineering_project', { action: 'remove', repo })
+  // Without that initial project, a restart keeps the runtime removal.
+  call = mount(undefined, '')
+  assert.deepEqual(JSON.parse(await call('engineering_project', { action: 'list' })).projects, [])
+})
+
+test('the launcher initial project overrides static engineering config; an empty value keeps it', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-env-'))
+  t.after(async () => {
+    delete process.env.DS_BOT_INITIAL_ENGINEERING_PROJECT
+    await rm(root, { recursive: true, force: true })
+  })
+  const makeRepo = async name => {
+    const dir = join(root, name)
+    await mkdir(dir)
+    await writeFile(join(dir, 'README.md'), `# ${name}\n`)
+    execFileSync('git', ['-C', dir, 'init', '-q'])
+    execFileSync('git', ['-C', dir, 'add', '.'])
+    execFileSync('git', ['-C', dir, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'init'])
+    return realpath(dir)
+  }
+  const configuredRepo = await makeRepo('configured')
+  const initialRepo = await makeRepo('initial')
+  const mount = home => {
+    const tools = new Map()
+    const ctx = { tools: { register(definition) { tools.set(definition.name, definition) }, guard() {} }, on() {}, effect() {} }
+    install({
+      ctx, config: { engineering: { repo: configuredRepo } }, home,
+      chatOwners: new Map([['main-chat', 'main']]), isMain: id => id === 'main',
+      botOf: () => ({ name: 'Main', workDir: configuredRepo }), cleanWorkDir: async path => path,
+      sessionsOfBot: () => ['main-chat'], approveFolder: async () => {}, updateBot: async () => {},
+      load: async () => {}, refresh: async () => {}, readOnly: () => undefined, ownsHomeLock: () => true, warn() {},
+    })
+    return args => tools.get('engineering_project').execute(args, { agent: { id: 'main-chat' }, signal: new AbortController().signal })
+  }
+
+  process.env.DS_BOT_INITIAL_ENGINEERING_PROJECT = JSON.stringify({ repo: initialRepo })
+  const initial = JSON.parse(await mount(join(root, 'initial-home'))({ action: 'list' }))
+  assert.equal(initial.projects.length, 1)
+  assert.equal(initial.projects[0].repo, initialRepo)
+
+  process.env.DS_BOT_INITIAL_ENGINEERING_PROJECT = ''
+  const fallback = JSON.parse(await mount(join(root, 'fallback-home'))({ action: 'list' }))
+  assert.deepEqual(fallback.projects.map(project => project.repo), [configuredRepo])
+
+  assert.throws(() => initialEngineeringProject({ repo: configuredRepo }, '{not json'), /DS_BOT_INITIAL_ENGINEERING_PROJECT must be JSON/)
+  assert.deepEqual(initialEngineeringProject({ repo: configuredRepo }, ''), { repo: configuredRepo })
+})
+
 test('delivered standalone Ticket merges via --no-ff only after explicit confirmation and cleans up its worktree', async t => {
   const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-merge-'))
   t.after(() => rm(home, { recursive: true, force: true }))
@@ -300,6 +421,61 @@ test('delivered standalone Ticket merges via --no-ff only after explicit confirm
   await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'not-ready', confirm: true }), /delivered/i)
 })
 
+test('a delivered Ticket merges, cleans, and reports from its attempt base when the Ticket base is stale', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-attempt-base-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const repoRaw = join(home, 'repo')
+  await mkdir(repoRaw)
+  await writeFile(join(repoRaw, 'app.mjs'), 'export const v = 1\n')
+  execFileSync('git', ['-C', repoRaw, 'init', '-q'])
+  execFileSync('git', ['-C', repoRaw, 'add', '.'])
+  execFileSync('git', ['-C', repoRaw, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'init'])
+  const repo = await realpath(repoRaw)
+  const targetBranch = execFileSync('git', ['-C', repo, 'symbolic-ref', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
+  const attemptBase = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  execFileSync('git', ['-C', repo, 'switch', '-qc', 'abandoned'])
+  execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '--allow-empty', '-qm', 'Abandoned'])
+  const staleBase = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  execFileSync('git', ['-C', repo, 'switch', '-q', targetBranch])
+
+  const tools = new Map()
+  const runtime = {
+    ctx: { tools: { register(d) { tools.set(d.name, d) }, guard() {} }, on() {}, effect() {}, workspaceRegistry: { async archiveSession() {} } },
+    config: {}, home, chatOwners: new Map([['main-chat', 'main']]), isMain: id => id === 'main',
+    botOf: () => ({ name: 'Main' }), cleanWorkDir: realpath, sessionsOfBot: () => ['main-chat'], approveFolder: async () => {},
+    updateBot: async () => {},
+    load: async () => {}, refresh: async () => {}, readOnly: () => undefined, ownsHomeLock: () => true, warn() {},
+  }
+  install(runtime)
+  const call = (name, args, id = 'main-chat') => tools.get(name).execute(args, { agent: { id }, signal: new AbortController().signal })
+  await call('engineering_project', { action: 'register', repo })
+  const worktrees = JSON.parse(await call('engineering_project', { action: 'list' })).projects[0].worktrees
+  const checkout = await (await import('../src/host/engineering-worktree.js')).openCheckout(
+    { repo, worktrees }, { repo, commit: attemptBase, standards: '', standardsFiles: [] }, 'feat-attempt-run-1',
+  )
+  await checkout.write('docs/attempt.md', '# Attempt base\n')
+  const { commit } = await checkout.commit()
+
+  const ticketDir = join(home, 'engineering', 'feat-attempt')
+  await mkdir(ticketDir, { recursive: true })
+  await writeFile(join(ticketDir, 'state.json'), JSON.stringify({
+    id: 'feat-attempt', owner: 'main', project: { repo, worktrees },
+    base: { repo, commit: staleBase, branch: targetBranch }, spec: 'Spec', body: 'Ticket',
+    attempts: [{
+      number: 1, runId: 'run-1', status: 'delivered', stage: 'delivered', worktree: checkout.path,
+      branch: checkout.branch, candidate: commit, base: { repo, commit: attemptBase, branch: targetBranch },
+      reviews: { standards: { verdict: 'pass', findings: [] }, spec: { verdict: 'pass', findings: [] } },
+    }],
+  }))
+
+  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'feat-attempt', confirm: true }))
+  assert.equal(merged.base, attemptBase)
+  assert.equal(merged.merge.merged, commit)
+  assert.equal(execFileSync('git', ['-C', repo, 'show', '-s', '--format=%P', merged.merge.mergeCommit], { encoding: 'utf8' }).trim(), `${attemptBase} ${commit}`)
+  assert.equal(await readFile(join(repo, 'docs/attempt.md'), 'utf8'), '# Attempt base\n')
+  assert.doesNotMatch(execFileSync('git', ['-C', repo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' }), /feat-attempt-run-1/)
+})
+
 test('each review must give a structured, unambiguous verdict', () => {
   assert.deepEqual(reviewResult('{"verdict":"pass","findings":[]}'), { verdict: 'pass', findings: [] })
   assert.deepEqual(reviewResult('{"verdict":"rework","findings":["index.js:7 uses let without reassignment"]}'), {
@@ -316,6 +492,10 @@ test('a task that cannot be archived cancels the turn and keeps its tool guard c
   let recorded
   const ctx = {
     on() { return () => {} },
+    get(name) {
+      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'workspace-write' }) }
+      if (name === 'approval') return { overrideOf: () => 'never', config: { policy: 'ask' } }
+    },
     tools: { get() {}, guard() {} },
     sessionController: {
       async create({ sessionId }) {
@@ -331,7 +511,7 @@ test('a task that cannot be archived cancels the turn and keeps its tool guard c
     workspaceRegistry: { async archiveSession() { throw new Error('archive failed') } },
   }
   const agent = {
-    session: { header: { cwd: '/ticket' } },
+    session: { id: 'sess', header: { cwd: '/ticket' }, append() {} },
     ctx: { tools: {
       restrict() { return () => {} },
       guard(handler) { guard = handler; return () => { guard = undefined } },
@@ -349,8 +529,7 @@ test('a task that cannot be archived cancels the turn and keeps its tool guard c
 test('implement and review sessions apply role sandboxes, approval never, tool guards, and trace verification', async () => {
   const registeredTools = new Set(['read', 'write', 'edit', 'glob', 'grep', 'bash', 'skill', 'subagent', 'message_bot'])
   const listeners = new Map()
-  const presetCalls = []
-  const approvalCalls = []
+  const knobs = {}
   const restrictions = []
   let guard
   const liveChecks = []
@@ -361,8 +540,8 @@ test('implement and review sessions apply role sandboxes, approval never, tool g
       return () => listeners.delete(event)
     },
     get(name) {
-      if (name === 'permissionPresets') return { set(session, mode) { presetCalls.push({ session, mode }) } }
-      if (name === 'approval') return { setPolicy(agent, policy) { approvalCalls.push({ agent, policy }) } }
+      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: knobs.mode ?? 'read-only' }) }
+      if (name === 'approval') return { overrideOf: () => knobs.approval, config: { policy: 'ask' } }
     },
     tools: {
       get(name) { return registeredTools.has(name) ? { name } : undefined },
@@ -399,7 +578,13 @@ test('implement and review sessions apply role sandboxes, approval never, tool g
     workspaceRegistry: { async archiveSession() {} },
   }
   const agent = {
-    session: { id: 'sess', header: { cwd: '/ticket' } },
+    session: {
+      id: 'sess', header: { cwd: '/ticket' },
+      append(type, data) {
+        if (type === 'sandbox/mode') knobs.mode = data.mode
+        if (type === 'approval/policy') knobs.approval = data.policy
+      },
+    },
     ctx: { tools: {
       restrict(options) { restrictions.push(options); return () => {} },
       guard(handler) { guard = handler; return () => {} },
@@ -410,8 +595,8 @@ test('implement and review sessions apply role sandboxes, approval never, tool g
 
   const impl = await run({ title: 'Impl', cwd: '/ticket', route: {}, role: 'implement', prompt: 'Go',
     record: async () => {}, signal: new AbortController().signal })
-  assert.equal(presetCalls.at(-1).mode, 'workspace-write')
-  assert.equal(approvalCalls.at(-1).policy, 'never')
+  assert.equal(knobs.mode, 'workspace-write')
+  assert.equal(knobs.approval, 'never')
   assert.ok(restrictions.at(-1).allow.includes('bash') && restrictions.at(-1).allow.includes('write'))
   assert.ok(!restrictions.at(-1).allow.includes('subagent') && !restrictions.at(-1).allow.includes('message_bot'))
   assert.equal(liveChecks[0].implSkill, undefined)
@@ -425,12 +610,162 @@ test('implement and review sessions apply role sandboxes, approval never, tool g
   activeRole = 'review'
   await run({ title: 'Rev', cwd: '/ticket', route: {}, role: 'review', skill: 'code-review', prompt: 'Review',
     record: async () => {}, signal: new AbortController().signal })
-  assert.equal(presetCalls.at(-1).mode, 'read-only')
-  assert.equal(approvalCalls.at(-1).policy, 'never')
+  assert.equal(knobs.mode, 'read-only')
+  assert.equal(knobs.approval, 'never')
   assert.deepEqual(restrictions.at(-1).allow.slice().sort(), ['glob', 'grep', 'read', 'skill'])
   assert.equal(liveChecks[1].reviewSkill, undefined)
   assert.match(liveChecks[1].bash ?? '', /unavailable/)
   assert.match(liveChecks[1].wrongSkill ?? '', /Only the code-review Skill/)
+})
+
+test('verification evidence records subprocess exits, tool failures, and still-running commands', async () => {
+  const listeners = new Map()
+  let promptCount = 0
+  const ctx = {
+    on(event, fn) {
+      listeners.set(event, fn)
+      return () => listeners.delete(event)
+    },
+    get(name) {
+      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'workspace-write' }) }
+      if (name === 'approval') return { overrideOf: () => 'never', config: { policy: 'ask' } }
+    },
+    tools: { get(name) { return ['bash'].includes(name) ? { name } : undefined }, guard() {} },
+    sessionController: {
+      async create({ sessionId }) { return { sessionId } },
+      async prompt({ sessionId }) {
+        promptCount += 1
+        const emit = data => listeners.get('session/event')?.({ id: sessionId }, data)
+        const call = (callId, command) => emit({ type: 'tool/call', data: { callId, name: 'bash', arguments: JSON.stringify({ command }) } })
+        const result = (callId, content, extra = {}) => emit({
+          type: 'tool/result',
+          data: { callId, message: { toolCallId: callId, content, ...extra } },
+        })
+        call('c1', 'npm test')
+        result('c1', 'ok 1\n[exit code: 0]')
+        call('c2', 'npm test -- broken')
+        result('c2', 'AssertionError [ERR_ASSERTION]\nfail 1\n[exit code: 1]')
+        call('c3', 'missing-tool')
+        result('c3', 'spawn missing-tool ENOENT', { isError: true })
+        call('c4', 'npm run build')
+        result('c4', 'building...\n[still running after 120000ms; moved to background job job-1]')
+        emit({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+      },
+      async wait() {
+        return { reason: 'idle', output: { records: [{ event: { data: { message: { content: [{ type: 'text', text: 'Done' }] } } } }] } }
+      },
+    },
+    sessions: { async flush() {} },
+    sessionTitle: { async rename() {} },
+    workspaceRegistry: { async archiveSession() {} },
+  }
+  const agent = {
+    session: { id: 'sess', header: { cwd: '/ticket' }, append() {} },
+    ctx: { tools: { restrict() { return () => {} }, guard() { return () => {} }, register() { return () => {} } } },
+  }
+  const run = sessionRunner({ ctx, resolveAgent: async () => agent, selectSessionModel: async () => {} })
+  const impl = await run({ title: 'Impl', cwd: '/ticket', route: {}, role: 'implement', prompt: 'Go',
+    record: async () => {}, signal: new AbortController().signal })
+  assert.equal(promptCount, 1)
+  assert.deepEqual(impl.commands.map(entry => [entry.command, entry.status, entry.exitCode]), [
+    ['npm test', 'ok', 0],
+    ['npm test -- broken', 'failed', 1],
+    ['missing-tool', 'error', undefined],
+    ['npm run build', 'running', undefined],
+  ])
+  assert.match(impl.verification, /\$ npm test \[status: ok\]/)
+  assert.match(impl.verification, /\$ npm test -- broken \[status: failed \(exit 1\)\]/)
+  assert.match(impl.verification, /\$ missing-tool \[status: error\]/)
+  assert.match(impl.verification, /\$ npm run build \[status: running\]/)
+
+  const prompts = []
+  await reviewPair(async options => {
+    prompts.push(options.prompt)
+    return '{"verdict":"pass","findings":[]}'
+  }, {
+    title: 'doc-ticket', cwd: '/worktree', route: { provider: 'p', model: 'm' }, signal: new AbortController().signal,
+    base: { commit: 'base123', standards: '' }, commit: 'cand456', diff: 'diff --git a/a b/a',
+    verification: impl.verification, scope: 'Approved Spec', record: async () => {}, store: async () => {},
+  })
+  assert.equal(prompts.length, 2)
+  for (const prompt of prompts) {
+    assert.match(prompt, /Candidate cand456/)
+    assert.match(prompt, /\[status: failed \(exit 1\)\]/)
+    assert.match(prompt, /\[status: running\]/)
+  }
+})
+
+test('a task Session stops before its first prompt when the policy services are missing or ineffective', async () => {
+  function open({ services, append }) {
+    const listeners = new Map()
+    let promptCount = 0
+    let recorded
+    let guard
+    const session = {
+      id: 'sess',
+      header: { cwd: '/ticket' },
+      append(type, data) {
+        if (append) append(type, data)
+      },
+    }
+    const ctx = {
+      on(event, fn) {
+        listeners.set(event, fn)
+        return () => listeners.delete(event)
+      },
+      get(name) { return services(name) },
+      tools: {
+        get(name) { return ['bash'].includes(name) ? { name } : undefined },
+        guard(handler) { guard = handler },
+      },
+      sessionController: {
+        async create({ sessionId }) { return { sessionId } },
+        async prompt() { promptCount += 1 },
+        async wait() { return { reason: 'idle', output: { records: [] } } },
+      },
+      sessionTitle: { async rename() {} },
+      workspaceRegistry: { async archiveSession() {} },
+    }
+    const agent = {
+      session,
+      ctx: { tools: { restrict() { return () => {} }, guard() { return () => {} }, register() { return () => {} } } },
+    }
+    const run = sessionRunner({ ctx, resolveAgent: async () => agent, selectSessionModel: async () => {} })
+    return {
+      run: () => run({ title: 'Impl', cwd: '/ticket', route: {}, role: 'implement', prompt: 'Go',
+        record: async id => { recorded = id }, signal: new AbortController().signal }),
+      guard: () => guard?.({ agent: { id: recorded }, name: 'bash' }),
+      promptCount: () => promptCount,
+    }
+  }
+
+  const missing = open({ services: () => undefined })
+  await assert.rejects(missing.run(), /sandbox and approval policy services/)
+  assert.equal(missing.promptCount(), 0)
+  assert.match(missing.guard() ?? '', /unavailable/)
+
+  const ineffective = open({
+    services(name) {
+      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'read-only' }) }
+      if (name === 'approval') return { overrideOf: () => undefined, config: { policy: 'ask' } }
+    },
+  })
+  await assert.rejects(ineffective.run(), /did not apply the workspace-write sandbox/)
+  assert.equal(ineffective.promptCount(), 0)
+  assert.match(ineffective.guard() ?? '', /unavailable/)
+
+  const failedToSet = open({
+    services(name) {
+      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'workspace-write' }) }
+      if (name === 'approval') return { overrideOf: () => 'never', config: { policy: 'ask' } }
+    },
+    append(type) {
+      if (type === 'sandbox/mode') throw new Error('sandbox switching is unavailable')
+    },
+  })
+  await assert.rejects(failedToSet.run(), /sandbox switching is unavailable/)
+  assert.equal(failedToSet.promptCount(), 0)
+  assert.match(failedToSet.guard() ?? '', /unavailable/)
 })
 
 test('reviewPair includes baseline code smells even without repo standards and passes verification evidence', async () => {

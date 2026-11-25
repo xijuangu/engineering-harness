@@ -3,6 +3,7 @@ import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 export const ticketId = /^[a-z0-9][a-z0-9-]{0,39}$/
+const MAX_DIFF = 128_000
 export const textParam = description => ({ type: 'string', description })
 
 export function requiredText(value, label) {
@@ -18,6 +19,18 @@ export async function atomicWrite(path, content) {
   } finally {
     await rm(temp, { force: true })
   }
+}
+
+export async function recordedDiff(file) {
+  let diff
+  try {
+    diff = await readFile(file, 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new Error('No recorded diff for this delivery.')
+    throw error
+  }
+  if (diff.length > MAX_DIFF) throw new Error('The recorded delivery diff is too large to show.')
+  return diff
 }
 
 export async function readState(directory) {

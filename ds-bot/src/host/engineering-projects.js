@@ -35,13 +35,42 @@ async function gitRootOf(folder, signal) {
 export function createProjectRegistry({ root, configured, rt, checkWrite }) {
   const filePath = join(root, 'projects.json')
   const writes = new Map()
+  let seed
+  let seedPromise
+  // An explicitly supplied initial project comes back on every start, so removing it
+  // sticks for this process only; the next start without that argument keeps it gone.
+  let seedRemoved = false
 
-  function seededProject() {
+  // Canonicalize the initial project once and persist it over any stored entry. A
+  // missing or non-Git path is skipped so startup never depends on it.
+  function resolveSeed(signal) {
+    seedPromise ??= resolveSeedOnce(signal)
+    return seedPromise
+  }
+
+  async function resolveSeedOnce(signal) {
     if (typeof configured?.repo !== 'string' || !configured.repo) return undefined
+    const repo = await gitRootOf(configured.repo, signal)
+    if (!repo) return undefined
     const worktrees = typeof configured.worktrees === 'string' && configured.worktrees
-      ? configured.worktrees
-      : defaultWorktreesOf(root, configured.repo)
-    return { repo: configured.repo, worktrees, name: basename(configured.repo) || configured.repo }
+      ? resolve(configured.worktrees)
+      : defaultWorktreesOf(root, repo)
+    if (within(worktrees, repo)) return undefined
+    seed = {
+      repo, worktrees,
+      name: typeof configured.name === 'string' && configured.name.trim() ? configured.name.trim() : (basename(repo) || repo),
+      updatedAt: Date.now(),
+    }
+    if (rt.readOnly?.() === undefined) {
+      try {
+        const registry = await readRegistry()
+        registry.projects[repo] = { ...registry.projects[repo], ...seed }
+        await saveRegistry(registry)
+      } catch (error) {
+        rt.warn?.('engineering: could not store the initial project: %s', error)
+      }
+    }
+    return seed
   }
 
   async function readRegistry() {
@@ -65,12 +94,12 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
 
   function combinedMap(registry) {
     const map = { ...registry.projects }
-    const seed = seededProject()
-    if (seed && !map[seed.repo]) map[seed.repo] = seed
+    if (seed && !seedRemoved) map[seed.repo] = { ...map[seed.repo], ...seed }
     return map
   }
 
   async function listState(owner, signal) {
+    await resolveSeed(signal)
     const registry = await readRegistry()
     const projects = combinedMap(registry)
     const workDir = owner === undefined ? undefined : (rt.workDirOf?.({ botId: owner }) ?? rt.botOf?.(owner)?.workDir)
@@ -84,10 +113,7 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
       const chosen = registry.activeByOwner[owner]
       if (chosen && projects[chosen]) active = projects[chosen]
     }
-    if (!active) {
-      const seed = seededProject()
-      if (seed) active = projects[seed.repo]
-    }
+    if (!active && seed && !seedRemoved) active = projects[seed.repo]
     if (!active) {
       const all = Object.values(projects)
       if (all.length === 1) active = all[0]
@@ -112,6 +138,7 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
   }
 
   async function register({ owner, repo, worktrees, name, select = true }, signal, exec) {
+    await resolveSeed(signal)
     checkWrite()
     if (typeof repo !== 'string' || !isAbsolute(repo)) throw new Error('Engineering project repo must be an absolute directory path.')
     const candidateWorktrees = typeof worktrees === 'string' && worktrees ? worktrees : defaultWorktreesOf(root, await canonicalPath(repo))
@@ -141,6 +168,7 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
   }
 
   async function select({ owner, repo }, exec) {
+    await resolveSeed()
     checkWrite()
     if (typeof repo !== 'string' || !repo) throw new Error('Select requires a project repository path.')
     const registry = await readRegistry()
@@ -162,15 +190,27 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
   }
 
   async function remove({ owner, repo }) {
+    await resolveSeed()
     checkWrite()
     if (typeof repo !== 'string' || !repo) throw new Error('Remove requires a project repository path.')
     const registry = await readRegistry()
     const canonical = await canonicalPath(repo)
-    const target = registry.projects[canonical] ? canonical : (registry.projects[repo] ? repo : undefined)
-    if (!target) throw new Error(`Engineering project is not registered: ${repo}`)
+    const map = combinedMap(registry)
+    const found = map[canonical] ?? map[repo]
+    if (!found) throw new Error(`Engineering project is not registered: ${repo}`)
+    const target = found.repo
+    const workDir = owner === undefined ? undefined : (rt.workDirOf?.({ botId: owner }) ?? rt.botOf?.(owner)?.workDir)
     delete registry.projects[target]
+    if (seed?.repo === target) seedRemoved = true
     for (const [key, value] of Object.entries(registry.activeByOwner)) {
       if (value === target) delete registry.activeByOwner[key]
+    }
+    // Main's own working folder follows the registry: removing its project moves it
+    // back to the team workspace instead of leaving a stale folder behind.
+    if (owner !== undefined && typeof workDir === 'string') {
+      if (await canonicalPath(workDir) === target || await gitRootOf(workDir) === target) {
+        await rt.updateBot(owner, { workDir: '' })
+      }
     }
     await saveRegistry(registry)
     return {

@@ -116,7 +116,7 @@ async function attempts(directory = evidence) {
   }
 }
 
-async function outcome(number, expected, directory = evidence) {
+async function outcome(number, expected, directory = evidence, failedCommands = 1) {
   const attempt = await eventually(`attempt ${number} to settle`, async () => {
     const found = (await attempts(directory))[number - 1]
     return found && found.status !== 'running' && found
@@ -130,7 +130,7 @@ async function outcome(number, expected, directory = evidence) {
     throw new Error(`Attempt ${number} ${attempt.status}; expected ${expected}. ${attempt.error ?? ''}\n${reply}${JSON.stringify(trace, null, 2)}`)
   }
   assert.equal(attempt.checks.commands, 2)
-  assert.equal(attempt.checks.failedCommands, 0)
+  assert.equal(attempt.checks.failedCommands, failedCommands, 'the TDD red command is real failed evidence')
   assert.deepEqual(attempt.checks.skills, ['tdd'])
   return attempt
 }

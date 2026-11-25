@@ -257,6 +257,7 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     engineeringRemove: payload => after(call('engineering-project-remove', payload)),
     engineeringMergeTicket: payload => after(call('engineering-ticket-merge', payload)),
     engineeringMergeBatch: payload => after(call('engineering-spec-merge', payload)),
+    engineeringDiff: payload => call('engineering-diff', payload),
     schedules: () => call('schedules'),
     scheduleCreate: task => call('schedule-create', task),
     scheduleDelete: (sessionId, id) => call('schedule-delete', { sessionId, id }),

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
+import { within } from './folders.js'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { reviewPair, reviewResult } from './engineering-sessions.js'
-import { atomicWrite, inOrder, readState, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
+import { atomicWrite, inOrder, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
 import { advanceIntegration, createIntegration, inspectIntegration, integrationTip, isAncestor,
   mergeDelivered, projectBase, removeTicketCheckout } from './engineering-worktree.js'
 import { output } from './tools.js'
@@ -115,6 +116,19 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       }
     })))
     return summaries.filter(Boolean)
+  }
+
+  async function diff(owner, id, project) {
+    const batch = await load(id)
+    if (!batch || batch.owner !== owner) throw new Error('No engineering Spec with that id.')
+    if (batch.project?.repo !== project.repo) throw new Error('This delivery belongs to another engineering project.')
+    if (batch.status !== 'delivered' || typeof batch.review?.commit !== 'string') {
+      throw new Error('A delivery diff is available after the batch is delivered.')
+    }
+    const evidence = batch.review.evidence
+    const file = typeof evidence === 'string' && isAbsolute(evidence) ? join(evidence, 'integrated.diff') : undefined
+    if (!file || !within(file, root)) throw new Error('No recorded diff for this delivery.')
+    return { kind: 'batch', id, sha: batch.review.commit, diff: await recordedDiff(file) }
   }
 
   async function records(batch, reconcile = false) {
@@ -436,5 +450,5 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     for (const entry of running) entry.controller.abort()
     await Promise.allSettled(running.map(entry => entry.finished))
   }
-  return { reserved, overview, details, merge, stop }
+  return { reserved, overview, details, diff, merge, stop }
 }

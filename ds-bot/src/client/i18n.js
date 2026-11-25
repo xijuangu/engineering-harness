@@ -1678,6 +1678,10 @@ const ZH = {
   "Merged": "已合并",
   "Batch": "批次",
   "Ticket": "任务单",
+  "View diff": "查看 Diff",
+  "Hide diff": "收起 Diff",
+  "Commit": "提交",
+  "No recorded diff for this delivery.": "这次交付没有记录 Diff。",
 }
 
 // Host errors stay English, since Bots read them too; they are translated where the

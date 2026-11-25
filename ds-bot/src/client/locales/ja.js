@@ -1729,6 +1729,10 @@ export const JA = {
   "Merged": "マージ済み",
   "Batch": "バッチ",
   "Ticket": "チケット",
+  "View diff": "Diff を表示",
+  "Hide diff": "Diff を閉じる",
+  "Commit": "コミット",
+  "No recorded diff for this delivery.": "この納品には Diff が記録されていません。",
 }
 
 export const HOST_ERRORS_JA = [

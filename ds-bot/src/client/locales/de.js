@@ -1764,6 +1764,10 @@ export const DE = {
   "Merged": "Zusammengeführt",
   "Batch": "Batch",
   "Ticket": "Ticket",
+  "View diff": "Diff anzeigen",
+  "Hide diff": "Diff ausblenden",
+  "Commit": "Commit",
+  "No recorded diff for this delivery.": "Für diese Lieferung ist kein Diff gespeichert.",
 }
 
 export const HOST_ERRORS_DE = [

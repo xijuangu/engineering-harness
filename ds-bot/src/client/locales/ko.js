@@ -1764,6 +1764,10 @@ export const KO = {
   "Merged": "병합됨",
   "Batch": "배치",
   "Ticket": "티켓",
+  "View diff": "Diff 보기",
+  "Hide diff": "Diff 숨기기",
+  "Commit": "커밋",
+  "No recorded diff for this delivery.": "이 배포에는 기록된 Diff가 없습니다.",
 }
 
 export const HOST_ERRORS_KO = [

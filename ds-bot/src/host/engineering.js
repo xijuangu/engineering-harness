@@ -7,7 +7,7 @@ import { createProjectRegistry } from './engineering-projects.js'
 import { mergeDelivered, openCheckout, projectBase, removeTicketCheckout } from './engineering-worktree.js'
 import { reviewPair, reviewResult, sessionRunner } from './engineering-sessions.js'
 import { installSpec } from './engineering-spec.js'
-import { atomicWrite, inOrder, readState, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
+import { atomicWrite, inOrder, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
 import { output } from './tools.js'
 
 const MAIN_GUIDANCE = [
@@ -20,6 +20,23 @@ const MAIN_GUIDANCE = [
   'For an approved Spec with multiple dependent Tickets, use engineering_spec to start the batch and read its integrated status. A verified individual candidate can still be waiting for integration. Report a batch delivered when its integrated SHA has passing dual-axis review verdicts.',
   'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
 ].join('\n')
+
+// The launcher passes its explicit initial project as JSON; an empty value keeps the
+// static engineering config. A malformed explicit value is a startup error.
+export function initialEngineeringProject(config, raw = process.env.DS_BOT_INITIAL_ENGINEERING_PROJECT) {
+  if (raw === undefined || raw === null || raw === '') return config
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error('DS_BOT_INITIAL_ENGINEERING_PROJECT must be JSON.')
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)
+    || typeof parsed.repo !== 'string' || !parsed.repo) {
+    throw new Error('DS_BOT_INITIAL_ENGINEERING_PROJECT must be a JSON object with a repo path.')
+  }
+  return parsed
+}
 
 function recordedSessions(root, warn) {
   const sessions = new Set()
@@ -43,7 +60,7 @@ function recordedSessions(root, warn) {
 }
 
 export function install(rt) {
-  const configured = rt.config.engineering
+  const configured = initialEngineeringProject(rt.config.engineering)
   const { ctx } = rt
   const root = join(rt.home, 'engineering')
   // Older Tickets used ordinary DSH Session ids. Keep their Sessions closed too.
@@ -106,6 +123,26 @@ export function install(rt) {
     return JSON.stringify({ repo, tracker: join(repo, '.scratch'), projects: projectState.projects,
       tickets: tickets.slice(0, 24), ...(batches.length ? { batches } : {}),
       ...(tickets.length > 24 ? { remaining: tickets.length - 24 } : {}), ...(unreadable ? { unreadable } : {}) })
+  }
+
+  async function diff({ owner, kind, id }, signal) {
+    if (kind !== 'ticket' && kind !== 'batch') throw new Error('Choose a Ticket or batch diff.')
+    if (typeof id !== 'string' || !ticketId.test(id)) throw new Error('Use a lowercase slug of at most 40 characters.')
+    const project = (await projects.listState(owner, signal)).active
+    if (!project) throw new Error('Select an engineering project to read a delivery diff.')
+    if (kind === 'batch') return specs.diff(owner, id, project)
+    const ticket = await find(id)
+    if (!ticket || ticket.owner !== owner) throw new Error('No engineering Ticket with that id.')
+    if (ticket.project?.repo !== project.repo) throw new Error('This delivery belongs to another engineering project.')
+    if (ticket.batch !== undefined) throw new Error('Use the batch diff for a Ticket in a batch.')
+    const attempt = ticket.attempts.at(-1)
+    if (attempt?.status !== 'delivered' || typeof attempt.candidate !== 'string') {
+      throw new Error('A delivery diff is available after the Ticket is delivered.')
+    }
+    return {
+      kind: 'ticket', id, sha: attempt.candidate,
+      diff: await recordedDiff(join(root, ticket.id, `attempt-${attempt.number}`, 'candidate.diff')),
+    }
   }
 
   async function save(ticket) {
@@ -176,7 +213,7 @@ export function install(rt) {
       const skills = typeof implResult === 'string' ? [] : implResult?.skills ?? []
       await evidence('implementer.md', `${implText}\n`)
       await evidence('verification.md', `${verification}\n`)
-      attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.isError).length, skills }
+      attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.status === 'failed' || c.status === 'error').length, skills }
       attempt.verification = verification
 
       const candidate = await checkout.commit()
@@ -290,10 +327,13 @@ export function install(rt) {
     const last = current.attempts.at(-1)
     if (last?.status !== 'delivered' || !last.candidate) throw new Error('Merge requires a delivered Ticket.')
     if (current.merge?.mergeCommit) return current
-    const result = await mergeDelivered(current.project.repo, { branch: last.branch, commit: last.candidate, base: current.base, targetBranch }, signal)
-    await removeTicketCheckout(current.project, last.base ?? current.base, `${current.id}-${last.runId}`, last.candidate)
+    // The delivered attempt may have started from a newer base than the Ticket's
+    // original base; merge, clean up, and report from that same attempt base.
+    const base = last.base ?? current.base
+    const result = await mergeDelivered(current.project.repo, { branch: last.branch, commit: last.candidate, base, targetBranch }, signal)
+    await removeTicketCheckout(current.project, base, `${current.id}-${last.runId}`, last.candidate)
       .catch(error => rt.warn('engineering: could not clean merged Ticket %s: %s', current.id, error))
-    current.merge = { ...result, mergedAt: Date.now() }
+    current.merge = { ...result, ...(base?.commit ? { base: base.commit } : {}), mergedAt: Date.now() }
     await save(current)
     return current
   }
@@ -400,6 +440,7 @@ export function install(rt) {
     registerProject: (args, signal) => projects.register(args, signal),
     selectProject: args => projects.select(args),
     removeProject: args => projects.remove(args),
+    diff: (args, signal) => diff(args, signal),
     async mergeTicket(args, signal) {
       if (typeof args?.id !== 'string' || !ticketId.test(args.id)) throw new Error('Use a lowercase Ticket slug of at most 40 characters.')
       return JSON.parse(report(await inOrder(commands, args.id, () => mergeTicketCore(args, signal))))

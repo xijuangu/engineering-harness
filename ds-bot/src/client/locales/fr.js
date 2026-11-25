@@ -1729,6 +1729,10 @@ export const FR = {
   "Merged": "Fusionné",
   "Batch": "Lot",
   "Ticket": "Ticket",
+  "View diff": "Voir le diff",
+  "Hide diff": "Masquer le diff",
+  "Commit": "Commit",
+  "No recorded diff for this delivery.": "Cette livraison n’a pas de diff enregistré.",
 }
 
 export const HOST_ERRORS_FR = [

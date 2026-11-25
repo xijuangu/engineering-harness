@@ -110,6 +110,69 @@ test('api/bot engineering endpoints manage projects and require confirmation for
   assert.equal(removed.value.projects.length, 1)
 })
 
+test('api/bot serves pinned plain-text diffs for delivered tickets and batches in the active project', async t => {
+  const { root, home, rt, call } = bootHost(t)
+  await rt.bootstrap()
+  const repoA = makeGitRepo(root, 'diff-a')
+  const repoB = makeGitRepo(root, 'diff-b')
+  const registered = await call('engineering-project-register', { repo: repoA })
+  assert.equal(registered.ok, true, registered.error?.message)
+  const mainId = rt.state.mainBotIds[0]
+  const worktrees = registered.value.project.worktrees
+  const base = execFileSync('git', ['-C', repoA, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const { openCheckout } = await import('../src/host/engineering-worktree.js')
+  const checkout = await openCheckout({ repo: repoA, worktrees }, { repo: repoA, commit: base, standards: '', standardsFiles: [] }, 'diff-t1-r1')
+  await checkout.write('docs/diff.md', '# Diff\n')
+  const { commit } = await checkout.commit()
+
+  const ticketDir = join(home, 'engineering', 'diff-t1')
+  mkdirSync(join(ticketDir, 'attempt-1'), { recursive: true })
+  writeFileSync(join(ticketDir, 'attempt-1', 'candidate.diff'), 'diff --git a/docs/diff.md b/docs/diff.md\n+Diff\n')
+  writeFileSync(join(ticketDir, 'state.json'), JSON.stringify({
+    id: 'diff-t1', owner: mainId, project: { repo: repoA, worktrees }, base: { repo: repoA, commit: base },
+    spec: 'Spec', body: 'Ticket',
+    attempts: [{ number: 1, runId: 'r1', status: 'delivered', stage: 'delivered', branch: checkout.branch, candidate: commit }],
+  }))
+
+  const ticketDiff = await call('engineering-diff', { kind: 'ticket', id: 'diff-t1' })
+  assert.equal(ticketDiff.ok, true, ticketDiff.error?.message)
+  assert.equal(ticketDiff.value.sha, commit)
+  assert.match(ticketDiff.value.diff, /\+Diff/)
+
+  const denied = await call('engineering-diff', { owner: 'not-main', kind: 'ticket', id: 'diff-t1' })
+  assert.equal(denied.ok, false)
+  assert.match(denied.error.message, /Only a Main Bot/)
+
+  await call('engineering-project-register', { repo: repoB, select: true })
+  const otherProject = await call('engineering-diff', { kind: 'ticket', id: 'diff-t1' })
+  assert.equal(otherProject.ok, false)
+  assert.match(otherProject.error.message, /another engineering project/)
+  await call('engineering-project-select', { repo: repoA })
+
+  const evidence = join(home, 'engineering', '.specs', 'diff-batch', 'review-fixed')
+  mkdirSync(evidence, { recursive: true })
+  writeFileSync(join(evidence, 'integrated.diff'), 'diff --git a/docs/batch.md b/docs/batch.md\n+Batch\n')
+  writeFileSync(join(home, 'engineering', '.specs', 'diff-batch', 'state.json'), JSON.stringify({
+    id: 'diff-batch', owner: mainId, project: { repo: repoA, worktrees }, base: { repo: repoA, commit: base },
+    branch: 'engineering/spec-diff-batch', status: 'delivered', stage: 'delivered', tickets: [],
+    integrated: {}, failures: {}, review: { commit: base, evidence, reviews: {} },
+  }))
+  const batchDiff = await call('engineering-diff', { kind: 'batch', id: 'diff-batch' })
+  assert.equal(batchDiff.ok, true, batchDiff.error?.message)
+  assert.equal(batchDiff.value.sha, base)
+  assert.match(batchDiff.value.diff, /\+Batch/)
+
+  rmSync(join(ticketDir, 'attempt-1', 'candidate.diff'))
+  const missingTicket = await call('engineering-diff', { kind: 'ticket', id: 'diff-t1' })
+  assert.equal(missingTicket.ok, false)
+  assert.match(missingTicket.error.message, /No recorded diff/)
+
+  rmSync(join(evidence, 'integrated.diff'))
+  const missingBatch = await call('engineering-diff', { kind: 'batch', id: 'diff-batch' })
+  assert.equal(missingBatch.ok, false)
+  assert.match(missingBatch.error.message, /No recorded diff/)
+})
+
 test('EngineeringSection UI registers/switches projects and guards merge behind explicit confirmation', async () => {
   const { outputFiles } = await build({
     stdin: { contents: "export { EngineeringSection } from './src/client/engineering-panel.js'", resolveDir: PLUGIN },
@@ -178,11 +241,16 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   }
 
   const calls = []
+  const ticketSha = 'a'.repeat(40)
+  const batchSha = 'b'.repeat(40)
   let currentState = {
     activeRepo: '/repos/alpha',
     projects: [{ repo: '/repos/alpha', name: 'alpha' }, { repo: '/repos/beta', name: 'beta' }],
-    tickets: [{ id: 'doc-update', attempt: 1, status: 'delivered', stage: 'delivered', candidate: 'abcdef1234567890', branch: 'engineering/doc-update' }],
-    batches: [{ id: 'spec-batch', status: 'delivered', stage: 'delivered', commit: '123456abcdef7890', branch: 'engineering/spec-batch' }],
+    tickets: [{ id: 'doc-update', attempt: 1, status: 'delivered', stage: 'delivered', candidate: ticketSha, branch: 'engineering/doc-update' }],
+    batches: [
+      { id: 'spec-batch', status: 'delivered', stage: 'delivered', commit: batchSha, branch: 'engineering/spec-batch' },
+      { id: 'spec-failed', status: 'delivered', stage: 'delivered', commit: 'c'.repeat(40), branch: 'engineering/spec-failed' },
+    ],
   }
   const actions = {
     folders: async () => ({ team: '/team', picker: null, folders: [] }),
@@ -196,6 +264,15 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
       return currentState
     },
     engineeringMergeBatch: async body => { calls.push(['mergeBatch', { ...body }]); return currentState },
+    engineeringDiff: async body => {
+      calls.push(['diff', { ...body }])
+      if (body.id === 'spec-failed') throw new Error('No recorded diff for this delivery.')
+      return {
+        kind: body.kind, id: body.id,
+        sha: body.kind === 'ticket' ? ticketSha : batchSha,
+        diff: body.kind === 'ticket' ? 'diff --git a/a b/a\n+alpha' : 'diff --git a/b b/b\n+beta',
+      }
+    },
   }
   props = { owner: 'main-1', roster: { readOnly: false }, actions, run: p => Promise.resolve(p).then(() => true) }
   renderFn = () => expand(EngineeringSection(props))
@@ -241,4 +318,38 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   const batchConfirmBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Confirm merge', updatedBatchRow)[0]
   await batchConfirmBtn.props.onClick()
   assert.deepEqual(calls[3], ['mergeBatch', { owner: 'main-1', id: 'spec-batch', confirm: true }])
+
+  // Read-only plain-text diffs with explicit commit SHAs for a Ticket and a batch.
+  const ticketRowBeforeDiff = collect(n => n.props?.['data-key'] === 'ticket:doc-update')[0]
+  const ticketDiffBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'View diff', ticketRowBeforeDiff)[0]
+  assert.ok(ticketDiffBtn, 'ticket diff button')
+  await ticketDiffBtn.props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  rerender()
+  const ticketRowWithDiff = collect(n => n.props?.['data-key'] === 'ticket:doc-update')[0]
+  assert.deepEqual(calls[4], ['diff', { owner: 'main-1', kind: 'ticket', id: 'doc-update' }])
+  assert.ok(flatten(ticketRowWithDiff).join('').includes(ticketSha), 'full ticket SHA')
+  const ticketPatch = collect(n => n.type === 'pre', ticketRowWithDiff)[0]
+  assert.ok(ticketPatch, 'ticket diff is plain text')
+  assert.match(flatten(ticketPatch).join(''), /\+alpha/)
+
+  const batchRowBeforeDiff = collect(n => n.props?.['data-key'] === 'batch:spec-batch')[0]
+  const batchDiffBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'View diff', batchRowBeforeDiff)[0]
+  assert.ok(batchDiffBtn, 'batch diff button')
+  await batchDiffBtn.props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  rerender()
+  const batchRowWithDiff = collect(n => n.props?.['data-key'] === 'batch:spec-batch')[0]
+  assert.deepEqual(calls[5], ['diff', { owner: 'main-1', kind: 'batch', id: 'spec-batch' }])
+  assert.ok(flatten(batchRowWithDiff).join('').includes(batchSha), 'full batch SHA')
+  const batchPatch = collect(n => n.type === 'pre', batchRowWithDiff)[0]
+  assert.match(flatten(batchPatch).join(''), /\+beta/)
+
+  const failedRow = collect(n => n.props?.['data-key'] === 'batch:spec-failed')[0]
+  const failedDiffBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'View diff', failedRow)[0]
+  await failedDiffBtn.props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  rerender()
+  const failedRowAfter = collect(n => n.props?.['data-key'] === 'batch:spec-failed')[0]
+  assert.match(flatten(failedRowAfter).join(''), /No recorded diff for this delivery/)
 })

@@ -1764,6 +1764,10 @@ export const ES = {
   "Merged": "Fusionado",
   "Batch": "Lote",
   "Ticket": "Ticket",
+  "View diff": "Ver diff",
+  "Hide diff": "Ocultar diff",
+  "Commit": "Commit",
+  "No recorded diff for this delivery.": "Esta entrega no tiene un diff registrado.",
 }
 
 export const HOST_ERRORS_ES = [
