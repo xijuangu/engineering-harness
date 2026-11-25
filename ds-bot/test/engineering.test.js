@@ -287,6 +287,14 @@ test('the startup seed canonicalizes, updates stored config, and runtime removal
   assert.equal(stored.projects[repo].worktrees, seedWorktrees)
   assert.equal(stored.projects[repo].name, 'Seed')
 
+  // A runtime registration for the same repository wins over the stored seed.
+  const runtimeWorktrees = join(home, 'runtime-worktrees')
+  const updated = JSON.parse(await call('engineering_project', {
+    action: 'register', repo, worktrees: runtimeWorktrees, name: 'Runtime',
+  }))
+  assert.equal(updated.project.name, 'Runtime')
+  assert.equal(JSON.parse(await call('engineering_project', { action: 'list' })).projects[0].worktrees, runtimeWorktrees)
+
   const removed = JSON.parse(await call('engineering_project', { action: 'remove', repo }))
   assert.deepEqual(removed.projects, [])
   assert.equal(mainWorkDir, undefined, 'removing the active project also leaves its working folder')

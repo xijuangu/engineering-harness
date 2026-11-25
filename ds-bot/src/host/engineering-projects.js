@@ -37,6 +37,7 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
   const writes = new Map()
   let seed
   let seedPromise
+  let seedStored = false
   // An explicitly supplied initial project comes back on every start, so removing it
   // sticks for this process only; the next start without that argument keeps it gone.
   let seedRemoved = false
@@ -66,6 +67,7 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
         const registry = await readRegistry()
         registry.projects[repo] = { ...registry.projects[repo], ...seed }
         await saveRegistry(registry)
+        seedStored = true
       } catch (error) {
         rt.warn?.('engineering: could not store the initial project: %s', error)
       }
@@ -94,7 +96,9 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
 
   function combinedMap(registry) {
     const map = { ...registry.projects }
-    if (seed && !seedRemoved) map[seed.repo] = { ...map[seed.repo], ...seed }
+    // A stored seed is already the registry entry, so a later runtime registration
+    // for the same repository wins; a reading Host still shows the unstored seed.
+    if (seed && !seedRemoved && !seedStored) map[seed.repo] = { ...map[seed.repo], ...seed }
     return map
   }
 
