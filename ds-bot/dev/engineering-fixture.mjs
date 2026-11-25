@@ -2,9 +2,19 @@ export const example = {
   id: 'issue-code',
   source: 'issue-code.mjs',
   tests: 'issue-code.test.mjs',
+  docFile: 'docs/issue-code.md',
+  docContent: '# Issue Code Formatter\n\n`formatIssueCode(project, issue)` uppercases alphabetic project codes and validates positive integer issue numbers.\n',
   privateContext: 'main-only-context-7f12fe',
   spec: '# Normalize issue codes\n\nFormat an issue as `PROJECT-number`. Uppercase the alphabetic project code. Preserve rejection of invalid codes and non-positive integers.',
-  ticket: '# Issue code casing\n\n- [ ] `formatIssueCode("ops", 12)` returns `OPS-12`.\n- [ ] Keep mixed-case, uppercase and invalid input behavior covered through the public function.\n- [ ] Show a failing assertion before fixing the implementation.',
+  ticket: '# Issue code casing\n\n- [ ] `formatIssueCode("ops", 12)` returns `OPS-12`.\n- [ ] Keep mixed-case, uppercase and invalid input behavior covered through the public function.\n- [ ] Document `formatIssueCode` in `docs/issue-code.md` and verify tests cleanly.',
+}
+
+export const noStandardsCase = {
+  id: 'no-standards-doc',
+  file: 'CHANGELOG.md',
+  content: '# Changelog\n\n- Document initial utility behavior.\n',
+  spec: '# Document release notes\n\nAdd a short changelog entry in `CHANGELOG.md`.',
+  ticket: '# Release changelog entry\n\n- [ ] Create `CHANGELOG.md` with initial release entry and verify in git.',
 }
 
 export const sampleStandards = '# Coding standards\n\nUse `const` for local bindings that are never reassigned. Keep the validation and formatting in the public function.\n'
@@ -76,5 +86,6 @@ export const dialogue = {
   start: '批准执行 issue-code，按已确认的 Spec 和 Ticket 开工。',
   status: '查询 issue-code 当前进度。',
   rework: '批准 issue-code 按两轴审查意见返工第一轮。',
+  merge: '确认将已交付的 issue-code 分支合并回当前目标分支。',
   retro: '为已交付的 issue-code 写 Retro。',
 }

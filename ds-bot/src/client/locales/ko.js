@@ -1751,6 +1751,19 @@ export const KO = {
   "Open this running session": "실행 중인 세션 열기",
   "A running session keeps using model calls in the background.": "실행 중인 세션은 백그라운드에서 모델 호출을 계속 사용합니다.",
   "This session is still running. Wait for it to finish, or stop it.": "이 세션은 아직 실행 중입니다. 끝날 때까지 기다리거나 중지하세요.",
+  "Engineering": "엔지니어링",
+  "Engineering project": "엔지니어링 프로젝트",
+  "No engineering project selected.": "선택된 엔지니어링 프로젝트가 없습니다.",
+  "Project repository path": "프로젝트 저장소 경로",
+  "Add project": "프로젝트 추가",
+  "Remove project": "프로젝트 제거",
+  "Tickets & Batches": "티켓 및 배치",
+  "No tickets or batches yet.": "아직 티켓이나 배치가 없습니다.",
+  "Merge…": "병합…",
+  "Confirm merge": "병합 확인",
+  "Merged": "병합됨",
+  "Batch": "배치",
+  "Ticket": "티켓",
 }
 
 export const HOST_ERRORS_KO = [

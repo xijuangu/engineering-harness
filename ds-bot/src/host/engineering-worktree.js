@@ -6,20 +6,17 @@ import { promisify } from 'node:util'
 import { within } from './folders.js'
 
 const execute = promisify(execFile)
-const MAX_DIFF = 48_000
-const MAX_FILE = 32_000
-const SAFE_PATH = /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$/
+const MAX_DIFF = 128_000
+const MAX_FILE = 64_000
+const MAX_STANDARDS = 32_000
 const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const CHECKOUT_NAME = /^[a-z0-9][a-z0-9-]{0,90}$/
 const AUTHOR = ['-c', 'user.name=Engineering Harness', '-c', 'user.email=engineering-harness@local.invalid']
-
-export function testText(result) {
-  return result.runs.map(run => [`Command: ${JSON.stringify(run.command)}`, `Exit code: ${run.exitCode}`, '', run.stdout, run.stderr].join('\n')).join('\n')
-}
+const STANDARDS_CANDIDATES = ['CODING_STANDARDS.md', 'CONTRIBUTING.md', 'AGENTS.md', 'CLAUDE.md']
 
 async function git(cwd, args, signal) {
   const { stdout } = await execute('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], {
-    cwd, signal, timeout: 20_000, maxBuffer: 256 * 1024,
+    cwd, signal, timeout: 20_000, maxBuffer: 512 * 1024,
     env: {
       PATH: process.env.PATH, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
       GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', GIT_NO_LAZY_FETCH: '1',
@@ -29,23 +26,70 @@ async function git(cwd, args, signal) {
 }
 
 function validate(config) {
-  if (![config.repo, config.worktrees].every(path => typeof path === 'string' && isAbsolute(path))) {
+  if (![config?.repo, config?.worktrees].every(path => typeof path === 'string' && isAbsolute(path))) {
     throw new Error('Engineering requires absolute repo and worktrees paths.')
   }
-  const { sourceFiles, testFiles } = config
-  if (![sourceFiles, testFiles].every(files => Array.isArray(files) && files.length > 0)) {
-    throw new Error('Engineering requires sourceFiles and testFiles.')
-  }
-  const files = [...sourceFiles, ...testFiles]
-  if (new Set(files).size !== files.length || files.some(path => typeof path !== 'string' || !SAFE_PATH.test(path) || path === 'CODING_STANDARDS.md')) {
-    throw new Error('Engineering file lists must contain distinct relative paths and exclude CODING_STANDARDS.md.')
-  }
-  return files
 }
 
-async function requireStandardsFile(repo, commit, signal) {
-  const entry = await git(repo, ['ls-tree', commit, '--', 'CODING_STANDARDS.md'], signal)
-  if (!/^100(?:644|755) blob /.test(entry)) throw new Error('The pinned CODING_STANDARDS.md must be a regular Git file.')
+export function safeRelativePath(file) {
+  if (typeof file !== 'string' || !file || file.startsWith('/') || file.includes('\0') || file.includes('\\')) {
+    throw new Error(`Path must be a safe relative path inside the worktree: ${String(file)}`)
+  }
+  const segments = file.split('/')
+  if (segments.some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git')) {
+    throw new Error(`Path must be a safe relative path inside the worktree: ${file}`)
+  }
+  return segments
+}
+
+async function resolveNoSymlinks(root, file, { mustExist }) {
+  const segments = safeRelativePath(file)
+  const physicalRoot = await realpath(root)
+  let current = physicalRoot
+  for (let i = 0; i < segments.length; i += 1) {
+    const isLeaf = i === segments.length - 1
+    current = join(current, segments[i])
+    let stat
+    try {
+      stat = await lstat(current)
+    } catch (error) {
+      if (error.code === 'ENOENT' && !mustExist) {
+        if (!within(current, physicalRoot)) throw new Error(`${file} escapes the ticket worktree.`)
+        return join(physicalRoot, ...segments)
+      }
+      throw error
+    }
+    if (stat.isSymbolicLink()) throw new Error(`${file} must be a regular file in the ticket worktree.`)
+    if (!isLeaf && !stat.isDirectory()) throw new Error(`${file} traverses a non-directory entry.`)
+    if (isLeaf && mustExist) {
+      if (!stat.isFile() || stat.nlink !== 1) throw new Error(`${file} must be a regular file in the ticket worktree.`)
+      if (stat.size > MAX_FILE) throw new Error(`${file} exceeds the ticket file limit.`)
+    }
+  }
+  const resolved = await realpath(current)
+  if (resolved !== current || !within(resolved, physicalRoot)) {
+    throw new Error(`${file} must be a regular file in the ticket worktree.`)
+  }
+  return resolved
+}
+
+async function discoverStandards(repo, commit, signal) {
+  const standardsFiles = []
+  const sections = []
+  let used = 0
+  for (const name of STANDARDS_CANDIDATES) {
+    const entry = await git(repo, ['ls-tree', commit, '--', name], signal)
+    if (!entry) continue
+    if (!/^100(?:644|755) blob /.test(entry)) throw new Error(`${name} must be a regular Git file.`)
+    const content = (await git(repo, ['show', `${commit}:${name}`], signal)).trim()
+    if (!content) continue
+    const chunk = `## ${name}\n\n${content}`
+    if (used + chunk.length > MAX_STANDARDS) continue
+    standardsFiles.push(name)
+    sections.push(chunk)
+    used += chunk.length + 2
+  }
+  return { standardsFiles, standards: sections.join('\n\n') }
 }
 
 export async function projectBase(config, signal, pinned) {
@@ -55,10 +99,13 @@ export async function projectBase(config, signal, pinned) {
   if ((await git(repo, ['rev-parse', '--show-toplevel'], signal)).trim() !== repo) throw new Error('Engineering repo must be the Git project root.')
   const commit = (await git(repo, ['rev-parse', `${pinned ?? 'HEAD'}^{commit}`], signal)).trim()
   if (pinned !== undefined && pinned !== commit) throw new Error('The engineering base must name a commit.')
-  await requireStandardsFile(repo, commit, signal)
-  const standards = await git(repo, ['show', `${commit}:CODING_STANDARDS.md`], signal)
-  if (!standards.trim() || standards.length > MAX_FILE) throw new Error('The pinned CODING_STANDARDS.md must be non-empty and fit the review input.')
-  return { repo, commit, standards }
+  const { standards, standardsFiles } = await discoverStandards(repo, commit, signal)
+  if (pinned !== undefined) return { repo, commit, standards, standardsFiles }
+  const branch = await git(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'], signal).then(name => name.trim()).catch(error => {
+    if (error.code !== 1) throw error
+    return null
+  })
+  return { repo, commit, branch, standards, standardsFiles }
 }
 
 async function checkoutPath(config, base, name) {
@@ -78,36 +125,54 @@ async function verifyCheckout(path, commit, signal) {
   if (head !== commit || status !== '') throw new Error('Verification requires a clean candidate at its pinned commit.')
 }
 
-async function regularFile(path, file) {
-  const target = join(path, file)
-  const stat = await lstat(target)
-  if (!stat.isFile() || stat.nlink !== 1 || await realpath(target) !== target) throw new Error(`${file} must be a regular file in the ticket worktree.`)
-  if (stat.size > MAX_FILE) throw new Error(`${file} exceeds the ticket file limit.`)
-  return target
+async function verifyRegularCommitEntries(repo, baseCommit, targetCommit, signal) {
+  const raw = await git(repo, ['diff', '--raw', '-z', '--no-renames', baseCommit, targetCommit], signal)
+  if (!raw) throw new Error('A candidate requires at least one committed file change.')
+  const tokens = raw.split('\0').filter(Boolean)
+  for (let i = 0; i < tokens.length; i += 2) {
+    const meta = tokens[i]
+    const file = tokens[i + 1]
+    safeRelativePath(file)
+    const parts = meta.split(' ')
+    const newMode = parts[1]
+    const status = parts[4]
+    if (!status.startsWith('D') && !/^100(?:644|755)$/.test(newMode)) {
+      throw new Error(`${file} must be a regular Git file.`)
+    }
+  }
 }
 
 export async function openCheckout(config, base, name, signal) {
-  const files = validate(config)
+  validate(config)
   const path = await checkoutPath(config, base, name)
-  await requireStandardsFile(base.repo, base.commit, signal)
   const branch = `engineering/${name}`
   await git(base.repo, ['worktree', 'add', '--quiet', '-b', branch, path, base.commit], signal)
+  const marker = join(path, '.git')
+  const expectedMarker = await readFile(marker, 'utf8')
 
-  async function approvedFile(file) {
-    if (!files.includes(file)) throw new Error(`${file} is outside the ticket file list.`)
-    return regularFile(path, file)
+  async function verifyWorktree() {
+    const stat = await lstat(marker).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    if (!stat?.isFile() || stat.nlink !== 1 || await realpath(path) !== path || await readFile(marker, 'utf8') !== expectedMarker) {
+      throw new Error('Git worktree marker changed during the Ticket.')
+    }
   }
 
   async function read(file) {
-    return readFile(await approvedFile(file), 'utf8')
+    const target = await resolveNoSymlinks(path, file, { mustExist: true })
+    return readFile(target, 'utf8')
   }
 
   async function write(file, content) {
     if (typeof content !== 'string' || Buffer.byteLength(content) > MAX_FILE) throw new Error('The replacement exceeds the ticket file limit.')
-    const target = await approvedFile(file)
+    const target = await resolveNoSymlinks(path, file, { mustExist: false })
+    await mkdir(dirname(target), { recursive: true })
+    const existing = await lstat(target).catch(error => (error.code === 'ENOENT' ? undefined : Promise.reject(error)))
+    const mode = existing ? existing.mode & 0o777 : 0o644
     const temp = join(dirname(target), `.engineering-${randomUUID()}`)
     try {
-      await writeFile(temp, content, { flag: 'wx', mode: (await lstat(target)).mode & 0o777 })
+      await writeFile(temp, content, { flag: 'wx', mode })
       await rename(temp, target)
     } finally {
       await rm(temp, { force: true })
@@ -116,33 +181,41 @@ export async function openCheckout(config, base, name, signal) {
 
   async function changes() {
     signal?.throwIfAborted()
+    await verifyWorktree()
     const head = (await git(path, ['rev-parse', 'HEAD'], signal)).trim()
-    if (head !== base.commit) throw new Error('The ticket worktree no longer points at its pinned base.')
+    if (!await isAncestor(path, base.commit, head, signal)) {
+      throw new Error('The ticket worktree no longer descends from its pinned base.')
+    }
     const status = await git(path, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'], signal)
-    const changed = status.split('\0').filter(Boolean).map(line => line.slice(3))
-    await Promise.all(changed.map(approvedFile))
-    return changed
+    const entries = status.split('\0').filter(Boolean).map(line => ({ code: line.slice(0, 2), file: line.slice(3) }))
+    for (const { code, file } of entries) {
+      await resolveNoSymlinks(path, file, { mustExist: !code.includes('D') })
+    }
+    return entries.map(entry => entry.file)
   }
 
   async function commit() {
     const changed = await changes()
-    if (!config.sourceFiles.some(file => changed.includes(file)) || !config.testFiles.some(file => changed.includes(file))) {
-      throw new Error('A candidate requires both source and test changes.')
+    if (changed.length > 0) {
+      await git(path, ['add', '-A', '--', ...changed], signal)
+      await git(path, ['diff', '--cached', '--check'], signal)
+      await git(path, [...AUTHOR, 'commit', '--quiet', '--no-gpg-sign', '-m', `Implement ${name}`], signal)
     }
-    await git(path, ['add', '--', ...changed], signal)
-    await git(path, ['diff', '--cached', '--check'], signal)
-    const diff = await git(path, ['diff', '--cached', '--no-ext-diff', '--no-textconv', base.commit], signal)
-    if (diff.length > MAX_DIFF) throw new Error('The candidate diff exceeds the review budget.')
-    await git(path, [...AUTHOR,
-      'commit', '--quiet', '--no-gpg-sign', '-m', `Implement ${name}`], signal)
     const candidate = (await git(path, ['rev-parse', 'HEAD'], signal)).trim()
-    const pinnedDiff = await git(path, ['diff', '--no-ext-diff', '--no-textconv', `${base.commit}...${candidate}`], signal)
-    if (pinnedDiff !== diff) throw new Error('The committed diff changed after candidate verification.')
-    return { commit: candidate, diff: pinnedDiff }
+    if (candidate === base.commit) throw new Error('A candidate requires at least one committed file change.')
+    await verifyRegularCommitEntries(path, base.commit, candidate, signal)
+    const diff = await git(path, ['diff', '--no-ext-diff', '--no-textconv', `${base.commit}...${candidate}`], signal)
+    if (!diff) throw new Error('A candidate requires a non-empty diff from its pinned base.')
+    if (diff.length > MAX_DIFF) throw new Error('The candidate diff exceeds the review budget.')
+    return { commit: candidate, diff }
   }
 
-  await Promise.all(files.map(approvedFile))
-  return { path, branch, read, write, changes, commit, verifyCandidate: candidate => verifyCheckout(path, candidate, signal) }
+  async function verifyCandidate(candidate) {
+    await verifyWorktree()
+    await verifyCheckout(path, candidate, signal)
+  }
+
+  return { path, branch, read, write, changes, commit, verifyCandidate }
 }
 
 function integrationRef(branch) {
@@ -202,7 +275,7 @@ export async function advanceIntegration(repo, branch, expected, commit, signal)
 }
 
 export async function inspectIntegration(config, base, { tip, candidate, signal }, inspect) {
-  const files = validate(config)
+  validate(config)
   requireCommit(tip)
   if (candidate !== undefined) requireCommit(candidate)
   const path = await checkoutPath(config, base, `integration-${randomUUID()}`)
@@ -217,10 +290,7 @@ export async function inspectIntegration(config, base, { tip, candidate, signal 
     if (candidate !== undefined && (await git(path, ['show', '-s', '--format=%P', commit], signal)).trim() !== `${tip} ${candidate}`) {
       throw new Error('The integration commit must have the pinned tip and candidate as parents.')
     }
-    const changed = await git(path, ['diff', '--name-only', '-z', '--no-renames', base.commit, commit], signal)
-    const outside = changed.split('\0').find(file => file && !files.includes(file))
-    if (outside) throw new Error(`${outside} is outside the approved integration file list.`)
-    await Promise.all(files.map(file => regularFile(path, file)))
+    await verifyRegularCommitEntries(path, base.commit, commit, signal)
     await verifyCheckout(path, commit, signal)
     const diff = async () => {
       const text = await git(path, ['diff', '--no-ext-diff', '--no-textconv', base.commit, commit], signal)
@@ -246,57 +316,46 @@ export async function removeTicketCheckout(config, base, name, candidate) {
   await git(base.repo, ['worktree', 'remove', path])
 }
 
-export async function runNodeTests(ctx, path, files, signal) {
-  const timeout = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
-  const sandbox = ctx.get('sandbox')
-  const subprocess = ctx.get('subprocess')
-  if (!sandbox || !subprocess) throw new Error('Engineering tests require DSH sandbox and subprocess services.')
-  // In this Node permission mode, a CLI run only loads the first positional file.
-  // Keep a single deadline while collecting separate TAP evidence for each file.
-  const runs = []
-  for (const file of files) runs.push(await runTestFile({ sandbox, subprocess, path, file, timeout }))
-  const executed = runs.reduce((total, run) => total + run.executed, 0)
-  const failure = runs.find(run => run.exitCode !== 0)
-  return { runs, executed, exitCode: failure ? failure.exitCode : 0,
-    passed: executed > 0 && runs.every(run => run.passed),
-    assertionFailed: runs.some(run => run.assertionFailed) && runs.every(run => run.passed || run.assertionFailed) }
-}
-
-async function runTestFile({ sandbox, subprocess, path, file, timeout }) {
-  timeout.throwIfAborted()
-  const argv = [process.execPath, '--permission', `--allow-fs-read=${path}`, '--test', '--test-isolation=none', '--test-reporter=tap', `./${file}`]
-  const confined = await sandbox.confine(argv, { mode: 'read-only', workspaceRoot: path }, timeout)
-  if (confined.enforcement !== 'full') throw new Error('Engineering tests require full read-only sandbox enforcement.')
-  const child = subprocess.spawn({
-    argv: confined.argv, cwd: path, signal: timeout, graceMs: 200,
-    env: { NODE_OPTIONS: undefined, NODE_PATH: undefined, NO_COLOR: '1' },
-    stdio: { stdin: 'ignore', stdout: { maxBytes: 64_000 }, stderr: { maxBytes: 16_000 } },
-  })
-  let result
-  let drained
+export async function mergeDelivered(repoPath, { branch, commit, base, targetBranch }, signal) {
+  requireCommit(commit)
+  const repo = await realpath(repoPath)
+  if ((await git(repo, ['rev-parse', '--show-toplevel'], signal)).trim() !== repo) {
+    throw new Error('Engineering merge target must be the Git project root.')
+  }
+  const verified = (await git(repo, ['rev-parse', '--verify', `${commit}^{commit}`], signal)).trim()
+  if (verified !== commit) throw new Error('Delivered commit was not found in the repository.')
+  if (branch !== undefined) {
+    const refTip = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], signal).catch(() => '')
+    if (refTip.trim() && refTip.trim() !== commit) {
+      throw new Error(`Delivery branch ${branch} no longer points at ${commit}.`)
+    }
+  }
+  const status = await git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], signal)
+  if (status !== '') throw new Error('Target repository must have a clean working tree before merging.')
+  let currentBranch
   try {
-    result = await child.done
-  } finally {
-    child.terminate()
-    drained = await child.waitForExit(AbortSignal.timeout(3_000)).catch(() => false)
+    currentBranch = (await git(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'], signal)).trim()
+  } catch {
+    throw new Error('Target repository HEAD must be on a branch before merging.')
   }
-  if (!drained) throw new Error('Engineering test process did not exit.')
-  timeout.throwIfAborted()
-  const stdout = child.collected.stdout.readFrom(0)
-  const stderr = child.collected.stderr.readFrom(0)
-  if (stdout.lossy || stderr.lossy) throw new Error('Engineering test output exceeds the evidence budget.')
-  const text = stdout.text.replaceAll('\r\n', '\n').trimEnd()
-  const summary = /\n1\.\.\d+\n# tests (\d+)\n# suites (\d+)\n# pass (\d+)\n# fail (\d+)\n# cancelled (\d+)\n# skipped (\d+)\n# todo (\d+)\n# duration_ms [\d.]+$/.exec(text)
-  const [tests, suites, pass, fail, cancelled, skipped, todo] = summary?.slice(1).map(Number) ?? []
-  const valid = text.startsWith('TAP version 13\n') && cancelled === 0 && tests === pass + fail + skipped + todo
-  const name = /^# Subtest: (.*)$/m.exec(text)?.[1]
-  // Node also reports a file it merely loaded as one test, named after the file.
-  const fileOnly = tests === 1 && suites === 0 && name?.replace(/\\+/g, '/') === file
-  const executed = valid && !fileOnly ? pass + fail : 0
-  return {
-    command: ['node', ...argv.slice(1)], exitCode: result.exitCode, stdout: stdout.text, stderr: stderr.text,
-    executed, passed: valid && result.exitCode === 0 && fail === 0,
-    assertionFailed: valid && result.exitCode === 1 && executed > 0 && fail > 0
-      && /^\s*not ok\b/m.test(text) && /^\s+code: ['"]?ERR_ASSERTION['"]?\s*$/m.test(text),
+  const expectedBranch = targetBranch ?? base?.branch
+  if (expectedBranch === null) throw new Error('Select an explicit target branch for work approved from a detached HEAD.')
+  if (expectedBranch !== undefined && currentBranch !== expectedBranch) {
+    throw new Error(`Target repository is on ${currentBranch}, expected ${expectedBranch}.`)
   }
+  const head = (await git(repo, ['rev-parse', 'HEAD'], signal)).trim()
+  if (base && !await isAncestor(repo, base.commit, head, signal)) {
+    throw new Error('The target branch does not contain the approved base commit.')
+  }
+  if (await isAncestor(repo, commit, head, signal)) {
+    return { branch: currentBranch, merged: commit, mergeCommit: head, alreadyMerged: true }
+  }
+  try {
+    await git(repo, [...AUTHOR, 'merge', '--no-ff', '--no-edit', '--no-gpg-sign', commit], signal)
+  } catch (error) {
+    await git(repo, ['merge', '--abort'], signal).catch(() => {})
+    throw new Error(error.stdout?.trim() || error.message, { cause: error })
+  }
+  const mergeCommit = (await git(repo, ['rev-parse', 'HEAD'], signal)).trim()
+  return { branch: currentBranch, merged: commit, mergeCommit, alreadyMerged: false }
 }

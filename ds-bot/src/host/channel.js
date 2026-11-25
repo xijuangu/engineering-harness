@@ -192,7 +192,14 @@ export function install(rt) {
   }
   // What a host that only reads the team may still answer.
   // Updates change the dsh profile, not the team, so a reading host may run them too.
-  const READS = new Set(['secret-store', 'secret-unlock', 'state', 'models', 'efforts', 'providers', 'provider-models', 'earlier', 'chat', 'run-stats', 'room-progress', 'group-rows', 'exchange', 'exchange-text', 'file-text', 'usage', 'schedules', 'memory-view', 'browser-wait', 'browser-result', 'diagnostics', 'diagnostics-log', 'diagnostics-clear', 'update-check', 'update-install', 'dsh-update-install', 'repo-stars', 'approval-answer', 'thinking', 'avatar-library', 'computer-system-status', 'computer-shot', 'local-agents', 'local-agent-models', 'browser-frame', 'hello', 'notices', 'avatar', 'room-chat', 'usage-summary', 'image', 'markdown-image', 'file-download', 'changes-check', 'changes-summary', 'changes-diff'])
+  const READS = new Set(['secret-store', 'secret-unlock', 'state', 'models', 'efforts', 'providers', 'provider-models', 'earlier', 'chat', 'run-stats', 'room-progress', 'group-rows', 'exchange', 'exchange-text', 'file-text', 'usage', 'schedules', 'memory-view', 'browser-wait', 'browser-result', 'diagnostics', 'diagnostics-log', 'diagnostics-clear', 'update-check', 'update-install', 'dsh-update-install', 'repo-stars', 'approval-answer', 'thinking', 'avatar-library', 'computer-system-status', 'computer-shot', 'local-agents', 'local-agent-models', 'browser-frame', 'hello', 'notices', 'avatar', 'room-chat', 'usage-summary', 'image', 'markdown-image', 'file-download', 'changes-check', 'changes-summary', 'changes-diff', 'engineering-state'])
+
+  const engineeringOwner = (body) => {
+    const owner = typeof body?.owner === 'string' && body.owner ? body.owner : state.mainBotIds[0]
+    if (!rt.isMain(owner)) throw invalid('Only a Main Bot owns engineering projects')
+    if (!rt.engineering) throw invalid('Engineering is unavailable')
+    return owner
+  }
 
   async function setPrefs(body) {
     if (body.theme !== undefined) {
@@ -375,6 +382,30 @@ export function install(rt) {
           return ok(await rt.changesDiff(String(body.sessionId ?? ''), Number(body.seq), body.index, signal))
         case 'changes-check':
           return ok(rt.changesAvailable?.(String(body.sessionId ?? ''), Number(body.seq)) === true)
+        case 'engineering-state':
+          await rt.load()
+          return ok(await rt.engineering.state(engineeringOwner(body), signal))
+        case 'engineering-project-register':
+          await rt.load()
+          return ok(await rt.engineering.registerProject({
+            owner: engineeringOwner(body), repo: body.repo, worktrees: body.worktrees, name: body.name, select: body.select,
+          }, signal))
+        case 'engineering-project-select':
+          await rt.load()
+          return ok(await rt.engineering.selectProject({ owner: engineeringOwner(body), repo: body.repo }))
+        case 'engineering-project-remove':
+          await rt.load()
+          return ok(await rt.engineering.removeProject({ owner: engineeringOwner(body), repo: body.repo }))
+        case 'engineering-ticket-merge':
+          await rt.load()
+          return ok(await rt.engineering.mergeTicket({
+            owner: engineeringOwner(body), id: body.id, confirm: body.confirm, targetBranch: body.targetBranch,
+          }, signal))
+        case 'engineering-spec-merge':
+          await rt.load()
+          return ok(await rt.engineering.mergeBatch({
+            owner: engineeringOwner(body), id: body.id, confirm: body.confirm, targetBranch: body.targetBranch,
+          }, signal))
         case 'group-rows': {
           await rt.load()
           const room = rt.roomOf(body.roomId) ?? rt.roomOf(rt.pastOwners.get(body.roomId)?.roomId)

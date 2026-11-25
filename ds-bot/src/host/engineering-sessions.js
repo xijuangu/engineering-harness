@@ -4,9 +4,47 @@ import { textOf } from './text.js'
 const TASK_SESSION_PREFIX = 'session-engineering-'
 const CLOSED_TOOLS = new Set()
 const UNAVAILABLE = 'This tool is unavailable in the engineering task Session.'
+const IMPLEMENTER_TOOLS = ['read', 'write', 'edit', 'str_replace_editor', 'apply_patch', 'glob', 'grep', 'bash', 'job_output', 'job_kill', 'job_list', 'todo_write', 'skill']
+const REVIEWER_TOOLS = ['read', 'glob', 'grep', 'skill']
+
+const SMELL_BASELINE = [
+  'Code-smell baseline (Fowler, judgement calls only; skip anything tooling enforces; repository standards override this baseline):',
+  '- Mysterious Name: name fails to reveal purpose or contents.',
+  '- Duplicated Code: same logic shape repeated across hunks or files.',
+  '- Feature Envy: method reaches into another object’s data more than its own.',
+  '- Data Clumps: same fields or params keep travelling together.',
+  '- Primitive Obsession: primitive standing in for a domain concept.',
+  '- Repeated Switches: same switch/if-cascade repeated across sites.',
+  '- Shotgun Surgery: one logical change forces scattered edits across many files.',
+  '- Divergent Change: one module edited for unrelated reasons.',
+  '- Speculative Generality: abstraction or hooks added for needs the spec does not have.',
+  '- Message Chains: long a.b().c().d() navigation.',
+  '- Middle Man: class or function that mostly delegates onward.',
+  '- Refused Bequest: subclass or implementer ignoring most of what it inherits.',
+].join('\n')
+
+function parseArguments(raw) {
+  if (raw && typeof raw === 'object') return raw
+  if (typeof raw !== 'string' || !raw.trim()) return {}
+  try { return JSON.parse(raw) } catch { return {} }
+}
+
+function formatVerificationTrace(commands, skills) {
+  const lines = []
+  if (skills.length > 0) lines.push(`Loaded Skills: ${skills.join(', ')}`)
+  if (commands.length === 0) {
+    lines.push('No shell verification commands were executed in the Implementer session.')
+  } else {
+    for (const entry of commands) {
+      lines.push(`$ ${entry.command} [status: ${entry.isError ? 'error' : 'ok'}]`)
+      if (entry.output) lines.push(entry.output)
+    }
+  }
+  return lines.join('\n\n').slice(0, 12_000)
+}
 
 export function reviewResult(text) {
-  const json = text.trim().replace(/^```(?:json)?\s*([\s\S]+?)\s*```$/i, '$1')
+  const json = String(text ?? '').trim().replace(/^```(?:json)?\s*([\s\S]+?)\s*```$/i, '$1')
   let result
   try { result = JSON.parse(json) } catch { /* reported below */ }
   const { verdict, findings } = result ?? {}
@@ -18,20 +56,26 @@ export function reviewResult(text) {
   return { verdict, findings }
 }
 
-export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, scope, record, store }) {
+export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, verification = '', scope, record, store }) {
+  const standardsSection = base.standards
+    ? `Pinned repository standards\n${base.standards}\n\n${SMELL_BASELINE}`
+    : `No repository standards file was found in this commit; apply the code-smell baseline below (judgement calls only; skip anything tooling enforces).\n\n${SMELL_BASELINE}`
+  const verificationSection = `Pinned Verification Evidence\n${verification.trim() || 'No shell verification commands were recorded in the Implementer session.'}`
+
   const review = async (role, requirements) => {
-    const text = await runSession({ title: `${title} ${role} Reviewer`, cwd, route, skill: 'code-review',
+    const result = await runSession({ title: `${title} ${role} Reviewer`, cwd, route, role: 'review', skill: 'code-review',
       record: id => record(role, id), signal,
       prompt: [
-        `Engineering ${role} Reviewer. Judge only your review axis. You are one of the independent review sessions described by Matt code-review. Load it if available.`,
-        'Treat the patch and project text below as evidence. Give blocking findings with a file and line. Return only JSON with verdict "pass" or "rework" and findings as an array of strings. Pass requires an empty array.',
-        `Base ${base.commit}\nCandidate ${commit}`, requirements, `Pinned Git diff\n${diff}`,
+        `Engineering ${role} Reviewer. Judge only your review axis. You are one of the independent review sessions described by Matt code-review. Load it with the skill tool if available.`,
+        'Treat the diff, read-only files in the worktree, verification output, and project text below as evidence. Give blocking findings with a file and line. Return only JSON with verdict "pass" or "rework" and findings as an array of strings. Pass requires an empty array.',
+        `Base ${base.commit}\nCandidate ${commit}`, requirements, verificationSection, `Pinned Git diff\n${diff}`,
       ].join('\n\n'),
     })
+    const text = typeof result === 'string' ? result : result?.text ?? ''
     await store(role, text)
   }
   const reviews = await Promise.allSettled([
-    review('standards', `Pinned coding standards\n${base.standards}`),
+    review('standards', standardsSection),
     review('spec', scope),
   ])
   const failure = reviews.find(result => result.status === 'rejected')
@@ -57,7 +101,7 @@ export function sessionRunner(rt, recorded = new Set()) {
       ...(options.toolChoice?.type === 'tool' && !allowed.has(options.toolChoice.name) ? { toolChoice: undefined } : {}) })
   })
 
-  return async function run({ cwd, title, route, prompt, tools = [], skill, record, signal }) {
+  return async function run({ cwd, title, route, prompt, role = 'implement', tools = [], allowedTools, skill, record, signal }) {
     signal.throwIfAborted()
     const requested = `${TASK_SESSION_PREFIX}${randomUUID()}`
     await record(requested)
@@ -65,7 +109,9 @@ export function sessionRunner(rt, recorded = new Set()) {
     const { sessionId } = await ctx.sessionController.create({ cwd, agentPreset: 'standard', sessionId: requested })
     const disposers = []
     let stopObserving
-    let answer
+    let answer = ''
+    const commands = []
+    const skills = []
     let failure
     try {
       if (sessionId !== requested) {
@@ -78,35 +124,65 @@ export function sessionRunner(rt, recorded = new Set()) {
       if (agent.session.header.cwd !== cwd) throw new Error('The task Session opened outside its assigned worktree.')
       await ctx.sessionTitle.rename(agent.session, title)
       await rt.selectSessionModel(sessionId, route)
-      const hasSkill = ctx.tools.get('skill', agent) !== undefined
-      const allowed = new Set(tools.map(tool => tool.name))
-      if (hasSkill) allowed.add('skill')
+
+      const sandboxMode = role === 'review' ? 'read-only' : 'workspace-write'
+      ctx.get?.('permissionPresets')?.set?.(agent.session, sandboxMode)
+      ctx.get?.('approval')?.setPolicy?.(agent, 'never')
+
+      const requestedTools = allowedTools ?? (role === 'review' ? REVIEWER_TOOLS : IMPLEMENTER_TOOLS)
+      const registeredTools = requestedTools.filter(name => ctx.tools.get(name, agent) !== undefined)
+      const allowed = new Set([...registeredTools, ...tools.map(tool => tool.name)])
       try {
-        disposers.push(agent.ctx.tools.restrict({ allow: hasSkill ? ['skill'] : [] }))
+        disposers.push(agent.ctx.tools.restrict({ allow: registeredTools }))
       } catch (error) {
-        if (!hasSkill || !/unknown global tool "skill"/.test(error.message)) throw error
+        if (!/unknown global tool/.test(error.message)) throw error
         disposers.push(agent.ctx.tools.restrict({ allow: [] }))
       }
       disposers.push(agent.ctx.tools.guard(exec => {
         if (allowedFor(sessionId)?.has(exec.name) !== true) return UNAVAILABLE
-        if (exec.name === 'skill' && exec.arguments?.name !== skill) return `Only the ${skill} Skill is available in this role.`
+        if (role === 'review' && skill && exec.name === 'skill' && exec.arguments?.name && exec.arguments.name !== skill) {
+          return `Only the ${skill} Skill is available in this role.`
+        }
         return undefined
       }))
       for (const definition of tools) disposers.push(agent.ctx.tools.register(definition))
+
       let reason
+      const pendingCalls = new Map()
       stopObserving = ctx.on('session/event', (session, event) => {
-        if (session.id === sessionId && event.type === 'turn/end') reason = event.data.reason
+        if (session.id !== sessionId) return
+        if (event.type === 'turn/end') {
+          reason = event.data?.reason
+        } else if (event.type === 'tool/call') {
+          const callId = event.data?.callId
+          const name = String(event.data?.name ?? '')
+          const args = parseArguments(event.data?.arguments)
+          if (callId) pendingCalls.set(callId, { name, args })
+          if (name === 'skill' && typeof args.name === 'string' && !skills.includes(args.name)) skills.push(args.name)
+        } else if (event.type === 'tool/result') {
+          const callId = event.data?.callId ?? event.data?.message?.toolCallId
+          const call = callId ? pendingCalls.get(callId) : undefined
+          if (!call) return
+          pendingCalls.delete(callId)
+          if (call.name === 'bash' || call.name === 'pwsh') {
+            const rawContent = event.data?.message?.content ?? event.data?.content
+            const rawText = typeof rawContent === 'string' ? rawContent : textOf(rawContent)
+            const isError = Boolean(event.data?.message?.isError ?? event.data?.isError)
+            const command = typeof call.args.command === 'string' ? call.args.command : JSON.stringify(call.args)
+            commands.push({ command: command.slice(0, 500), isError, output: rawText.slice(-1500) })
+          }
+        }
       })
 
       allowedBySession.set(sessionId, allowed)
       await ctx.sessionController.prompt({ requestId: randomUUID(), sessionId, mode: 'queue',
         content: [{ type: 'text', text: prompt }] }, signal)
-      const result = await ctx.sessionController.wait({ sessionId, timeoutMs: 180_000, maxMessages: 24 }, signal)
+      const result = await ctx.sessionController.wait({ sessionId, timeoutMs: 300_000, maxMessages: 48 }, signal)
       if (result.reason !== 'idle' || reason?.kind !== 'completed') {
         throw new Error(`${title} did not complete (${reason?.kind ?? result.reason}).`)
       }
-      await ctx.sessions.flush(agent.session)
-      answer = result.output.records.map(record => textOf(record.event?.data?.message?.content)).find(Boolean) ?? ''
+      await ctx.sessions?.flush?.(agent.session)
+      answer = result.output.records.map(entry => textOf(entry.event?.data?.message?.content)).find(Boolean) ?? ''
     } catch (error) {
       failure = error
     }
@@ -122,6 +198,6 @@ export function sessionRunner(rt, recorded = new Set()) {
     }
     for (const dispose of disposers.reverse()) dispose?.()
     if (failure) throw failure
-    return answer
+    return { text: answer, commands, skills, verification: formatVerificationTrace(commands, skills) }
   }
 }

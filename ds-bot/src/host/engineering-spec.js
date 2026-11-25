@@ -5,19 +5,10 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { reviewPair, reviewResult } from './engineering-sessions.js'
 import { atomicWrite, inOrder, readState, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
 import { advanceIntegration, createIntegration, inspectIntegration, integrationTip, isAncestor,
-  projectBase, removeTicketCheckout, runNodeTests, testText } from './engineering-worktree.js'
+  mergeDelivered, projectBase, removeTicketCheckout } from './engineering-worktree.js'
 import { output } from './tools.js'
 
-function fileScope(files, configured, key) {
-  const scope = files ?? configured
-  if (!Array.isArray(scope) || scope.length === 0 || new Set(scope).size !== scope.length
-      || scope.some(file => !configured?.includes(file))) {
-    throw new Error(`Each Ticket must use distinct files from the configured ${key}.`)
-  }
-  return [...scope]
-}
-
-export function approvedTickets(input, project) {
+export function approvedTickets(input) {
   if (!Array.isArray(input) || !input.length) throw new Error('Approve at least one Ticket for this Spec.')
   const ids = new Set()
   const tickets = input.map(ticket => {
@@ -27,9 +18,7 @@ export function approvedTickets(input, project) {
     ids.add(id)
     if (!Array.isArray(blockedBy) || new Set(blockedBy).size !== blockedBy.length) throw new Error(`Invalid dependencies for ${id}.`)
     if (typeof review !== 'boolean') throw new Error(`Invalid review option for ${id}.`)
-    return { id, ticket: requiredText(ticket.ticket, 'Ticket'), blockedBy: [...blockedBy], review,
-      sourceFiles: fileScope(ticket.sourceFiles, project.sourceFiles, 'sourceFiles'),
-      testFiles: fileScope(ticket.testFiles, project.testFiles, 'testFiles') }
+    return { id, ticket: requiredText(ticket.ticket, 'Ticket'), blockedBy: [...blockedBy], review }
   })
   for (const ticket of tickets) {
     const missing = ticket.blockedBy.find(id => !ids.has(id))
@@ -70,14 +59,14 @@ const memberSchema = {
   type: 'object', additionalProperties: false,
   properties: { id: { type: 'string', required: true }, ticket: { type: 'string', required: true },
     blockedBy: { type: 'array', items: { type: 'string' } },
-    sourceFiles: { type: 'array', items: { type: 'string' } }, testFiles: { type: 'array', items: { type: 'string' } },
     review: { type: 'boolean', description: 'Require separate dual-axis review for this high-risk Ticket.' } },
 }
 
-export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, admit, find, readMember, beginMember, archiveSessions, runSession }) {
+export function installSpec(rt, { project, resolveProject, root, ownerOf, routeOf, checkWrite, admit, find, readMember, beginMember, archiveSessions, runSession, onIntegrate }) {
   const { ctx } = rt
   const directory = join(root, '.specs')
   const pathOf = (id, name) => join(directory, id, name)
+  const projectOf = async (owner, signal) => (resolveProject ? await resolveProject(owner, signal) : project)
   async function load(id) {
     const state = await readState(join(directory, id))
     return state && { ...state, integrated: byTicket(state.integrated), failures: byTicket(state.failures) }
@@ -97,13 +86,33 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
   }
 
   const reserved = async id => (await manifests()).some(batch => batch.tickets.some(member => member.id === id))
-  async function overview(owner) {
+  async function overview(owner, signal) {
+    const activeProject = await projectOf(owner, signal)
+    if (!activeProject) return []
     const summaries = await Promise.all((await storedIds(directory)).map(id => inOrder(commands, id, async () => {
       const wasActive = active.has(id)
       const batch = await load(id)
-      if (batch?.owner !== owner || batch.project.repo !== project.repo) return
+      if (batch?.owner !== owner || batch.project.repo !== activeProject.repo) return
       if (!wasActive) await recover(batch)
-      return { id, status: batch.status, stage: batch.stage }
+      return { id, status: batch.status, stage: batch.stage,
+        ...(batch.merge?.mergeCommit ? { merged: true, merge: batch.merge } : {}) }
+    })))
+    return summaries.filter(Boolean)
+  }
+
+  async function details(owner, signal) {
+    const activeProject = await projectOf(owner, signal)
+    if (!activeProject) return []
+    const summaries = await Promise.all((await storedIds(directory)).map(id => inOrder(commands, id, async () => {
+      const wasActive = active.has(id)
+      const batch = await load(id)
+      if (batch?.owner !== owner || batch.project.repo !== activeProject.repo) return
+      if (!wasActive) await recover(batch)
+      return {
+        id, status: batch.status, stage: batch.stage, branch: batch.branch,
+        commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
+        merge: batch.merge, merged: Boolean(batch.merge?.mergeCommit), error: batch.error,
+      }
     })))
     return summaries.filter(Boolean)
   }
@@ -117,9 +126,9 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
 
   async function report(batch) {
     const current = await records(batch)
-    return JSON.stringify({ id: batch.id, status: batch.status, stage: batch.stage, branch: batch.branch, base: batch.base.commit,
+    return JSON.stringify({ id: batch.id, repo: batch.project?.repo, status: batch.status, stage: batch.stage, branch: batch.branch, base: batch.base.commit,
       tip: await tipOf(batch), commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
-      error: batch.error, reviews: batch.review?.reviews, evidence: join(directory, batch.id),
+      merge: batch.merge, error: batch.error, reviews: batch.review?.reviews, evidence: join(directory, batch.id),
       tickets: batch.tickets.map(({ id, blockedBy }) => {
         const attempt = current.get(id)?.attempts.at(-1)
         const integrated = batch.integrated[id]
@@ -156,18 +165,13 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
 
   async function integrate(batch, member, attempt, signal) {
     const { id } = member
-    if (!attempt.candidate || attempt.checks.baseline !== 0 || attempt.checks.red !== 1 || attempt.checks.green !== 0) {
-      throw new Error('Integration requires a candidate with verified Ticket tests.')
-    }
-    const evidence = name => pathOf(batch.id, `integration-${id}-${attempt.number}-${name}`)
+    if (!attempt.candidate) throw new Error('Integration requires a verified candidate commit.')
     for (;;) {
       signal.throwIfAborted()
       const tip = await tipOf(batch, signal)
       if (!tip || !await includes(batch, signal)(batch.base.commit, tip)) throw new Error('The integration branch lost its approved base.')
       const commit = await inspectIntegration(batch.project, batch.base, { tip, candidate: attempt.candidate, signal }, async ({ path, commit }) => {
-        const checks = await runNodeTests(ctx, path, batch.project.testFiles, signal)
-        await atomicWrite(evidence(`${commit}.txt`), testText(checks))
-        if (!checks.passed) throw new Error(`Integration tests failed for Ticket ${id}.`)
+        if (onIntegrate) await onIntegrate({ id, path, commit, attempt })
         return commit
       })
       batch.pending = { id, attempt: attempt.number, candidate: attempt.candidate, commit }
@@ -201,14 +205,18 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
       writing = pending.catch(() => {})
       return pending
     }
+    const memberVerification = batch.tickets.map(({ id }) => {
+      const text = current.get(id)?.attempts.at(-1)?.verification?.trim()
+      return `### Ticket ${id}\n${text || 'No shell verification commands recorded.'}`
+    }).join('\n\n').slice(0, 12_000)
+
     await inspectIntegration(batch.project, batch.base, { tip, signal }, async ({ path, commit, diff }) => {
-      const check = await runNodeTests(ctx, path, batch.project.testFiles, signal)
-      await atomicWrite(join(evidence, 'integrated-tests.txt'), testText(check))
-      if (!check.passed) throw new Error('Final integration tests failed.')
       const patch = await diff()
       await atomicWrite(join(evidence, 'integrated.diff'), patch)
+      await atomicWrite(join(evidence, 'integrated-verification.md'), `${memberVerification}\n`)
       await reviewPair(runSession, { title: batch.id, cwd: path, route: batch.route, signal,
-        base: batch.base, commit, diff: patch, scope: `Approved Spec\n${batch.spec}\n\nApproved Tickets\n${batch.tickets.map(member => member.ticket).join('\n\n')}`,
+        base: batch.base, commit, diff: patch, verification: memberVerification,
+        scope: `Approved Spec\n${batch.spec}\n\nApproved Tickets\n${batch.tickets.map(member => member.ticket).join('\n\n')}`,
         record: async (role, id) => { batch.review.sessions[role] = id; await persist() },
         store: async (role, text) => {
           await atomicWrite(join(evidence, `${role}.md`), `${text}\n`)
@@ -299,6 +307,7 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
       await Promise.allSettled(workers.values())
     }
     await save(batch)
+    active.delete(batch.id)
     if (!closing) {
       await rt.deliver({ toId: batch.owner, fromName: 'Engineering Harness', role: 'reply', recordExchange: false, exchangeId,
         text: `Engineering Spec settled. Report its verified state to the user.\n${await report(batch)}` })
@@ -320,7 +329,7 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
 
   async function start(args, current, owner, exec) {
     const spec = requiredText(args.spec, 'Spec')
-    const tickets = approvedTickets(args.tickets, current?.project ?? project)
+    const tickets = approvedTickets(args.tickets)
     if (current) {
       if (current.spec !== spec || JSON.stringify(current.tickets) !== JSON.stringify(tickets)) throw new Error('This Spec id was used for a different approved batch.')
       return report(current)
@@ -329,19 +338,43 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
     for (const { id } of tickets) {
       if (claims.has(id) || await find(id)) throw new Error(`Ticket id ${id} is already in use.`)
     }
+    const activeProject = await projectOf(owner, exec.signal)
+    if (!activeProject) throw new Error('No active engineering project. Register or select a Git repository with engineering_project first.')
     const route = routeOf(exec)
-    const base = await projectBase(project, exec.signal)
-    const batch = { id: args.id, owner, project, base, route, spec, tickets, integrated: byTicket(), failures: byTicket(),
+    const base = await projectBase(activeProject, exec.signal)
+    const batch = { id: args.id, owner, project: activeProject, base, route, spec, tickets, integrated: byTicket(), failures: byTicket(),
       branch: `engineering/spec-${args.id}-${randomUUID()}` }
     await mkdir(join(directory, batch.id), { recursive: true, mode: 0o700 })
     await atomicWrite(pathOf(batch.id, 'spec.md'), `${spec}\n`)
     return launch(batch)
   }
 
+  async function merge({ owner, id, confirm, targetBranch }, signal) {
+    if (typeof id !== 'string' || !ticketId.test(id)) throw new Error('Use a lowercase Spec slug of at most 40 characters.')
+    return inOrder(commands, id, async () => {
+      const wasActive = active.has(id)
+      const batch = await load(id)
+      if (!batch) throw new Error('No engineering Spec with that id.')
+      if (batch.owner !== owner) throw new Error('This Spec belongs to another Main Bot.')
+      if (!wasActive) await recover(batch)
+      if (closing) throw new Error('The engineering Host is stopping.')
+      checkWrite()
+      if (wasActive || active.has(batch.id)) throw new Error('This Spec is still running.')
+      if (confirm !== true) throw new Error('Merging a delivered Spec batch requires explicit confirmation (confirm: true).')
+      if (batch.status !== 'delivered' || !batch.review?.commit) throw new Error('Merge requires a delivered Spec batch.')
+      if (batch.merge?.mergeCommit) return report(batch)
+      const result = await mergeDelivered(batch.project.repo, { branch: batch.branch, commit: batch.review.commit, base: batch.base, targetBranch }, signal)
+      batch.merge = { ...result, mergedAt: Date.now() }
+      await save(batch)
+      return report(batch)
+    })
+  }
+
   async function handle(args, exec, owner) {
+    if (args.action === 'merge') return merge({ owner, id: args.id, confirm: args.confirm, targetBranch: args.targetBranch }, exec.signal)
     const wasActive = active.has(args.id)
     const batch = await load(args.id)
-    if (batch && (batch.owner !== owner || batch.project.repo !== project.repo)) throw new Error('This Spec belongs to another Main Bot or project.')
+    if (batch && batch.owner !== owner) throw new Error('This Spec belongs to another Main Bot.')
     const needsRework = batch && !wasActive && await recover(batch)
     if (args.action === 'status') return batch ? report(batch) : 'No engineering Spec with that id.'
     if (closing) throw new Error('The engineering Host is stopping.')
@@ -378,16 +411,19 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
   ctx.tools.register(defineTool({
     name: 'engineering_spec', description: 'Run an approved dependency graph as a local engineering batch, inspect it, rework a Ticket, or resume interrupted integration.',
     parameters: {
-      action: { type: 'string', enum: ['start', 'status', 'rework', 'resume'], required: true },
+      action: { type: 'string', enum: ['start', 'status', 'rework', 'resume', 'merge'], required: true },
       id: { type: 'string', required: true, description: 'Stable lowercase Spec slug' },
       spec: textParam('Approved Spec for start'), tickets: { type: 'array', items: memberSchema },
       ticketId: textParam('Batch Ticket id for rework'), attempt: { type: 'integer', description: 'Current Ticket attempt for rework' },
+      confirm: { type: 'boolean', description: 'Explicit user confirmation for merge' },
+      targetBranch: { type: 'string', description: 'Optional target branch name for merge' },
     }, output,
     async execute(args, exec) {
       await rt.refresh()
       const owner = ownerOf(exec.agent)
       if (owner === undefined) throw new Error('Only a Main Bot can manage engineering Specs in its own chat.')
       if (!ticketId.test(args.id)) throw new Error('Use a lowercase Spec slug of at most 40 characters.')
+      if (args.action === 'merge') return merge({ owner, id: args.id, confirm: args.confirm, targetBranch: args.targetBranch }, exec.signal)
       const request = () => handle(args, exec, owner)
       return inOrder(commands, args.id, args.action === 'start' ? () => admit(request) : request)
     },
@@ -400,5 +436,5 @@ export function installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, a
     for (const entry of running) entry.controller.abort()
     await Promise.allSettled(running.map(entry => entry.finished))
   }
-  return { reserved, overview, stop }
+  return { reserved, overview, details, merge, stop }
 }

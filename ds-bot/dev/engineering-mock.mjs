@@ -1,4 +1,4 @@
-import { afterTests, dialogue, example, firstSource, fixedSource, interrupted, navigation, navigationSkills, projectNavigation } from './engineering-fixture.mjs'
+import { afterTests, dialogue, example, firstSource, fixedSource, interrupted, navigation, navigationSkills, noStandardsCase, projectNavigation } from './engineering-fixture.mjs'
 import { batchCommands, specReply } from './engineering-spec-fixture.mjs'
 import { continuity, continuityReply } from './engineering-continuity.mjs'
 
@@ -6,10 +6,10 @@ const blocks = message => Array.isArray(message?.content) ? message.content : []
 const textOf = content => typeof content === 'string' ? content : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n')
 const say = text => [{ type: 'text', text }]
 const use = (name, input = {}) => [{ type: 'tool_use', name, input }]
-const file = (action, path, content) => use('ticket_file', { action, file: path, ...(content === undefined ? {} : { content }) })
+export const noStandardsStart = '启动无规范仓库的 changelog 工单。'
 const navigationMessages = [navigation.ask, navigation.correct, navigation.confirm]
 const projectMessages = [projectNavigation.ask, projectNavigation.confirm]
-const mainMessages = [...navigationMessages, ...projectMessages, ...Object.values(batchCommands),
+const mainMessages = [...navigationMessages, ...projectMessages, noStandardsStart, ...Object.values(batchCommands),
   ...Object.values(continuity.messages),
   ...Object.values(dialogue).flatMap(message => [message, message.replace(example.id, interrupted.id)])]
 
@@ -22,9 +22,13 @@ export function engineeringReply(messages, tools, system) {
   const history = messages.flatMap(blocks)
   const previousTool = result === undefined ? undefined : history.find(block => block.type === 'tool_use' && block.id === result.tool_use_id)
   const response = textOf(result?.content)
-  const user = messages.findLast(message => message.role === 'user' && !blocks(message).some(block => block.type === 'tool_result'))
+  const user = messages.findLast(message => message.role === 'user'
+    && (!blocks(message).some(block => block.type === 'tool_result')
+      || mainMessages.some(candidate => textOf(message.content).includes(candidate))))
   const userText = textOf(user?.content)
-  const request = fresh ?? mainMessages.find(message => userText.includes(message)) ?? userText
+  let request = fresh ?? mainMessages.find(message => userText.includes(message)) ?? userText
+  const taskPrompt = /(?:^|\n)(Engineering (?:Implementer|(?:standards|spec) Reviewer)\.[\s\S]*)$/.exec(request)?.[1]
+  if (taskPrompt) request = taskPrompt
   const currentInput = messages.slice(messages.findLastIndex(message => message.role === 'assistant') + 1)
     .map(message => textOf(message.content)).join('\n')
   const probe = /(?:^|\n)(?:\/[a-z-]+ )?Engineering skill check: ([a-z-]+)/.exec(currentInput)?.[1]
@@ -92,39 +96,71 @@ export function engineeringReply(messages, tools, system) {
   if (batch !== undefined) return batch
 
   if (request.startsWith('Engineering Implementer.')) {
+    if ([...tools].some(name => ['ticket_file', 'ticket_test', 'subagent', 'workflow', 'ralph'].includes(name))) {
+      return say('Unexpected delegation or PoC tool exposed to Implementer.')
+    }
     if (!previousTool) {
       const response = use('skill', { name: 'tdd' })
       if (request.includes(interrupted.note) && !request.includes('Previous attempt to address')) response.delay = 12000
       if (request.includes(continuity.formatNote)) response.gate = 'formatter'
       return response
     }
+    if (result?.is_error) return say(`Implementer tool failed: ${response}`)
     if (previousTool.name === 'skill') {
-      if (result.is_error || !response.includes('Test-Driven Development')) return say(`The pinned tdd skill was not loaded. ${response.slice(0, 350)}`)
-      return file('read', example.source)
+      if (!response.includes('Test-Driven Development')) return say(`The pinned tdd skill was not loaded. ${response.slice(0, 350)}`)
+      if (request.includes(noStandardsCase.ticket)) {
+        return use('write', { file_path: noStandardsCase.file, content: noStandardsCase.content })
+      }
+      return use('read', { file_path: example.source })
     }
-    if (previousTool.name === 'ticket_file' && previousTool.input.action === 'read') {
-      return file('write', example.source, fixedSource)
+    if (request.includes(noStandardsCase.ticket)) {
+      if (previousTool.name === 'write' && previousTool.input.file_path === noStandardsCase.file) {
+        return use('bash', { description: 'Verify repository tests pass after changelog update', command: 'node --test index.test.mjs' })
+      }
+      return say('Changelog created and verified.')
     }
-    if (previousTool.name === 'ticket_file' && previousTool.input.file === example.source && /Record a failing assertion/.test(response)) {
-      return file('write', example.tests, afterTests)
+    if (previousTool.name === 'read' && previousTool.input.file_path === example.source) {
+      return use('read', { file_path: example.tests })
     }
-    if (previousTool.name === 'ticket_file') return use('ticket_test')
-    if (previousTool.name === 'ticket_test' && /ERR_ASSERTION/.test(response)) {
+    if (previousTool.name === 'read' && previousTool.input.file_path === example.tests) {
+      return use('write', { file_path: example.tests, content: afterTests })
+    }
+    if (previousTool.name === 'write' && previousTool.input.file_path === example.tests) {
+      return use('bash', { description: 'Verify failing TDD red test case', command: 'node --test issue-code.test.mjs issue-number.test.mjs' })
+    }
+    if (previousTool.name === 'bash' && /ERR_ASSERTION|AssertionError|fail 1/.test(response)) {
       const implementation = request.includes('Previous attempt to address') || request.includes(continuity.formatNote) ? fixedSource : firstSource
-      return file('write', example.source, implementation)
+      return use('write', { file_path: example.source, content: implementation })
+    }
+    if (previousTool.name === 'write' && previousTool.input.file_path === example.source) {
+      return use('write', { file_path: example.docFile, content: example.docContent })
+    }
+    if (previousTool.name === 'write' && previousTool.input.file_path === example.docFile) {
+      return use('bash', { description: 'Verify implementation and companion tests pass', command: 'node --test issue-code.test.mjs issue-number.test.mjs' })
     }
     return say('The public tests are green. The Host can verify the candidate.')
   }
 
   const reviewer = /^Engineering (standards|spec) Reviewer\./.exec(request)?.[1]
   if (reviewer) {
-    if ([...tools].some(name => name !== 'skill')) return say('The reviewer has an unexpected capability.')
+    const allowedReviewer = new Set(['read', 'glob', 'grep', 'skill'])
+    if ([...tools].some(name => !allowedReviewer.has(name))) return say('The reviewer has an unexpected capability.')
     if (!previousTool) return use('skill', { name: 'code-review' })
     if (result.is_error || !response.includes('Two-axis review')) return say(`The pinned code-review skill was not loaded. ${response.slice(0, 350)}`)
-    const needsChange = reviewer === 'standards' && /^\+\s+let prefix/m.test(request)
-    return say(JSON.stringify(needsChange ? {
-      verdict: 'rework', findings: ['issue-code.mjs:5 uses let for a prefix that is never reassigned. The pinned coding standards require const.'],
-    } : { verdict: 'pass', findings: [] }))
+    if (reviewer === 'standards' && !request.includes('Code-smell baseline')) {
+      return say('The standards reviewer missed the code-smell baseline.')
+    }
+    if (reviewer === 'standards' && /^\+\s+let prefix/m.test(request)) {
+      return say(JSON.stringify({
+        verdict: 'rework', findings: ['issue-code.mjs:5 uses let for a prefix that is never reassigned. The pinned coding standards require const.'],
+      }))
+    }
+    if (reviewer === 'spec' && /\? String\(Number\(text\)\)/.test(request)) {
+      return say(JSON.stringify({
+        verdict: 'rework', findings: ["batch-number.mjs:1 returns string '12' instead of integer 12 required by the approved Spec."],
+      }))
+    }
+    return say(JSON.stringify({ verdict: 'pass', findings: [] }))
   }
 
   if (request.includes(dialogue.propose)) {
@@ -143,6 +179,12 @@ export function engineeringReply(messages, tools, system) {
     return use('engineering_ticket', { action: 'start', id, spec: example.spec, ticket })
   }
   if (request.includes(dialogue.status.replace(example.id, id))) return use('engineering_ticket', { action: 'status', id })
+  if (request.includes(noStandardsStart)) {
+    return use('engineering_ticket', { action: 'start', id: noStandardsCase.id, spec: noStandardsCase.spec, ticket: noStandardsCase.ticket })
+  }
+  if (request.includes(dialogue.merge)) {
+    return use('engineering_ticket', { action: 'merge', id: example.id, confirm: true })
+  }
   if (request.includes(dialogue.rework.replace(example.id, id))) return use('engineering_ticket', { action: 'rework', id, attempt: 1 })
   if (request.includes(dialogue.retro)) return use('engineering_ticket', {
     action: 'retro', id: example.id,

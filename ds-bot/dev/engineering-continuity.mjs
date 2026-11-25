@@ -158,6 +158,11 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
         && (entry.text.startsWith(prefix) || entry.text.startsWith('Continuity failed:')))
       if (found?.text.startsWith('Continuity failed:')) throw new Error(found.text)
       return found
+    }).catch(async error => {
+      const log = await api('diagnostics-log').catch(() => '')
+      const failure = log.split('\n').findLast(line => line.includes('[MODEL_SWITCH_COMPACTION_FAILED]'))
+      if (!failure) throw error
+      throw new Error(`${error.message}\n${failure}`, { cause: error })
     })
     await settle()
     return item.text
@@ -226,7 +231,7 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   const formatRun = await eventually('formatter Implementer to reach its gate', async () => {
     const [attempt] = (await ticketState(continuity.format)).attempts
     return attempt.status === 'running' && (await modelCalls()).some(call => call.last?.includes(continuity.formatNote)
-      && call.last.startsWith('Engineering Implementer.')) && attempt
+      && call.last.includes('Engineering Implementer.')) && attempt
   })
   await grow('compact', '工程检查点')
   const beforeHandoff = await probe('after checkpoint', 'deepseek-flash', /格式化工单.*仍在执行/, 'checkpoint')
@@ -247,7 +252,7 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   await settle()
   const delivered = await probe('first delivery', 'deepseek-flash', /整理解析器的依赖工单/)
   assert.equal(delivered.ticket.candidate, format.candidate)
-  assert.deepEqual(delivered.ticket.checks, { baseline: 0, red: 1, green: 0 })
+  assert.deepEqual(delivered.ticket.checks, { commands: 2, failedCommands: 0, skills: ['tdd'] })
   assert.equal((await chat()).items.filter(item => item.kind === 'bot' && item.text.startsWith(receipt)).length, 1)
   assert.equal(git(repo, 'rev-parse', format.branch), format.candidate)
   console.log('PASS continuity kept decisions and accepted a background Ticket receipt across Checkpoint and Handoff')
@@ -259,7 +264,7 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
     const member = await ticketState(parser).catch(error => { if (error.code !== 'ENOENT') throw error })
     const attempt = member?.attempts[0]
     if (attempt?.status !== 'running') return
-    const call = (await modelCalls()).find(entry => entry.last?.startsWith('Engineering Implementer.')
+    const call = (await modelCalls()).find(entry => entry.last?.includes('Engineering Implementer.')
       && entry.last.includes(downstreamHoldNote) && entry.last.includes('Compose project and issue number'))
     return call && { batch, attempt, model: call.model }
   }, 120_000)
@@ -313,18 +318,18 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   assert.notEqual(retry.runId, held.attempt.runId)
   assert.notEqual(retry.sessions.implementer, held.attempt.sessions.implementer)
   assert.equal(retry.route.model, 'deepseek-v4-pro')
-  const reworkCall = (await modelCalls()).find(call => call.last?.startsWith('Engineering Implementer.')
+  const reworkCall = (await modelCalls()).find(call => call.last?.includes('Engineering Implementer.')
     && call.last.includes(downstreamHoldNote) && call.last.includes('Previous attempt to address'))
   assert.equal(reworkCall?.model, retry.route.model)
-  assert.deepEqual(retry.checks, { baseline: 0, red: 1, green: 0 })
+  assert.deepEqual(retry.checks, { commands: 2, failedCommands: 0, skills: ['tdd'] })
   assert.equal(final.batch.commit, batch.review.commit)
   assert.equal(final.ticket.candidate, format.candidate)
   assert.equal(git(repo, 'rev-parse', batch.branch), batch.review.commit)
   assert.ok(Object.values(batch.review.reviews).every(review => review.verdict === 'pass'))
   assert.equal(Object.values(batch.review.reviews).length, 2)
-  const tests = await readFile(join(batch.review.evidence, 'integrated-tests.txt'), 'utf8')
-  assert.equal([...tests.matchAll(/^# pass (\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0), 10)
-  assert.equal([...tests.matchAll(/^# fail 0$/gm)].length, 6)
+  const tests = await readFile(join(batch.review.evidence, 'integrated-verification.md'), 'utf8')
+  assert.equal([...tests.matchAll(/^(?:#|ℹ) pass (\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0), 10)
+  assert.equal([...tests.matchAll(/^(?:#|ℹ) fail 0$/gm)].length, 3)
   console.log('PASS continuity reopened exact history, recovered the right attempt, and verified the new integrated SHA')
 
   return {

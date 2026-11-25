@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { openCheckout, projectBase, runNodeTests, testText } from './engineering-worktree.js'
+import { createProjectRegistry } from './engineering-projects.js'
+import { mergeDelivered, openCheckout, projectBase, removeTicketCheckout } from './engineering-worktree.js'
 import { reviewPair, reviewResult, sessionRunner } from './engineering-sessions.js'
 import { installSpec } from './engineering-spec.js'
 import { atomicWrite, inOrder, readState, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
@@ -11,13 +12,13 @@ import { output } from './tools.js'
 
 const MAIN_GUIDANCE = [
   'Lead the engineering project through verified delivery in this chat. Work backward from the user’s goal and acceptance criteria to the next decision or result.',
-  'For a project status or next-step question, call engineering_ticket overview. Read the relevant project decisions, local tracker files and current Ticket status before answering. Look up the original confirmation with read_own_chat when the approved scope is unclear.',
+  'For a project status or next-step question, call engineering_ticket overview. If no active repository is registered yet, register or select one with engineering_project (or align Main’s working folder). Read the relevant project decisions, local tracker files and current Ticket status before answering. Look up the original confirmation with read_own_chat when the approved scope is unclear.',
   'Choose the Matt workflow that fits the work. Clarify decisions with grill-with-docs. For a bounded change, use one small Ticket. For an unclear larger effort, use wayfinder to expose decisions and prototype when a decision needs observable behavior. Use triage for incoming raw issues and diagnosing-bugs to establish a reproducible failure. Use architecture review for observed structural friction.',
   'For work that spans sessions, turn confirmed decisions into a Spec and split it into testable Tickets. Explain the remaining path, dependencies, decisions the user needs to make and what will count as done. Follow the invocation rules of the relevant Skill.',
   'When a milestone settles, proactively tell the user what is evidenced, the next useful action and why it matters. After a scope correction, check which decisions, Specs or Tickets it affects and use the revised acceptance criteria.',
   'Before engineering_ticket start, present the short Spec and Ticket with explicit acceptance criteria and wait for the user to confirm them. You can keep talking while a run is active. Report delivery when engineering_ticket status or a verified completion receipt confirms it.',
-  'For an approved Spec with multiple dependent Tickets, use engineering_spec to start the batch and read its integrated status. A verified individual candidate can still be waiting for integration. Report a batch delivered when its integrated SHA has passing tests and both review verdicts.',
-  'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. After delivery, ground any Retro improvement in the run evidence.',
+  'For an approved Spec with multiple dependent Tickets, use engineering_spec to start the batch and read its integrated status. A verified individual candidate can still be waiting for integration. Report a batch delivered when its integrated SHA has passing dual-axis review verdicts.',
+  'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
 ].join('\n')
 
 function recordedSessions(root, warn) {
@@ -45,15 +46,12 @@ export function install(rt) {
   const configured = rt.config.engineering
   const { ctx } = rt
   const root = join(rt.home, 'engineering')
-  if (!configured && !existsSync(root)) return
   // Older Tickets used ordinary DSH Session ids. Keep their Sessions closed too.
   const runSession = sessionRunner(rt, recordedSessions(root, rt.warn))
-  if (!configured) return
   const active = new Map()
   const commands = new Map()
   const admissions = new Map()
   const admit = run => inOrder(admissions, 'tickets', run)
-  const project = { repo: configured.repo, worktrees: configured.worktrees, sourceFiles: configured.sourceFiles, testFiles: configured.testFiles }
   let closing = false
 
   const ownerOf = agent => {
@@ -67,6 +65,8 @@ export function install(rt) {
     if (!rt.ownsHomeLock()) throw new Error('This Host must hold the Bot home lock to change engineering Tickets.')
   }
 
+  const projects = createProjectRegistry({ root, configured, rt, checkWrite })
+  const resolveProject = async (owner, signal) => (await projects.listState(owner, signal)).active
   const find = id => readState(join(root, id))
 
   function routeOf(exec) {
@@ -75,8 +75,13 @@ export function install(rt) {
     return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
   }
 
-  async function overview(owner) {
-    const repo = configured.repo
+  async function overview(owner, signal) {
+    const projectState = await projects.listState(owner, signal)
+    const activeProject = projectState.active
+    if (!activeProject) {
+      return JSON.stringify({ repo: null, tracker: null, needsProject: true, projects: projectState.projects, tickets: [] })
+    }
+    const repo = activeProject.repo
     if (typeof repo !== 'string' || !isAbsolute(repo)) throw new Error('Engineering requires an absolute project path.')
     const batches = await specs.overview(owner)
     const tickets = []
@@ -89,7 +94,8 @@ export function install(rt) {
           if (ticket?.owner !== owner || ticket.project?.repo !== repo) return
           if (ticket.batch === undefined && !wasActive) await reconcileTicket(ticket)
           const attempt = ticket.attempts.at(-1)
-          return { id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate, batch: ticket.batch }
+          return { id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate,
+            branch: attempt.branch, batch: ticket.batch, ...(ticket.merge?.mergeCommit ? { merged: true, merge: ticket.merge } : {}) }
         })
         if (summary) tickets.push(summary)
       } catch {
@@ -97,7 +103,8 @@ export function install(rt) {
       }
     }
     tickets.sort((left, right) => Number(left.status === 'delivered') - Number(right.status === 'delivered') || left.id.localeCompare(right.id))
-    return JSON.stringify({ repo, tracker: join(repo, '.scratch'), tickets: tickets.slice(0, 24), ...(batches.length ? { batches } : {}),
+    return JSON.stringify({ repo, tracker: join(repo, '.scratch'), projects: projectState.projects,
+      tickets: tickets.slice(0, 24), ...(batches.length ? { batches } : {}),
       ...(tickets.length > 24 ? { remaining: tickets.length - 24 } : {}), ...(unreadable ? { unreadable } : {}) })
   }
 
@@ -109,9 +116,9 @@ export function install(rt) {
   function report(ticket) {
     const attempt = ticket.attempts.at(-1)
     return JSON.stringify({ id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage,
-      base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: attempt.branch, candidate: attempt.candidate, batch: ticket.batch,
-      checks: attempt.checks, reviews: attempt.reviews, error: attempt.error,
-      evidence: join(root, ticket.id), retro: ticket.retro === true })
+      repo: ticket.project?.repo, base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: attempt.branch,
+      candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, reviews: attempt.reviews,
+      merge: ticket.merge, error: attempt.error, evidence: join(root, ticket.id), retro: ticket.retro === true })
   }
 
   function launch(ticket, attempt, parentSignal) {
@@ -139,7 +146,6 @@ export function install(rt) {
       await persist()
     }
     const evidence = (name, content) => atomicWrite(join(directory, name), content)
-    const { sourceFiles, testFiles } = ticket.project
     const base = attempt.base ?? ticket.base
     try {
       await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -147,84 +153,45 @@ export function install(rt) {
       const checkout = await openCheckout(ticket.project, base, `${ticket.id}-${attempt.runId}`, signal)
       attempt.worktree = checkout.path
       attempt.branch = checkout.branch
-      await persist()
-      const test = callSignal => runNodeTests(ctx, checkout.path, testFiles, callSignal ?? signal)
-      async function check(name, result) {
-        await evidence(`${name}.txt`, testText(result))
-        attempt.checks[name] = result.exitCode
-        await persist()
-      }
-      const baseline = await test()
-      await check('baseline', baseline)
-      if (!baseline.passed) throw new Error('At least one test must run and the suite must pass on the pinned base before implementation.')
-
-      let redExecuted
-      const fileTool = defineTool({
-        name: 'ticket_file', description: 'Read or replace a file from this Ticket’s allowed list. Record a failing test before editing source.',
-        parameters: {
-          action: { type: 'string', enum: ['read', 'write'], required: true },
-          file: { type: 'string', required: true }, content: textParam('Full replacement text for a write'),
-        }, output,
-        async execute(args) {
-          signal.throwIfAborted()
-          if (args.action === 'read') return checkout.read(args.file)
-          if (sourceFiles.includes(args.file) && attempt.checks.red !== 1) throw new Error('Record a failing assertion before editing source.')
-          if (testFiles.includes(args.file) && attempt.checks.red === 1) throw new Error('The test files are fixed for this attempt after the red check.')
-          await checkout.write(args.file, args.content)
-          return `Replaced ${args.file}.`
-        },
-      })
-      const testTool = defineTool({
-        name: 'ticket_test', description: 'Run the configured Node.js tests. The red check requires a changed test, no source changes, and a failing assertion.',
-        parameters: {}, output, timeoutMs: 35_000,
-        async execute(_args, exec) {
-          const red = attempt.checks.red !== 1
-          if (red) {
-            const changed = await checkout.changes()
-            if (!changed.length || changed.some(file => !testFiles.includes(file))) throw new Error('Edit a test file first, keeping source unchanged for the red check.')
-          }
-          const result = await test(AbortSignal.any([signal, exec.signal]))
-          if (red && result.assertionFailed) {
-            redExecuted = result.executed
-            await check('red', result)
-          }
-          return testText(result).slice(-12_000)
-        },
-      })
-
       attempt.stage = 'implementation'
       await persist()
+
       const prior = ticket.attempts.at(-2)
       const priorFindings = prior === undefined ? '' : `\nPrevious attempt to address\n${JSON.stringify({ reviews: prior.reviews, error: prior.error, integration: attempt.retryReason })}`
-      const implementation = await runSession({
-        title: `${ticket.id} Implementer`, cwd: checkout.path, route: attempt.route, skill: 'tdd',
-        record: recordSession('implementer'), signal, tools: [fileTool, testTool],
+      const standardsText = base.standards ? `Pinned repository standards\n${base.standards}` : 'No repository standards file was present in the pinned commit.'
+      const implResult = await runSession({
+        title: `${ticket.id} Implementer`, cwd: checkout.path, route: attempt.route, role: 'implement',
+        record: recordSession('implementer'), signal,
         prompt: [
-          'Engineering Implementer. Work only on this Ticket. Load the tdd Skill if available.',
-          'Use ticket_file to read the allowed files. Write the behavioral test first and get a failing assertion with ticket_test before editing source.',
-          'Make the smallest source change and run ticket_test again. The Host runs verification and creates the Git commit after your turn.',
-          `Source files: ${sourceFiles.join(', ')}. Test files: ${testFiles.join(', ')}.`,
-          `Pinned coding standards\n${base.standards}`,
+          'Engineering Implementer. Work only on this Ticket inside your isolated Git worktree.',
+          'Follow the relevant Matt Skills (such as tdd and implement) via the skill tool. Use the standard file, search, and sandboxed bash tools to read, edit, or create any project files (code, tests, configs, documentation) and run project checks.',
+          'Leave clean changes in the worktree (or commit on this branch). The Host will verify worktree safety, create the candidate commit if needed, and pass your verification command log and Git diff to independent Standards and Spec reviewers.',
+          standardsText,
           `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`, priorFindings,
         ].join('\n\n'),
       })
-      await evidence('implementer.md', `${implementation}\n`)
-      if (attempt.checks.red !== 1) throw new Error('The Implementer ended without a verified red test.')
+      const implText = typeof implResult === 'string' ? implResult : implResult?.text ?? ''
+      const verification = typeof implResult === 'string' ? '' : implResult?.verification ?? ''
+      const commands = typeof implResult === 'string' ? [] : implResult?.commands ?? []
+      const skills = typeof implResult === 'string' ? [] : implResult?.skills ?? []
+      await evidence('implementer.md', `${implText}\n`)
+      await evidence('verification.md', `${verification}\n`)
+      attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.isError).length, skills }
+      attempt.verification = verification
+
       const candidate = await checkout.commit()
       attempt.candidate = candidate.commit
       attempt.stage = 'verification'
       await evidence('candidate.diff', candidate.diff)
       await persist()
       await checkout.verifyCandidate(candidate.commit)
-      const green = await test()
-      await checkout.verifyCandidate(candidate.commit)
-      await check('green', green)
-      if (!green.passed || green.executed < redExecuted) throw new Error('Host verification requires a passing suite with at least as many executed tests as the red run.')
+
       if (ticket.batch === undefined || ticket.review === true) {
         attempt.stage = 'review'
         await persist()
         await reviewPair(runSession, { title: ticket.id, cwd: checkout.path, route: attempt.route, signal,
-          base, commit: candidate.commit, diff: candidate.diff, scope: `Approved Spec\n${ticket.spec}\n\nApproved Ticket\n${ticket.body}`,
+          base, commit: candidate.commit, diff: candidate.diff, verification,
+          scope: `Approved Spec\n${ticket.spec}\n\nApproved Ticket\n${ticket.body}`,
           record: (role, id) => recordSession(role)(id),
           store: async (role, text) => {
             await evidence(`${role}.md`, `${text}\n`)
@@ -243,6 +210,7 @@ export function install(rt) {
       attempt.error = String(error.message ?? error).slice(0, 1500)
     }
     await persist()
+    if (active.get(ticket.id)?.runId === attempt.runId) active.delete(ticket.id)
     if (!closing && ticket.batch === undefined) {
       await rt.deliver({ toId: ticket.owner, fromName: 'Engineering Harness', role: 'reply', recordExchange: false, exchangeId: attempt.runId,
         text: `Engineering Ticket settled. Report the verified state to the user.\n${report(ticket)}` })
@@ -279,7 +247,7 @@ export function install(rt) {
 
   async function begin(ticket, route, signal, options = {}) {
     signal.throwIfAborted()
-    const attempt = { number: ticket.attempts.length + 1, runId: randomUUID(), status: 'running', stage: 'baseline',
+    const attempt = { number: ticket.attempts.length + 1, runId: randomUUID(), status: 'running', stage: 'implementation',
       route, checks: {}, sessions: {}, reviews: {}, ...options }
     ticket.attempts.push(attempt)
     await save(ticket)
@@ -302,15 +270,36 @@ export function install(rt) {
       let ticket = await readMember(batch, member.id)
       if (active.has(member.id)) throw new Error('The batch Ticket is already running.')
       if (!ticket) {
-        const { sourceFiles, testFiles, review } = member
         ticket = await initializeTicket({ id: member.id, batch: batch.id, owner: batch.owner,
-          project: { ...batch.project, sourceFiles, testFiles }, base, spec: batch.spec, body: member.ticket, review })
+          project: { ...batch.project }, base, spec: batch.spec, body: member.ticket, review: member.review })
       }
       return begin(ticket, batch.route, signal, { base, retryReason })
     })
   }
 
+  async function mergeTicketCore({ owner, id, confirm, targetBranch }, signal) {
+    const wasActive = active.has(id)
+    const current = await find(id)
+    if (!current) throw new Error('No engineering Ticket with that id.')
+    if (current.owner !== owner) throw new Error('This Ticket belongs to another Main Bot.')
+    if (!wasActive) await reconcileTicket(current)
+    if (closing) throw new Error('The engineering Host is stopping.')
+    checkWrite()
+    if (current.batch) throw new Error('Use engineering_spec to merge this batch Ticket.')
+    if (confirm !== true) throw new Error('Merging a delivered Ticket requires explicit confirmation (confirm: true).')
+    const last = current.attempts.at(-1)
+    if (last?.status !== 'delivered' || !last.candidate) throw new Error('Merge requires a delivered Ticket.')
+    if (current.merge?.mergeCommit) return current
+    const result = await mergeDelivered(current.project.repo, { branch: last.branch, commit: last.candidate, base: current.base, targetBranch }, signal)
+    await removeTicketCheckout(current.project, last.base ?? current.base, `${current.id}-${last.runId}`, last.candidate)
+      .catch(error => rt.warn('engineering: could not clean merged Ticket %s: %s', current.id, error))
+    current.merge = { ...result, mergedAt: Date.now() }
+    await save(current)
+    return current
+  }
+
   async function handle(args, exec, owner) {
+    if (args.action === 'merge') return report(await mergeTicketCore({ owner, id: args.id, confirm: args.confirm, targetBranch: args.targetBranch }, exec.signal))
     const wasActive = active.has(args.id)
     const current = await find(args.id)
     if (current && current.owner !== owner) throw new Error('This Ticket belongs to another Main Bot.')
@@ -343,6 +332,8 @@ export function install(rt) {
     const route = routeOf(exec)
     let ticket = current
     if (!ticket) {
+      const project = await resolveProject(owner, exec.signal)
+      if (!project) throw new Error('No active engineering project. Register or select a Git repository with engineering_project first.')
       const spec = requiredText(args.spec, 'Spec')
       const body = requiredText(args.ticket, 'Ticket')
       const base = await projectBase(project, exec.signal)
@@ -353,28 +344,72 @@ export function install(rt) {
   }
 
   ctx.tools.register(defineTool({
-    name: 'engineering_ticket', description: 'Read the configured project overview, start an approved Ticket, check one Ticket, rework a specific attempt, or save a delivery retrospective.',
+    name: 'engineering_project',
+    description: 'List, register, select, or remove local Git engineering projects for this Main Bot without restarting.',
     parameters: {
-      action: { type: 'string', enum: ['overview', 'start', 'status', 'rework', 'retro'], required: true },
+      action: { type: 'string', enum: ['list', 'register', 'select', 'remove'], required: true },
+      repo: { type: 'string', description: 'Absolute path to the Git repository root' },
+      worktrees: { type: 'string', description: 'Optional absolute worktrees root outside repo' },
+      name: { type: 'string', description: 'Optional short project label' },
+      select: { type: 'boolean', description: 'Activate after registering (default true)' },
+    }, output,
+    async execute(args, exec) {
+      await rt.refresh()
+      const owner = ownerOf(exec.agent)
+      if (owner === undefined) throw new Error('Only a Main Bot can manage engineering projects in its own chat.')
+      if (args.action === 'list') return JSON.stringify(await projects.listState(owner, exec.signal))
+      if (args.action === 'register') return JSON.stringify(await projects.register({ owner, repo: args.repo, worktrees: args.worktrees, name: args.name, select: args.select }, exec.signal, exec))
+      if (args.action === 'select') return JSON.stringify(await projects.select({ owner, repo: args.repo }, exec))
+      return JSON.stringify(await projects.remove({ owner, repo: args.repo }))
+    },
+  }), { when: async ({ agent }) => { await rt.load(); return ownerOf(agent) !== undefined } })
+
+  ctx.tools.register(defineTool({
+    name: 'engineering_ticket', description: 'Read the active project overview, start an approved Ticket, check one Ticket, rework a specific attempt, merge a delivered Ticket, or save a delivery retrospective.',
+    parameters: {
+      action: { type: 'string', enum: ['overview', 'start', 'status', 'rework', 'retro', 'merge'], required: true },
       id: { type: 'string', description: 'Stable lowercase Ticket slug, required for actions other than overview' },
       spec: textParam('Approved Spec Markdown for start'), ticket: textParam('Approved Ticket Markdown for start'),
       attempt: { type: 'integer', description: 'Current attempt number for rework' },
       text: textParam('Evidence-based retrospective Markdown for retro'),
+      confirm: { type: 'boolean', description: 'Explicit user confirmation for merge' },
+      targetBranch: { type: 'string', description: 'Optional target branch name for merge' },
     }, output,
     async execute(args, exec) {
       await rt.refresh()
       const owner = ownerOf(exec.agent)
       if (owner === undefined) throw new Error('Only a Main Bot can manage engineering Tickets in its own chat.')
-      if (args.action === 'overview') return overview(owner)
+      if (args.action === 'overview') return overview(owner, exec.signal)
       if (typeof args.id !== 'string' || !ticketId.test(args.id)) throw new Error('Use a lowercase Ticket slug of at most 40 characters.')
       const request = () => inOrder(commands, args.id, () => handle(args, exec, owner))
       return args.action === 'start' ? admit(request) : request()
     },
   }), { when: async ({ agent }) => { await rt.load(); return ownerOf(agent) !== undefined } })
 
-  const specs = installSpec(rt, { project, root, ownerOf, routeOf, checkWrite, admit, find, readMember, beginMember, archiveSessions, runSession })
+  const specs = installSpec(rt, { resolveProject, root, ownerOf, routeOf, checkWrite, admit, find, readMember, beginMember, archiveSessions, runSession })
+  rt.engineering = {
+    async state(owner, signal) {
+      const [projectState, summaryText, batches] = await Promise.all([
+        projects.listState(owner, signal),
+        overview(owner, signal),
+        specs.details(owner, signal),
+      ])
+      const summary = JSON.parse(summaryText)
+      return { ...projectState, ...summary, batches }
+    },
+    registerProject: (args, signal) => projects.register(args, signal),
+    selectProject: args => projects.select(args),
+    removeProject: args => projects.remove(args),
+    async mergeTicket(args, signal) {
+      if (typeof args?.id !== 'string' || !ticketId.test(args.id)) throw new Error('Use a lowercase Ticket slug of at most 40 characters.')
+      return JSON.parse(report(await inOrder(commands, args.id, () => mergeTicketCore(args, signal))))
+    },
+    async mergeBatch(args, signal) {
+      return JSON.parse(await specs.merge(args, signal))
+    },
+  }
   ctx.effect(() => ctx.systemPrompt?.section({ name: 'engineering-ticket', order: 641, interpolate: false,
-    text: ({ agent }) => ownerOf(agent) === undefined ? '' : MAIN_GUIDANCE }))
+    text: ({ agent }) => ownerOf(agent) === undefined ? '' : MAIN_GUIDANCE }), 'ds-bot: engineering guidance')
   ctx.effect(() => async () => {
     closing = true
     await specs.stop()
@@ -382,5 +417,5 @@ export function install(rt) {
     const running = [...active.values()]
     for (const entry of running) entry.controller.abort()
     await Promise.allSettled(running.map(entry => entry.finished))
-  })
+  }, 'ds-bot: stop engineering')
 }

@@ -1751,6 +1751,19 @@ export const DE = {
   "Open this running session": "Diese laufende Sitzung öffnen",
   "A running session keeps using model calls in the background.": "Eine laufende Sitzung verbraucht weiterhin Modellaufrufe im Hintergrund.",
   "This session is still running. Wait for it to finish, or stop it.": "Diese Sitzung läuft noch. Warte, bis sie endet, oder stoppe sie.",
+  "Engineering": "Engineering",
+  "Engineering project": "Engineering-Projekt",
+  "No engineering project selected.": "Kein Engineering-Projekt ausgewählt.",
+  "Project repository path": "Projekt-Repository-Pfad",
+  "Add project": "Projekt hinzufügen",
+  "Remove project": "Projekt entfernen",
+  "Tickets & Batches": "Tickets & Batches",
+  "No tickets or batches yet.": "Noch keine Tickets oder Batches.",
+  "Merge…": "Zusammenführen…",
+  "Confirm merge": "Zusammenführen bestätigen",
+  "Merged": "Zusammengeführt",
+  "Batch": "Batch",
+  "Ticket": "Ticket",
 }
 
 export const HOST_ERRORS_DE = [

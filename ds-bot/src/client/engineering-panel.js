@@ -1,0 +1,127 @@
+import { createElement as h, useEffect, useState } from 'react'
+import { t } from './i18n.js'
+
+const shortSha = sha => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '')
+
+function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
+  const [confirming, setConfirming] = useState(false)
+  const sha = kind === 'batch' ? item.commit : item.candidate
+  const mergeKey = `${kind}:${item.id}`
+  const isDelivered = item.status === 'delivered' && !item.merged
+  const confirmMerge = async () => {
+    const call = kind === 'batch' ? actions.engineeringMergeBatch : actions.engineeringMergeTicket
+    const ok = await run(call({ owner, id: item.id, confirm: true }).then(() => onReload()))
+    if (ok) setConfirming(false)
+  }
+  return h('div', { className: 'bt-eng-item', 'data-key': mergeKey },
+    h('div', { className: 'bt-eng-item-head' },
+      h('span', { className: 'bt-eng-item-id' }, item.id),
+      h('span', { className: 'bt-tag' }, kind === 'batch' ? t('Batch') : t('Ticket')),
+      h('span', { className: `bt-tag ${item.merged ? 'bt-eng-merged' : ''}`.trim() }, item.merged ? t('Merged') : item.status)),
+    item.branch || sha || item.merge?.mergeCommit
+      ? h('div', { className: 'bt-eng-meta' },
+          item.branch ? h('span', { className: 'bt-eng-mono' }, item.branch) : null,
+          sha ? h('span', { className: 'bt-eng-mono' }, shortSha(sha)) : null,
+          item.merge?.mergeCommit ? h('span', { className: 'bt-eng-mono' }, `-> ${shortSha(item.merge.mergeCommit)}`) : null)
+      : null,
+    item.error ? h('div', { className: 'bt-eng-err' }, item.error) : null,
+    isDelivered && !confirming
+      ? h('div', { className: 'bt-eng-actions' },
+          h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setConfirming(true) }, t('Merge…')))
+      : null,
+    isDelivered && confirming
+      ? h('div', { className: 'bt-eng-actions' },
+          h('button', { type: 'button', className: 'bt-soft bt-soft-sm bt-eng-confirm', onClick: confirmMerge }, t('Confirm merge')),
+          h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setConfirming(false) }, t('Cancel')))
+      : null)
+}
+
+export function EngineeringSection({ owner, roster, actions, run }) {
+  const [data, setData] = useState(null)
+  const [draft, setDraft] = useState('')
+  const readOnly = roster?.readOnly === true
+  const load = () => Promise.resolve(actions?.engineeringState?.(owner)).then(next => {
+    if (next) setData(next)
+    return next
+  }).catch(() => undefined)
+
+  useEffect(() => {
+    if (actions?.engineeringState) void load()
+  }, [owner, roster?.revision])
+
+  const projects = data?.projects ?? []
+  const activeRepo = data?.activeRepo ?? ''
+  const tickets = data?.tickets ?? []
+  const batches = data?.batches ?? []
+
+  const selectProject = (repo) => {
+    if (!repo || repo === activeRepo) return
+    void run(actions.engineeringSelect({ owner, repo }).then(load))
+  }
+  const addProject = () => {
+    const repo = draft.trim()
+    if (!repo) return
+    return run(actions.engineeringRegister({ owner, repo }).then(async () => {
+      setDraft('')
+      await load()
+    }))
+  }
+  const removeActive = () => {
+    if (!activeRepo) return
+    void run(actions.engineeringRemove({ owner, repo: activeRepo }).then(load))
+  }
+
+  return h('div', { className: 'bt-eng' },
+    h('div', { className: 'bt-eng-head' },
+      h('div', { className: 'bt-section-title' }, t('Engineering project')),
+      h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => { void load() } }, t('Refresh'))),
+    projects.length > 0
+      ? h('div', { className: 'bt-eng-row' },
+          h('select', {
+            className: 'bt-select bt-eng-select', 'aria-label': t('Engineering project'), value: activeRepo,
+            disabled: readOnly, onChange: event => selectProject(event.target.value),
+          }, activeRepo ? null : h('option', { value: '' }, t('No engineering project selected.')), projects.map(project => h('option', { key: project.repo, value: project.repo }, `${project.name} — ${project.repo}`))),
+          activeRepo && !readOnly ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', title: t('Remove project'), onClick: removeActive }, t('Remove')) : null)
+      : h('div', { className: 'bt-note' }, t('No engineering project selected.')),
+    !readOnly
+      ? h('div', { className: 'bt-eng-add' },
+          h('input', {
+            className: 'bt-input bt-eng-input', value: draft, spellCheck: false,
+            'aria-label': t('Project repository path'), placeholder: t('Project repository path'),
+            onChange: event => setDraft(event.target.value),
+            onKeyDown: (event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) void addProject() },
+          }),
+          h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: draft.trim() === '', onClick: () => { void addProject() } }, t('Add project')))
+      : null,
+    h('div', { className: 'bt-section-title bt-eng-sub' }, t('Tickets & Batches')),
+    tickets.length === 0 && batches.length === 0
+      ? h('div', { className: 'bt-note' }, t('No tickets or batches yet.'))
+      : h('div', { className: 'bt-eng-list' },
+          batches.map(item => h(DeliveryRow, { key: `b:${item.id}`, kind: 'batch', item, owner, actions, run, onReload: load })),
+          tickets.map(item => h(DeliveryRow, { key: `t:${item.id}`, kind: 'ticket', item, owner, actions, run, onReload: load }))))
+}
+
+export function EngineeringPage({ roster, actions, run, Section }) {
+  const owner = roster?.mainBotIds?.[0] ?? roster?.mainBotId
+  return h(Section, { title: t('Engineering') },
+    h('div', { className: 'bt-eng-page' },
+      h(EngineeringSection, { owner, roster, actions, run })))
+}
+
+export const ENGINEERING_CSS = `
+.bt-eng{display:flex;flex-direction:column;gap:8px}
+.bt-eng-page{padding:12px 14px}
+.bt-eng-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.bt-eng-row,.bt-eng-add,.bt-eng-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.bt-eng-select,.bt-eng-input{flex:1;min-width:0}
+.bt-eng-sub{margin-top:4px}
+.bt-eng-list{display:flex;flex-direction:column;gap:6px}
+.bt-eng-item{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:10px;background:var(--bt-card);border:1px solid var(--bt-line)}
+.bt-eng-item-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.bt-eng-item-id{font-weight:600;color:var(--bt-ink);margin-right:auto}
+.bt-eng-meta{display:flex;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--bt-ink-2)}
+.bt-eng-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all}
+.bt-eng-merged{color:var(--bt-green)}
+.bt-eng-confirm{color:var(--bt-accent-ink);background:var(--bt-accent)}
+.bt-eng-err{font-size:12px;color:var(--bt-danger)}
+`

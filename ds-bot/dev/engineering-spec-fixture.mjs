@@ -83,8 +83,9 @@ const batchSpec = 'Return { project: "OPS", issue: 12 } for parseIssueCode("ops-
 const conflictMarker = 'Integration fixture: the first number candidate intentionally demonstrates a cross-Ticket mismatch.'
 
 export function startArgs(id, needsRework = false) {
-  const [project, number, parser] = modules.map(({ part, ticket: text, file, test }) => ({
-    id: `${id}-${part}`, ticket: text, sourceFiles: [file], testFiles: [test], blockedBy: [],
+  const [project, number, parser] = modules.map(({ part, ticket: text }) => ({
+    id: `${id}-${part}`, ticket: text, blockedBy: [],
+    ...(needsRework && part === 'number' ? { review: true } : {}),
   }))
   parser.blockedBy = [project.id, number.id]
   return { action: 'start', id, spec: needsRework ? `${batchSpec}\n${conflictMarker}` : batchSpec, tickets: [project, number, parser] }
@@ -135,18 +136,29 @@ export function specReply({ request, previousTool, response, error }) {
     return next
   }
   if (error) return say(`Ticket tool failed: ${response}`)
-  if (previousTool.name === 'skill') return use('ticket_file', { action: 'read', file: module.file })
-  if (previousTool.name === 'ticket_file' && previousTool.input.action === 'read') {
+  if (previousTool.name === 'skill') return use('read', { file_path: module.file })
+  if (previousTool.name === 'read' && previousTool.input.file_path === module.file) {
+    return use('read', { file_path: module.test })
+  }
+  if (previousTool.name === 'read' && previousTool.input.file_path === module.test) {
     const check = wrong ? "assert.equal(parseNumber('12'), '12')" : module.check
     const cases = guardInputType ? `${check}\n  assert.equal(parseNumber(12), null)` : check
-    return use('ticket_file', { action: 'write', file: module.test, content: testsFor(module, cases) })
+    return use('write', { file_path: module.test, content: testsFor(module, cases) })
   }
-  if (previousTool.name === 'ticket_file') return use('ticket_test', {})
-  if (previousTool.name === 'ticket_test' && response.includes('ERR_ASSERTION')) {
+  if (previousTool.name === 'write' && previousTool.input.file_path === module.test) {
+    return use('bash', { description: 'Verify TDD red test failure', command: `node --test ${module.test}` })
+  }
+  if (previousTool.name === 'bash' && /ERR_ASSERTION|AssertionError|fail 1/.test(response)) {
     let content = module.code
     if (wrong) content = module.code.replace('? Number(text)', '? String(Number(text))')
     if (guardInputType) content = module.code.replace('text => ', "text => typeof text === 'string' && ")
-    return use('ticket_file', { action: 'write', file: module.file, content })
+    return use('write', { file_path: module.file, content })
+  }
+  if (previousTool.name === 'write' && previousTool.input.file_path === module.file) {
+    const testCmd = module.part === 'parser'
+      ? `node --test ${module.test} batch-compatibility.test.mjs`
+      : `node --test ${module.test}`
+    return use('bash', { description: 'Verify module tests pass', command: testCmd })
   }
   return say('The Ticket tests are green.')
 }

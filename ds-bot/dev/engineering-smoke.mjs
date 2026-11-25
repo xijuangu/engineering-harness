@@ -1,22 +1,26 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { parseArgs } from 'node:util'
 import { modelsFor } from '../src/client/agent-routes.js'
 import { runContinuity } from './engineering-continuity.mjs'
-import { beforeSource, beforeTests, dialogue, example, fixedSource, interrupted, navigation, navigationSkills, projectNavigation, sampleStandards } from './engineering-fixture.mjs'
-import { batchCommands, finalReviewFinding, specFiles, specSources, specTests } from './engineering-spec-fixture.mjs'
+import { beforeSource, beforeTests, dialogue, example, fixedSource, interrupted, navigation, navigationSkills, noStandardsCase, projectNavigation, sampleStandards } from './engineering-fixture.mjs'
+import { noStandardsStart } from './engineering-mock.mjs'
+import { batchCommands, finalReviewFinding, specFiles } from './engineering-spec-fixture.mjs'
 
-const args = process.argv.slice(2)
-const continuity = args.includes('--continuity')
-const [skillsArg, evidenceArg] = args.filter(arg => arg !== '--continuity')
-if (!skillsArg) throw new Error('Usage: node dev/engineering-smoke.mjs /path/to/Matt-Skills [new-evidence-directory] [--continuity]')
+const { values: { continuity, launcher: launcherArg }, positionals: [skillsArg, evidenceArg] } = parseArgs({
+  options: { continuity: { type: 'boolean' }, launcher: { type: 'string' } }, allowPositionals: true,
+})
+if (!skillsArg) throw new Error('Usage: node dev/engineering-smoke.mjs /path/to/Matt-Skills [new-evidence-directory] [--continuity] [--launcher /path/to/start-web.sh]')
+const launcher = launcherArg && await realpath(launcherArg)
 const skills = await realpath(skillsArg)
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8' }).trim()
-const mattRevision = 'abeeaf95660ba9e8b7c753eb38f441ca707a8823'
-assert.equal(git(skills, 'rev-parse', 'HEAD'), mattRevision, 'Expected the Matt Skills phase-one baseline')
+const mattBaseline = 'abeeaf95660ba9e8b7c753eb38f441ca707a8823'
+const mattRevision = git(skills, 'rev-parse', 'HEAD')
+git(skills, 'merge-base', '--is-ancestor', mattBaseline, mattRevision)
 const output = evidenceArg && resolve(evidenceArg)
 const plugin = resolve(import.meta.dirname, '..')
 const sandbox = await realpath(await mkdtemp(join(tmpdir(), 'ds-bot-engineering-')))
@@ -29,6 +33,7 @@ const interruptionEvidence = join(home, 'bot', 'engineering', interrupted.id)
 const batchEvidence = id => join(home, 'bot', 'engineering', '.specs', id)
 const memberState = id => loadJson(join(home, 'bot', 'engineering', id, 'state.json'))
 const children = []
+const processGroups = process.platform !== 'win32'
 
 async function eventually(label, predicate, timeout = 40_000) {
   const end = Date.now() + timeout
@@ -42,10 +47,10 @@ async function eventually(label, predicate, timeout = 40_000) {
 
 const exited = child => child.exitCode !== null || child.signalCode !== null
 
-async function start(args, env, ready) {
-  const child = spawn(process.execPath, args, {
-    cwd: home, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: process.env.PATH, DSH_HOME: home, DSH_AGENTS_HOME: join(home, 'agents'), DSH_TELEMETRY_DISABLED: '1', ...env },
+async function start(executable, args, env, ready) {
+  const child = spawn(executable, args, {
+    cwd: home, stdio: ['ignore', 'pipe', 'pipe'], detached: processGroups,
+    env: { PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`, DSH_HOME: home, DSH_AGENTS_HOME: join(home, 'agents'), DSH_TELEMETRY_DISABLED: '1', ...env },
   })
   children.push(child)
   let log = ''
@@ -66,11 +71,23 @@ async function start(args, env, ready) {
   }
 }
 
+function signalProcess(child, signal) {
+  if (!child.pid || exited(child)) return
+  if (!processGroups) {
+    child.kill(signal)
+    return
+  }
+  // The launcher owns the Web process, so a hard stop must reach both.
+  try { process.kill(-child.pid, signal) } catch (error) {
+    if (error.code !== 'ESRCH') throw error
+  }
+}
+
 async function stop(child) {
   if (!child.pid || exited(child)) return
-  child.kill('SIGTERM')
+  signalProcess(child, 'SIGTERM')
   try { await eventually('shutdown', () => exited(child), 8000) } catch {
-    child.kill('SIGKILL')
+    signalProcess(child, 'SIGKILL')
     await eventually('forced shutdown', () => exited(child), 3000)
   }
 }
@@ -107,12 +124,14 @@ async function outcome(number, expected, directory = evidence) {
   if (attempt.status !== expected) {
     const reply = await readFile(join(directory, `attempt-${number}`, 'implementer.md'), 'utf8').catch(() => '')
     const trace = (await modelCalls()).slice(-14).map(call => {
-      return { last: call.last?.slice(0, 130), taskTools: call.last?.startsWith('Engineering ') ? call.toolNames : undefined,
+      return { last: call.last?.slice(0, 130), taskTools: /(?:^|\n)Engineering /.test(call.last) ? call.toolNames : undefined,
         out: call.out?.map(block => block.name ?? block.text?.slice(0, 100)) }
     })
     throw new Error(`Attempt ${number} ${attempt.status}; expected ${expected}. ${attempt.error ?? ''}\n${reply}${JSON.stringify(trace, null, 2)}`)
   }
-  assert.deepEqual(attempt.checks, { baseline: 0, red: 1, green: 0 })
+  assert.equal(attempt.checks.commands, 2)
+  assert.equal(attempt.checks.failedCommands, 0)
+  assert.deepEqual(attempt.checks.skills, ['tdd'])
   return attempt
 }
 
@@ -137,49 +156,85 @@ test('supports valid issue numbers', () => {
   git(repo, '-c', 'user.name=Demo Fixture', '-c', 'user.email=fixture@local.invalid', 'commit', '-qm', 'Add the demo issue code formatter')
   const base = git(repo, 'rev-parse', 'HEAD')
 
-  const skillRoot = join(home, 'skills')
-  await mkdir(skillRoot)
-  for (const [category, names] of [
-    ['engineering', ['grill-with-docs', 'domain-modeling', 'to-spec', 'to-tickets', 'tdd', 'code-review', 'retro',
-      ...navigationSkills.explicit, ...navigationSkills.callable]],
-    ['productivity', ['grilling', 'writing-for-agents']],
-  ]) {
-    for (const name of names) await symlink(join(skills, 'skills', category, name), join(skillRoot, name), 'dir')
-  }
+  if (!launcher) {
+    const skillRoot = join(home, 'skills')
+    await mkdir(skillRoot)
+    for (const [category, names] of [
+      ['engineering', ['grill-with-docs', 'domain-modeling', 'to-spec', 'to-tickets', 'tdd', 'implement', 'code-review', 'retro',
+        ...navigationSkills.explicit, ...navigationSkills.callable]],
+      ['productivity', ['grilling', 'writing-for-agents']],
+    ]) {
+      for (const name of names) await symlink(join(skills, 'skills', category, name), join(skillRoot, name), 'dir')
+    }
 
-  const profile = join(home, 'profiles/web')
-  await mkdir(join(profile, 'node_modules'), { recursive: true })
-  await symlink(plugin, join(profile, 'node_modules/ds-bot'), 'dir')
-  await writeFile(join(profile, 'package.json'), JSON.stringify({
-    name: 'dsh-profile-web', private: true, dependencies: { 'ds-bot': `file:${plugin}` },
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'ds-bot'] } },
-  }))
+    const profile = join(home, 'profiles/web')
+    await mkdir(join(profile, 'node_modules'), { recursive: true })
+    await symlink(plugin, join(profile, 'node_modules/ds-bot'), 'dir')
+    await writeFile(join(profile, 'package.json'), JSON.stringify({
+      name: 'dsh-profile-web', private: true, dependencies: { 'ds-bot': `file:${plugin}` },
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'ds-bot'] } },
+    }))
+  }
   const overlay = join(home, 'engineering.patch.yml')
-  const engineering = { repo, worktrees: join(sandbox, 'worktrees'),
-    sourceFiles: [example.source, ...specSources], testFiles: [example.tests, companionTest, ...specTests] }
-  const patches = [{ id: 'bot', config: { engineering, ...(continuity ? { checkRatio: 0.45 } : {}) } }]
+  const patches = continuity ? [
+    { id: 'bot', config: { checkRatio: 0.45 } },
+    { id: 'llm-deepseek', config: { models: [
+      { id: 'deepseek-flash', contextWindow: 100_000, maxTokens: 8000, inputModalities: ['text', 'image'] },
+      // DSH reserves compaction headroom on a model switch. Keep the Pro route large
+      // enough for Main's live context while the Steward still uses the test check line.
+      { id: 'deepseek-v4-pro', contextWindow: 128_000, maxTokens: 8000 },
+    ] } },
+  ] : []
   if (continuity) {
     await mkdir(gates)
-    patches.push({ id: 'llm-deepseek', config: { models: [
-      { id: 'deepseek-flash', contextWindow: 100_000, maxTokens: 8000, inputModalities: ['text', 'image'] },
-      { id: 'deepseek-v4-pro', contextWindow: 100_000, maxTokens: 8000 },
-    ] } })
+    await writeFile(overlay, JSON.stringify(patches))
   }
-  await writeFile(overlay, JSON.stringify(patches))
-  const mock = await start([join(plugin, 'dev/mock-llm.mjs')], {
+  const mock = await start(process.execPath, [join(plugin, 'dev/mock-llm.mjs')], {
     MOCK_PORT: '0', MOCK_DELAY_MS: '170', MOCK_LOG: mockLog, MOCK_ENGINEERING: '1',
     MOCK_LOG_TOOLS: '1', MOCK_LOG_CHARS: '14000', MOCK_WATCH: example.privateContext,
     ...(continuity && { MOCK_ENGINEERING_GATES: gates }),
   }, /ds-bot mock on (http:\/\/127\.0\.0\.1:\d+\/v1)\s/)
-  const boot = () => start(['--import', join(plugin, 'test/harness-resolve.mjs'), join(plugin, 'dev/harness/node_modules/.bin/dsh'),
-    '--profile', 'web', '--patch', overlay, '--no-open', '--host', '127.0.0.1', '--port', '0'],
-  { DEEPSEEK_BASE_URL: mock.url, DEEPSEEK_API_KEY: 'mock-key' }, /dsh web: (http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Za-z0-9_-]+)\s/)
+  const webArgs = [
+    ...(patches.length ? ['--patch', overlay] : []), '--no-open', '--host', '127.0.0.1', '--port', '0',
+  ]
+  const boot = () => start(launcher ?? process.execPath, launcher
+    ? ['--home', home, '--skills', skills, ...webArgs]
+    : ['--import', join(plugin, 'test/harness-resolve.mjs'), join(plugin, 'dev/harness/node_modules/.bin/dsh'), '--profile', 'web', ...webArgs],
+  { DEEPSEEK_BASE_URL: mock.url, DEEPSEEK_API_KEY: 'mock-key', DSH_NODE: process.execPath, DSH_PATCH: '' },
+  /dsh web: (http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Za-z0-9_-]+)\s/)
   let web = await boot()
+  if (launcher) {
+    const installed = await realpath(join(home, 'skills', 'codebase-design')).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+      return null
+    })
+    assert.equal(installed, join(skills, 'skills', 'engineering', 'codebase-design'), 'The launcher must install codebase-design before Web starts')
+    console.log('PASS direct launcher installed Matt Skills and started an isolated Web profile')
+  }
   let api = await connect(web.url)
   const initial = await api('state')
   const [main] = (await loadJson(join(home, 'bot/state.json'))).mainBotIds
   const model = modelsFor(initial.models).find(entry => entry.ref.endsWith('/deepseek-flash'))
   assert.ok(model && main)
+  const initialEng = await api('engineering-state', { owner: main })
+  assert.equal(initialEng.activeRepo, null)
+  assert.deepEqual(initialEng.projects, [])
+
+  const repoB = join(sandbox, 'fixture-no-standards')
+  await mkdir(repoB)
+  await writeFile(join(repoB, 'index.mjs'), 'export const ping = () => "ok"\n')
+  await writeFile(join(repoB, 'index.test.mjs'), "import assert from 'node:assert/strict'\nimport test from 'node:test'\nimport { ping } from './index.mjs'\ntest('ping', () => assert.equal(ping(), 'ok'))\n")
+  git(repoB, 'init', '-q')
+  git(repoB, 'add', '.')
+  git(repoB, '-c', 'user.name=Demo Fixture', '-c', 'user.email=fixture@local.invalid', 'commit', '-qm', 'Add secondary fixture without standards')
+
+  const regB = await api('engineering-project-register', { owner: main, repo: repoB })
+  assert.equal(regB.activeRepo, repoB)
+  const regA = await api('engineering-project-register', { owner: main, repo })
+  assert.equal(regA.activeRepo, repo)
+  assert.equal(regA.projects.length, 2)
+  assert.equal((await api('engineering-project-select', { owner: main, repo: repoB })).activeRepo, repoB)
+  console.log('PASS zero-config boot and dynamic multi-project registration/switching')
   const send = text => api('send', { sessionId: main, text })
   const chat = () => api('chat', { botId: main })
   const reply = pattern => eventually(`Main reply ${pattern}`, async () => {
@@ -196,6 +251,7 @@ test('supports valid issue numbers', () => {
   })
 
   await api('update-bot', { id: main, model: model.ref, workDir: repo })
+  assert.equal((await api('engineering-state', { owner: main })).activeRepo, repo)
   const navigationFolder = join(repo, '.scratch', navigation.effort)
   const navigationSpec = join(navigationFolder, 'spec.md')
   await mkdir(navigationFolder, { recursive: true })
@@ -274,11 +330,15 @@ test('supports valid issue numbers', () => {
   assert.equal(git(repo, 'rev-parse', 'HEAD'), base)
   assert.equal(git(repo, 'rev-parse', `${second.candidate}^`), base)
   assert.equal(`${git(repo, 'show', `${second.candidate}:${example.source}`)}\n`, fixedSource)
+  assert.equal(`${git(repo, 'show', `${second.candidate}:${example.docFile}`)}\n`, example.docContent)
   assert.equal(await readFile(join(repo, example.source), 'utf8'), beforeSource)
 
-  for (const name of ['baseline', 'red', 'green']) {
-    assert.match(await readFile(join(evidence, 'attempt-2', `${name}.txt`), 'utf8'), /^ok 1 - supports valid issue numbers$/m)
-  }
+  const verifyLog = await readFile(join(evidence, 'attempt-2', 'verification.md'), 'utf8')
+  assert.match(verifyLog, /Loaded Skills: tdd/)
+  assert.match(verifyLog, /ERR_ASSERTION/)
+  assert.match(verifyLog, /^✔ supports valid issue numbers\b/m)
+  assert.match(verifyLog, /^ℹ fail 0$/m)
+  assert.match(await readFile(join(evidence, 'attempt-2', 'candidate.diff'), 'utf8'), /docs\/issue-code\.md/)
   const calls = await modelCalls()
   const taskCalls = calls.filter(call => /Engineering (Implementer|(?:standards|spec) Reviewer)\./.test(call.last))
   assert.equal(taskCalls.length, 6)
@@ -287,14 +347,42 @@ test('supports valid issue numbers', () => {
     const pair = taskCalls.filter(call => call.last.includes(`Candidate ${run.candidate}`))
     const diff = git(repo, 'diff', `${base}...${run.candidate}`)
     assert.equal(pair.length, 2)
-    assert.ok(pair.every(call => JSON.stringify(call.toolNames) === '["skill"]'))
+    assert.ok(pair.every(call => {
+      const set = new Set(call.toolNames)
+      return set.has('read') && set.has('skill') && [...set].every(name => ['read', 'glob', 'grep', 'skill'].includes(name))
+    }))
     assert.ok(pair.every(call => call.last.includes(diff)))
+    assert.ok(pair.every(call => call.last.includes('Pinned Verification Evidence')))
     const standards = pair.find(call => call.last.includes('Engineering standards Reviewer.')).last
     const spec = pair.find(call => call.last.includes('Engineering spec Reviewer.')).last
-    assert.ok(standards.includes(sampleStandards.trim()) && !standards.includes(example.spec))
+    assert.ok(standards.includes(sampleStandards.trim()) && standards.includes('Code-smell baseline') && !standards.includes(example.spec))
     assert.ok(spec.includes(example.spec) && !spec.includes(sampleStandards.trim()))
   }
-  console.log('PASS fresh rework and two isolated, read-only review Sessions over one pinned Git diff')
+  console.log('PASS fresh rework, unrestricted docs+code delivery, and read-only dual-axis review')
+
+  // Switch Main to secondary repo (without CODING_STANDARDS.md) to verify fallback Standards review & project isolation.
+  await api('update-bot', { id: main, workDir: repoB })
+  assert.equal((await api('engineering-state', { owner: main })).activeRepo, repoB)
+  const noStandardsDir = join(home, 'bot', 'engineering', noStandardsCase.id)
+  const beforeRepoBCalls = (await modelCalls()).length
+  await send(noStandardsStart)
+  const fallbackAttempt = await eventually('no-standards ticket to settle', async () => {
+    const [found] = await attempts(noStandardsDir)
+    return found && found.status !== 'running' && found
+  }, 60_000)
+  assert.equal(fallbackAttempt.status, 'delivered')
+  const fallbackStandardsCall = (await modelCalls()).slice(beforeRepoBCalls)
+    .find(call => call.last?.includes('Engineering standards Reviewer.') && call.last.includes(fallbackAttempt.candidate))
+  assert.ok(fallbackStandardsCall?.last.includes('No repository standards file was found'))
+  assert.ok(fallbackStandardsCall?.last.includes('Code-smell baseline'))
+  const mergedB = await api('engineering-ticket-merge', { owner: main, id: noStandardsCase.id, confirm: true })
+  assert.ok(mergedB.merge?.mergeCommit)
+  assert.equal(git(repoB, 'show', `HEAD:${noStandardsCase.file}`) + '\n', noStandardsCase.content)
+  await api('update-bot', { id: main, workDir: repo })
+  const stateAfterB = await api('engineering-state', { owner: main })
+  assert.equal(stateAfterB.activeRepo, repo)
+  assert.ok(stateAfterB.tickets.every(t => t.id !== noStandardsCase.id))
+  console.log('PASS secondary repo ran with fallback Standards smell review, isolated state, and confirmed merge')
 
   await writeFile(projectNotes, projectNavigation.blocked)
   await send(projectNavigation.ask)
@@ -327,7 +415,7 @@ test('supports valid issue numbers', () => {
   await reply(/Engineering ticket receipt:.*"id":"issue-code-interrupted","attempt":1,"status":"running"/)
   const abandoned = await eventually('the live Implementer in the interruption fixture', async () => {
     const [attempt] = await attempts(interruptionEvidence)
-    const invoked = (await modelCalls()).some(call => call.last?.startsWith('Engineering Implementer.') && call.last.includes(interrupted.note))
+    const invoked = (await modelCalls()).some(call => call.last?.includes('Engineering Implementer.') && call.last.includes(interrupted.note))
     return invoked && attempt?.status === 'running' && attempt.sessions.implementer && attempt
   })
   await send(batchCommands.overview)
@@ -335,7 +423,7 @@ test('supports valid issue numbers', () => {
   await send(recoveryMessage('rework'))
   await reply(/Engineering request failed:.*Attempt 1 is still running/)
   assert.equal((await attempts(interruptionEvidence)).length, 1)
-  web.child.kill('SIGKILL')
+  signalProcess(web.child, 'SIGKILL')
   await eventually('hard stop of the test Host', () => exited(web.child))
   assert.equal((await attempts(interruptionEvidence))[0].status, 'running')
 
@@ -389,7 +477,7 @@ test('supports valid issue numbers', () => {
     await assert.rejects(realpath(attempt.worktree), { code: 'ENOENT' })
   }
   await send(batchCommands.happy)
-  await reply(/Engineering Spec receipt:.*"id":"parser","status":"delivered"/)
+  await reply(/Engineering Spec receipt:.*"id":"parser",.*"status":"delivered"/)
   assert.equal((await memberState('parser-project')).attempts.length, 1)
   await send(batchCommands.duplicate)
   await reply(/Engineering Spec request failed:.*parser-project is already in use/)
@@ -398,9 +486,11 @@ test('supports valid issue numbers', () => {
   await send(batchCommands.failure)
   const blocked = await settled('recover-parser', 'blocked')
   await reply(/Engineering Spec recover-parser blocked/)
-  assert.match(blocked.failures['recover-parser-number'].error, /Integration tests failed/)
+  assert.match(blocked.error, /Some Tickets still need rework/)
   const failed = (await memberState('recover-parser-number')).attempts[0]
-  assert.deepEqual(failed.checks, { baseline: 0, red: 1, green: 0 })
+  assert.equal(failed.status, 'rework')
+  assert.equal(failed.reviews.spec.verdict, 'rework')
+  assert.match(failed.reviews.spec.findings[0], /batch-number\.mjs:1/)
   await assert.rejects(memberState('recover-parser-parser'), { code: 'ENOENT' })
   assert.equal(git(repo, 'rev-parse', blocked.branch), blocked.integrated['recover-parser-project'].commit)
   await send(batchCommands.rework)
@@ -414,7 +504,7 @@ test('supports valid issue numbers', () => {
   assert.equal(retried.base.commit, blocked.integrated['recover-parser-project'].commit)
   assert.equal(git(repo, 'merge-base', failed.candidate, repaired.review.commit), failed.base.commit)
   assert.equal(git(repo, 'rev-parse', repaired.branch), repaired.review.commit)
-  console.log('PASS full integration tests blocked a locally green Ticket and explicit rework delivered')
+  console.log('PASS high-risk member Spec review blocked an incompatible Ticket and explicit rework delivered')
 
   // Reproduce the persisted state where Git moved but the final acknowledgement did not reach disk.
   const verifiedTip = healthy.review.commit
@@ -431,7 +521,7 @@ test('supports valid issue numbers', () => {
   const recordedReview = { ...repaired.review, evidence: join(batchEvidence(repaired.id), 'review-before-stop'),
     reviews: { standards: { verdict: 'rework', findings: [finalReviewFinding] } } }
   await mkdir(recordedReview.evidence)
-  for (const name of ['integrated-tests.txt', 'integrated.diff']) {
+  for (const name of ['integrated-verification.md', 'integrated.diff']) {
     await copyFile(join(repaired.review.evidence, name), join(recordedReview.evidence, name))
   }
   await writeFile(join(recordedReview.evidence, 'standards.md'), `${JSON.stringify(recordedReview.reviews.standards)}\n`)
@@ -445,7 +535,7 @@ test('supports valid issue numbers', () => {
   assert.equal((await loadJson(batchPath('parser'))).status, 'interrupted')
   assert.equal((await loadJson(batchPath(repaired.id))).status, 'blocked')
   await send(batchCommands.status)
-  await reply(/Engineering Spec receipt:.*"id":"parser","status":"interrupted"/)
+  await reply(/Engineering Spec receipt:.*"id":"parser",.*"status":"interrupted"/)
   const reconciled = await loadJson(batchPath('parser'))
   assert.equal(reconciled.pending, undefined)
   assert.equal(reconciled.integrated['parser-parser'].commit, verifiedTip)
@@ -461,10 +551,10 @@ test('supports valid issue numbers', () => {
 
   const beforeResume = (await modelCalls()).length
   await send(batchCommands.resumeReview)
-  await reply(/Engineering Spec receipt:.*"id":"recover-parser","status":"blocked","stage":"review".*Rework the relevant Ticket/)
+  await reply(/Engineering Spec receipt:.*"id":"recover-parser",.*"status":"blocked","stage":"review".*Rework the relevant Ticket/)
   assert.deepEqual((await loadJson(batchPath(repaired.id))).review, recordedReview)
   assert.equal(git(repo, 'rev-parse', repaired.branch), reviewedTip)
-  assert.ok((await modelCalls()).slice(beforeResume).every(call => !/^Engineering (standards|spec) Reviewer\./.test(call.last)))
+  assert.ok((await modelCalls()).slice(beforeResume).every(call => !/(?:^|\n)Engineering (standards|spec) Reviewer\./.test(call.last)))
 
   await send(batchCommands.reworkReview)
   repaired = await eventually('batch delivered after its recorded review rework', async () => {
@@ -486,7 +576,7 @@ test('supports valid issue numbers', () => {
     api: (...args) => api(...args),
     eventually, git, main, home, repo, gates, modelCalls, flash: model.ref,
     restart: async () => {
-      web.child.kill('SIGKILL')
+      signalProcess(web.child, 'SIGKILL')
       await eventually('hard stop during continuity case', () => exited(web.child))
       web = await boot()
       api = await connect(web.url)
@@ -500,11 +590,11 @@ test('supports valid issue numbers', () => {
     for (const { number } of [first, second]) {
       const folder = `attempt-${number}`
       await mkdir(join(output, folder))
-      for (const name of ['baseline.txt', 'red.txt', 'green.txt', 'candidate.diff', 'standards.md', 'spec.md']) {
+      for (const name of ['implementer.md', 'verification.md', 'candidate.diff', 'standards.md', 'spec.md']) {
         await copyFile(join(evidence, folder, name), join(output, folder, name))
       }
     }
-    const result = { upstream: '5e9b7da8882da3b68d8a0624342708c2150a9156', dsh: '0.2.2-rc.1', mattRevision, node: process.version,
+    const result = { upstream: '5e9b7da8882da3b68d8a0624342708c2150a9156', dsh: '0.2.2-rc.1', mattBaseline, mattRevision, node: process.version,
       base, ticket: example.id, mainStableAfterRestart: true, isolatedTaskSessions: sessions.length,
       attempts: [first, second].map(({ number, candidate, branch, checks, reviews, status }) => ({ number, candidate, branch, checks, reviews, status })) }
     await writeFile(join(output, 'verification.json'), `${JSON.stringify(result, null, 2)}\n`)
@@ -515,14 +605,11 @@ test('supports valid issue numbers', () => {
     await mkdir(batchOutput)
     for (const batch of [healthy, repaired]) {
       await mkdir(join(batchOutput, batch.id))
-      for (const name of ['integrated-tests.txt', 'integrated.diff', 'standards.md', 'spec.md']) {
+      for (const name of ['integrated-verification.md', 'integrated.diff', 'standards.md', 'spec.md']) {
         await copyFile(join(batch.review.evidence, name), join(batchOutput, batch.id, name))
       }
     }
-    const failureLog = (await readdir(batchEvidence('recover-parser')))
-      .find(name => name.startsWith('integration-recover-parser-number-1-'))
-    assert.ok(failureLog, 'Expected evidence of the failed integration')
-    await copyFile(join(batchEvidence('recover-parser'), failureLog), join(batchOutput, 'failed-integration.txt'))
+    await copyFile(join(home, 'bot', 'engineering', 'recover-parser-number', 'attempt-1', 'spec.md'), join(batchOutput, 'failed-number-review.md'))
     const batches = [healthy, repaired].map(batch => ({
       id: batch.id, base: batch.base.commit, branch: batch.branch, commit: batch.review.commit,
       integrated: batch.integrated, reviews: batch.review.reviews,
@@ -544,6 +631,24 @@ test('supports valid issue numbers', () => {
     }
     console.log(`Saved the test evidence and verified Git bundle in ${output}`)
   }
+
+  // Verify user-confirmed --no-ff merge for both standalone ticket (via Main tool) and Spec batch (via api/bot).
+  if (git(repo, 'status', '--porcelain')) {
+    await rm(join(repo, '.scratch'), { recursive: true, force: true })
+  }
+  await send(dialogue.merge)
+  await reply(/Engineering ticket receipt:.*"merge":\{.*"mergeCommit":/)
+  const headParents = git(repo, 'rev-list', '--parents', '-n', '1', 'HEAD').split(/\s+/)
+  assert.equal(headParents.length, 3, 'Expected a --no-ff merge commit for issue-code')
+  assert.equal(`${git(repo, 'show', `HEAD:${example.docFile}`)}\n`, example.docContent)
+  await assert.rejects(realpath(second.worktree), { code: 'ENOENT' })
+
+  const mergedBatch = await api('engineering-spec-merge', { owner: main, id: 'parser', confirm: true })
+  assert.ok(mergedBatch.merge?.mergeCommit)
+  const batchMergeParents = git(repo, 'rev-list', '--parents', '-n', '1', 'HEAD').split(/\s+/)
+  assert.equal(batchMergeParents.length, 3, 'Expected a --no-ff merge commit for parser batch')
+  assert.match(git(repo, 'show', 'HEAD:batch-parser.mjs'), /parseIssueCode/)
+  console.log('PASS user-confirmed --no-ff merges landed standalone ticket and Spec batch cleanly')
 } finally {
   for (const child of children.reverse()) await stop(child)
   await rm(sandbox, { recursive: true, force: true })

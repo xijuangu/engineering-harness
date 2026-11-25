@@ -1665,6 +1665,19 @@ const ZH = {
   "Open this running session": "打开这个正在运行的会话",
   "A running session keeps using model calls in the background.": "运行中的会话会在后台继续消耗模型调用。",
   "This session is still running. Wait for it to finish, or stop it.": "这个会话还在运行。等它结束，或先停止它。",
+  "Engineering": "工程交付",
+  "Engineering project": "工程项目",
+  "No engineering project selected.": "尚未选择工程项目。",
+  "Project repository path": "项目仓库路径",
+  "Add project": "添加项目",
+  "Remove project": "移除项目",
+  "Tickets & Batches": "任务单与批次",
+  "No tickets or batches yet.": "暂无任务单或批次。",
+  "Merge…": "合并…",
+  "Confirm merge": "确认合并",
+  "Merged": "已合并",
+  "Batch": "批次",
+  "Ticket": "任务单",
 }
 
 // Host errors stay English, since Bots read them too; they are translated where the

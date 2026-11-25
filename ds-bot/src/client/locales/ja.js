@@ -1716,6 +1716,19 @@ export const JA = {
   "Open this running session": "実行中のセッションを開く",
   "A running session keeps using model calls in the background.": "実行中のセッションはバックグラウンドでモデル呼び出しを続けます。",
   "This session is still running. Wait for it to finish, or stop it.": "このセッションはまだ実行中です。終了を待つか、停止してください。",
+  "Engineering": "エンジニアリング",
+  "Engineering project": "エンジニアリングプロジェクト",
+  "No engineering project selected.": "エンジニアリングプロジェクトが選択されていません。",
+  "Project repository path": "プロジェクトリポジトリパス",
+  "Add project": "プロジェクトを追加",
+  "Remove project": "プロジェクトを削除",
+  "Tickets & Batches": "チケット・バッチ",
+  "No tickets or batches yet.": "チケットやバッチはまだありません。",
+  "Merge…": "マージ…",
+  "Confirm merge": "マージを確定",
+  "Merged": "マージ済み",
+  "Batch": "バッチ",
+  "Ticket": "チケット",
 }
 
 export const HOST_ERRORS_JA = [
