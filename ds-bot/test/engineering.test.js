@@ -352,6 +352,8 @@ test('the launcher initial project overrides static engineering config; an empty
 
   assert.throws(() => initialEngineeringProject({ repo: configuredRepo }, '{not json'), /DS_BOT_INITIAL_ENGINEERING_PROJECT must be JSON/)
   assert.deepEqual(initialEngineeringProject({ repo: configuredRepo }, ''), { repo: configuredRepo })
+  assert.deepEqual(initialEngineeringProject({ repo: configuredRepo }, 'null'), { repo: configuredRepo })
+  assert.deepEqual(initialEngineeringProject({ repo: configuredRepo }, '   '), { repo: configuredRepo })
 })
 
 test('delivered standalone Ticket merges via --no-ff only after explicit confirmation and cleans up its worktree', async t => {

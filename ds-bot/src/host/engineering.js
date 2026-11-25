@@ -24,15 +24,16 @@ const MAIN_GUIDANCE = [
 // The launcher passes its explicit initial project as JSON; an empty value keeps the
 // static engineering config. A malformed explicit value is a startup error.
 export function initialEngineeringProject(config, raw = process.env.DS_BOT_INITIAL_ENGINEERING_PROJECT) {
-  if (raw === undefined || raw === null || raw === '') return config
+  const value = typeof raw === 'string' ? raw.trim() : raw
+  if (value === undefined || value === null || value === '') return config
   let parsed
   try {
-    parsed = JSON.parse(raw)
+    parsed = JSON.parse(value)
   } catch {
     throw new Error('DS_BOT_INITIAL_ENGINEERING_PROJECT must be JSON.')
   }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)
-    || typeof parsed.repo !== 'string' || !parsed.repo) {
+  if (parsed === null) return config
+  if (typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.repo !== 'string' || !parsed.repo) {
     throw new Error('DS_BOT_INITIAL_ENGINEERING_PROJECT must be a JSON object with a repo path.')
   }
   return parsed
