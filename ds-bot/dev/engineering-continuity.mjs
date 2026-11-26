@@ -336,8 +336,11 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   assert.ok(Object.values(batch.review.reviews).every(review => review.verdict === 'pass'))
   assert.equal(Object.values(batch.review.reviews).length, 2)
   const tests = await readFile(join(batch.review.evidence, 'integrated-verification.md'), 'utf8')
-  assert.equal([...tests.matchAll(/^(?:#|ℹ) pass (\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0), 10)
-  assert.equal([...tests.matchAll(/^(?:#|ℹ) fail 0$/gm)].length, 3)
+  assert.deepEqual([...tests.matchAll(/^(?:#|ℹ) pass (\d+)$/gm)].map(match => Number(match[1])), [2, 2, 3],
+    'each green run keeps its real test count')
+  assert.equal([...tests.matchAll(/^Verification evidence: 1 completed, 1 failed, 0 aborted, 0 unknown$/gm)].length, 3)
+  assert.equal([...tests.matchAll(/\[status: failed \(exit 1\)\]$/gm)].length, 3)
+  assert.equal([...tests.matchAll(/\[status: ok\]$/gm)].length, 3)
   console.log('PASS continuity reopened exact history, recovered the right attempt, and verified the new integrated SHA')
 
   return {
