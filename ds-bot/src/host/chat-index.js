@@ -10,7 +10,7 @@
 import { mkdir, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ANCHOR_LINE_MAX, HISTORY_PAGE, HISTORY_PAGES_MAX, HISTORY_TIMEOUT_MS, OWN_CHAT_BRIEF, OWN_CHAT_LINE_MAX, OWN_CHAT_READ, OWN_CHAT_SEARCH } from './constants.js'
-import { skillLoadLine } from './parts.js'
+import { toolCallOf } from './parts.js'
 import { excerpt } from './text.js'
 
 const INDEX_VERSION = 4
@@ -118,6 +118,7 @@ export function install(rt) {
         setMark: db.prepare('INSERT OR REPLACE INTO marks (session, through, keep, sealed, turn) VALUES (?, ?, ?, ?, ?)'),
         insert: db.prepare('INSERT INTO lines (text, session, seq, time, who) VALUES (?, ?, ?, ?, ?)'),
         before: db.prepare('SELECT text, session, seq, time, who FROM lines WHERE session = ? AND seq < ? ORDER BY seq DESC LIMIT ?'),
+        beforeMessages: db.prepare("SELECT text, session, seq, time, who FROM lines WHERE session = ? AND seq < ? AND who <> 'skill' ORDER BY seq DESC LIMIT ?"),
         from: db.prepare('SELECT text, session, seq, time, who FROM lines WHERE session = ? AND seq >= ? ORDER BY seq LIMIT ?'),
       }
     } catch (error) {
@@ -155,10 +156,14 @@ export function install(rt) {
       index.db.exec('BEGIN')
       try {
         let last = through
+        const calls = new Map()
+        const lookupSignal = AbortSignal.timeout(INDEX_TIMEOUT_MS)
         for (const event of events) {
           last = event.seq
           if (event.type === 'turn/start') turn = event.seq
-          const skill = skillLoadLine(event, part.sessionId)
+          const call = toolCallOf(event)
+          if (call !== undefined) calls.set(event.data.callId, call)
+          const skill = await rt.skillLineAt(part.sessionId, event, calls, lookupSignal)
           if (skill !== undefined) {
             index.insert.run(skill, part.sessionId, event.seq, event.time ?? 0, 'skill')
             continue
@@ -244,7 +249,7 @@ export function install(rt) {
     const rows = []
     for (const part of [...parts].reverse()) {
       const below = hidden?.session === part.sessionId ? hidden.from : Number.MAX_SAFE_INTEGER
-      rows.push(...index.before.all(part.sessionId, below, limit - rows.length).filter(row => row.who !== 'skill'))
+      rows.push(...index.beforeMessages.all(part.sessionId, below, limit - rows.length))
       if (rows.length >= limit) break
     }
     return rows.reverse().map(row => rowLine(parts, row))
@@ -272,7 +277,7 @@ export function install(rt) {
     const signal = AbortSignal.timeout(HISTORY_TIMEOUT_MS)
     const lines = []
     for (const part of [...parts].reverse()) {
-      for await (const line of rt.partLines(part.sessionId, signal, { tools: true })) {
+      for await (const line of rt.partLines(part.sessionId, signal, { tools: wanted !== '' })) {
         if (wanted === '' && line.who === 'skill') continue
         if (wanted !== '' && !line.text.toLowerCase().includes(wanted)) continue
         lines.push(`[${parts.length > 1 ? `part ${part.number} · ` : ''}${rt.clock(line.time)}] ${excerpt(line.text, wanted)}`)

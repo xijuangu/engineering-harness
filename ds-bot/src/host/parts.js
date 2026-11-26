@@ -17,7 +17,7 @@
 import { randomUUID } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { openTurnAt } from './btw.js'
-import { HANDOFF_ACK, HISTORY_TIMEOUT_MS, REPLY_KIND, SOURCE_KIND } from './constants.js'
+import { HANDOFF_ACK, HISTORY_PAGE, HISTORY_TIMEOUT_MS, REPLY_KIND, SOURCE_KIND } from './constants.js'
 import { assembleLlmStream } from './models.js'
 import { parseReplies, relayRange, stackReplies } from '../shared/group-replies.js'
 import { CHECKPOINT_PROMPT, STEWARD_SYSTEM, checkpointCount, checkpointTail, checkpointTailNote, checkpointText, linesFor, parseDecision, stewardRequest } from './steward.js'
@@ -135,18 +135,61 @@ export function replyText(text) {
 
 const SKILL_CONTENT = /<skill_content name="([^"]+)">/
 const SKILL_UNAVAILABLE = /^skill "([^"]+)" is (?:unknown|not available|unavailable)/i
+const SKILL_LOOKUP_PAGES = 4
+
+const resultTextOf = event => {
+  const content = event.data?.message?.content ?? event.data?.content
+  return typeof content === 'string' ? content : textOf(content)
+}
+
+const callIdOf = event => event.data?.callId ?? event.data?.message?.toolCallId ?? event.data?.message?.source?.callId
+
+function callArguments(value) {
+  if (typeof value !== 'string') return value ?? {}
+  try { return JSON.parse(value) } catch { return {} }
+}
+
+export function toolCallOf(event) {
+  if (event?.type !== 'tool/call' || event.data?.callId === undefined) return undefined
+  return { name: String(event.data?.name ?? ''), args: callArguments(event.data?.arguments) }
+}
+
+// A tool/result message carries only the call id. The tool name decides whether
+// its text is a Skill load at all, so the call is read from the public pages.
+async function findToolCall(page, { sessionId, callId, throughSeq, signal, maxPages = SKILL_LOOKUP_PAGES }) {
+  let beforeSeq
+  for (let pages = 0; pages < maxPages && throughSeq >= 0; pages += 1) {
+    const result = await page({ address: { kind: 'session', sessionId }, throughSeq,
+      ...(beforeSeq === undefined ? {} : { beforeSeq }), maxMessages: HISTORY_PAGE }, signal)
+    const events = result.records.map(record => record.event)
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const call = toolCallOf(events[index])
+      if (call !== undefined && events[index].data.callId === callId) return call
+    }
+    if (!result.hasMore || events.length === 0) return undefined
+    beforeSeq = events[0].seq
+  }
+  return undefined
+}
+
+function skillResultText(event) {
+  if (event?.type !== 'tool/result') return false
+  const text = resultTextOf(event)
+  return SKILL_CONTENT.test(text) || SKILL_UNAVAILABLE.test(text.trim())
+}
 
 // A Skill call's result as one searchable line: read_own_chat skips ordinary tool
-// results, but a loaded Skill body is how a Bot knows what it actually read.
-export function skillLoadLine(event, sessionId) {
-  if (event?.type !== 'tool/result') return undefined
-  const content = event.data?.message?.content ?? event.data?.content
-  const text = typeof content === 'string' ? content : textOf(content)
-  const loaded = SKILL_CONTENT.exec(text)
-  if (loaded) return `[Skill load] ${loaded[1]} · loaded · Session ${sessionId}`
-  const failed = SKILL_UNAVAILABLE.exec(text.trim())
-  if (failed) return `[Skill load] ${failed[1]} · failed · Session ${sessionId}`
-  return undefined
+// results, but a loaded Skill body is how a Bot knows what it actually read. The
+// call must be the `skill` tool, and an error result never claims a loaded body.
+export function skillLoadLine(event, sessionId, call) {
+  if (event?.type !== 'tool/result' || call?.name !== 'skill') return undefined
+  const text = resultTextOf(event)
+  const body = SKILL_CONTENT.exec(text)
+  const unavailable = SKILL_UNAVAILABLE.exec(text.trim())
+  const name = typeof call.args?.name === 'string' ? call.args.name : body?.[1] ?? unavailable?.[1]
+  if (name === undefined) return undefined
+  const isError = Boolean(event.data?.message?.isError ?? event.data?.isError ?? event.data?.error !== undefined)
+  return `[Skill load] ${name} · ${!isError && body !== null ? 'loaded' : 'failed'} · Session ${sessionId}`
 }
 
 export function historyEntry(event, group) {  if (event.type === 'assistant/message') {
@@ -417,13 +460,26 @@ export function install(rt) {
     return partsOf(bot.id, undefined, thread.segments, current)
   }
 
+  // The Skill load line for one event, once its call is known. The result text
+  // only narrows the candidates; the call id confirms it was the `skill` tool.
+  async function skillLineAt(sessionId, event, known, signal) {
+    if (!skillResultText(event)) return undefined
+    const callId = callIdOf(event)
+    if (callId === undefined) return undefined
+    const call = known?.get(callId) ?? await findToolCall(
+      (request, inner) => rt.ctx.sessionController.page(request, inner),
+      { sessionId, callId, throughSeq: event.seq - 1, signal },
+    )
+    return skillLoadLine(event, sessionId, call)
+  }
+
   // What was said in one part, newest first: the user, other Bots, and the Bot itself.
   async function* partLines(sessionId, signal, { group = false, pages, tools = false } = {}) {
     // Read backwards, a Bot's answers come before the message they answer.
     let answers = []
     for await (const event of rt.eventsBackwards(sessionId, signal, pages)) {
       if (tools) {
-        const line = skillLoadLine(event, sessionId)
+        const line = await skillLineAt(sessionId, event, undefined, signal)
         if (line !== undefined) {
           yield { text: line, time: event.time, seq: event.seq, who: 'skill' }
           continue
@@ -2140,5 +2196,5 @@ export function install(rt) {
     return true
   }
 
-  Object.assign(rt, { clock, partsOf, partsOfThread, historyEntry, skillLoadLine, partLines, noteText, earlierPage, chatPage, displayItems, applySteps, followFolder, followEngine, heldBack, newPart, switchPart, sessionTokens: session => tokensOf(session), switchJobs: () => switches.values() })
+  Object.assign(rt, { clock, partsOf, partsOfThread, historyEntry, skillLineAt, partLines, noteText, earlierPage, chatPage, displayItems, applySteps, followFolder, followEngine, heldBack, newPart, switchPart, sessionTokens: session => tokensOf(session), switchJobs: () => switches.values() })
 }
