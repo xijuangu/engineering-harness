@@ -5,7 +5,7 @@ import { isAbsolute, join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createProjectRegistry } from './engineering-projects.js'
 import { mergeDelivered, openCheckout, projectBase, removeTicketCheckout } from './engineering-worktree.js'
-import { reviewPair, reviewResult, sessionRunner } from './engineering-sessions.js'
+import { reviewPair, reviewResult, sessionRunner, verificationRecord } from './engineering-sessions.js'
 import { installSpec } from './engineering-spec.js'
 import { atomicWrite, inOrder, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
 import { output } from './tools.js'
@@ -163,6 +163,7 @@ export function install(rt) {
       repo: ticket.project?.repo, base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: attempt.branch,
       candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, reviews: attempt.reviews,
       verification: attempt.status === 'running' ? undefined : attempt.verification,
+      attemptEvidence: join(root, ticket.id, `attempt-${attempt.number}`),
       merge: ticket.merge, error: attempt.error, evidence: join(root, ticket.id), retro: ticket.retro === true })
   }
 
@@ -228,6 +229,7 @@ export function install(rt) {
       const skills = typeof implResult === 'string' ? [] : implResult?.skills ?? []
       await evidence('implementer.md', `${implText}\n`)
       await evidence('verification.md', `${verification}\n`)
+      await evidence('verification.json', `${JSON.stringify(verificationRecord(commands, skills), null, 2)}\n`)
       attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.status === 'failed' || c.status === 'error').length, skills }
       attempt.verification = verification
       attempt.endReason = 'completed'
@@ -273,6 +275,7 @@ export function install(rt) {
       if (failureEvidence && attempt.verification === undefined) {
         await evidence('implementer.md', `The Implementer did not return a final answer.\nEnd reason: ${endReason}\n`)
         await evidence('verification.md', `${failureEvidence.verification}\n`)
+        await evidence('verification.json', `${JSON.stringify(verificationRecord(failureEvidence.commands, failureEvidence.skills), null, 2)}\n`)
         attempt.checks = { commands: failureEvidence.commands.length,
           failedCommands: failureEvidence.commands.filter(entry => entry.status === 'failed' || entry.status === 'error').length,
           skills: failureEvidence.skills }

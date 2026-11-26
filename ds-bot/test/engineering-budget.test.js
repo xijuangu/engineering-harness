@@ -377,6 +377,73 @@ test('an execution failure records a failure reason and the verification already
   assert.match(attempt.verification, /\$ npm test \[status: failed \(exit 1\)\]/)
 })
 
+test('long command output keeps every command and the unfinished results in the receipt and persisted evidence', async t => {
+  const { home, repo } = await project(t)
+  let worktree
+  // About 1,500 characters per command: eight of them fill the old 12,000
+  // character summary before the ninth command and the uncollected tenth.
+  const output = step => `${`step-${step}-output `.repeat(120)}end-of-step-${step}`.slice(-1_500)
+  const steps = Array.from({ length: 8 }, (_, index) => ({
+    callId: `c${index + 1}`, command: `npm run check-${index + 1}`, exitCode: 0, output: output(index + 1),
+  }))
+  const failed = { callId: 'c9', command: 'npm test -- tdd-red', exitCode: 1, output: output(9) }
+  const pending = { callId: 'c10', command: 'npm test -- tdd-green' }
+  const session = {
+    async prompt({ cwd, emit }) {
+      worktree = cwd
+      await mkdir(join(cwd, 'docs'), { recursive: true })
+      await writeFile(join(cwd, 'docs', 'partial.md'), '# Partial work\n')
+      emit({ type: 'tool/call', data: { callId: 's1', name: 'skill', arguments: '{"name":"tdd"}' } })
+      emit({ type: 'tool/result', data: { callId: 's1', message: { toolCallId: 's1', content: 'Test-Driven Development' } } })
+      for (const entry of [...steps, failed, pending]) {
+        emit({ type: 'tool/call', data: { callId: entry.callId, name: 'bash', arguments: JSON.stringify({ command: entry.command }) } })
+        if (entry.exitCode === undefined) continue
+        emit({ type: 'tool/result', data: { callId: entry.callId,
+          message: { toolCallId: entry.callId, content: `${entry.output}\n[exit code: ${entry.exitCode}]` } } })
+      }
+    },
+    async wait() { return { reason: 'timeout', output: { records: [] } } },
+  }
+  const app = host(t, { repo, home, budgetMs: 400, heartbeatMs: 100, session })
+  await app.call('start', { spec: 'Spec', ticket: 'Ticket' })
+  const { ticket, attempt } = await settle(app.state, 30_000)
+  assert.equal(attempt.status, 'failed')
+  assert.equal(attempt.endReason, 'timeout')
+  assert.equal(attempt.checks.commands, 10)
+  assert.equal(attempt.checks.failedCommands, 1)
+  assert.equal(attempt.candidate, undefined)
+  assert.deepEqual(attempt.reviews, {})
+
+  const evidence = join(home, 'engineering', 'case', 'attempt-1')
+  const verification = await readFile(join(evidence, 'verification.md'), 'utf8')
+  const receipt = app.delivered.at(-1)?.text ?? ''
+  const expected = [
+    ...steps.map(entry => `$ ${entry.command} [status: ok]`),
+    '$ npm test -- tdd-red [status: failed (exit 1)]',
+    '$ npm test -- tdd-green [status: unknown]',
+  ]
+  const missing = expected.flatMap(line => [
+    ...(verification.includes(line) ? [] : [`verification.md: ${line}`]),
+    ...(receipt.includes(line) ? [] : [`receipt: ${line}`]),
+  ])
+  assert.deepEqual(missing, [], 'every command keeps its identity and real status in the receipt and verification.md')
+  assert.ok(attempt.verification.length <= 12_000, `the summary stays bounded (${attempt.verification.length} characters)`)
+
+  const record = JSON.parse(await readFile(join(evidence, 'verification.json'), 'utf8'))
+  assert.deepEqual(record.commands.map(entry => [entry.index, entry.command, entry.status, entry.exitCode]), [
+    ...steps.map((entry, index) => [index + 1, entry.command, 'ok', 0]),
+    [9, 'npm test -- tdd-red', 'failed', 1],
+    [10, 'npm test -- tdd-green', 'unknown', undefined],
+  ])
+  assert.deepEqual(record.counts, { ok: 8, failed: 1, aborted: 0, unknown: 1 })
+  assert.ok(receipt.includes(`"attemptEvidence":${JSON.stringify(evidence)}`), 'the receipt points at the attempt evidence')
+
+  // The worktree and branch still carry what a follow-up attempt needs.
+  assert.equal(attempt.worktree, worktree)
+  assert.equal(await readFile(join(worktree, 'docs/partial.md'), 'utf8'), '# Partial work\n')
+  assert.equal(git(repo, 'rev-parse', `refs/heads/${attempt.branch}`), (attempt.base ?? ticket.base).commit)
+})
+
 test('a completed Implementer collects background job outcomes and leaves uncollected results unknown', async () => {
   const listeners = new Map()
   const ctx = {

@@ -41,6 +41,9 @@ const STARTED_BACKGROUND = /^started background job (\S+)$/
 const JOB_STATUS = /\[status: (completed|failed|killed|running)(?:, ([^\]]+))?\]$/
 const JOB_EXIT = /exit code: (\d+)/
 const STOPPED = /\[(?:timed out after \d+ms|killed by signal: [^\]]+|stopped: [^\]]+)\]$/
+const MAX_TRACE_CHARS = 12_000
+const MAX_COMMAND_OUTPUT_CHARS = 800
+const MISSING_RESULT = 'Its result was not collected before the attempt ended.'
 
 // The bash tool reports a subprocess exit as a public marker; a non-zero exit is a
 // failed command, not a failed tool call. Only the tool's own errors are `error`.
@@ -99,22 +102,75 @@ function finalizeCommands(commands, endReason) {
   return counts
 }
 
+function commandHeader(entry) {
+  const detail = entry.status === 'failed' && entry.exitCode !== undefined ? ` (exit ${entry.exitCode})` : ''
+  const job = entry.jobId ? ` (background job ${entry.jobId})` : ''
+  return `$ ${entry.command} [status: ${entry.status}${detail}${job}]`
+}
+
+// Every command keeps its header in the receipt and verification.md. Captured
+// output is shared out of the remaining room, so a long early command cannot
+// push a later command's real status out of the summary.
 function formatVerificationTrace(commands, skills, counts) {
-  const lines = []
-  if (skills.length > 0) lines.push(`Loaded Skills: ${skills.join(', ')}`)
+  const head = []
+  if (skills.length > 0) head.push(`Loaded Skills: ${skills.join(', ')}`)
   if (commands.length === 0) {
-    lines.push('No shell verification commands were executed in the Implementer session.')
-  } else {
-    lines.push(`Verification evidence: ${counts.ok} completed, ${counts.failed} failed, ${counts.aborted} aborted, ${counts.unknown} unknown`)
-    for (const entry of commands) {
-      const detail = entry.status === 'failed' && entry.exitCode !== undefined ? ` (exit ${entry.exitCode})` : ''
-      const job = entry.jobId ? ` (background job ${entry.jobId})` : ''
-      lines.push(`$ ${entry.command} [status: ${entry.status}${detail}${job}]`)
-      if (entry.output) lines.push(entry.output)
-      if (entry.status === 'unknown') lines.push('Its result was not collected before the attempt ended.')
-    }
+    head.push('No shell verification commands were executed in the Implementer session.')
+    return head.join('\n\n')
   }
-  return lines.join('\n\n').slice(0, 12_000)
+  head.push(`Verification evidence: ${counts.ok} completed, ${counts.failed} failed, ${counts.aborted} aborted, ${counts.unknown} unknown`)
+  const summary = head.join('\n\n')
+  const headers = commands.map(commandHeader)
+  const missing = commands.filter(entry => entry.status === 'unknown').length
+  const reserved = summary.length + headers.join('\n').length
+    + 2 * (commands.length + 1) + missing * (MISSING_RESULT.length + 1)
+  const room = Math.max(0, MAX_TRACE_CHARS - reserved)
+  const perCommand = Math.min(MAX_COMMAND_OUTPUT_CHARS, Math.floor(room / commands.length))
+  if (perCommand < 40) return compactTrace(summary, headers)
+  const blocks = [summary, ...commands.map((entry, index) => {
+    const lines = [headers[index]]
+    const output = String(entry.output ?? '')
+    if (output) lines.push(output.length > perCommand ? `…${output.slice(-perCommand)}` : output)
+    if (entry.status === 'unknown') lines.push(MISSING_RESULT)
+    return lines.join('\n')
+  })]
+  return blocks.join('\n\n')
+}
+
+// A pathological trace keeps the newest headers, which are the likely unfinished
+// checks, and counts the rest; verification.json holds every command record.
+function compactTrace(summary, headers) {
+  const keep = []
+  let used = summary.length
+  for (let index = headers.length - 1; index >= 0; index -= 1) {
+    if (keep.length > 0 && used + headers[index].length + 2 > MAX_TRACE_CHARS - 200) break
+    keep.unshift(headers[index])
+    used += headers[index].length + 2
+  }
+  const omitted = headers.length - keep.length
+  const note = `${omitted} earlier command record${omitted === 1 ? '' : 's'} are in verification.json.`
+  return [summary, ...(omitted > 0 ? [note] : []), ...keep].join('\n\n')
+}
+
+// Machine-readable verification evidence: every command keeps its index, real
+// status and known exit code even when the receipt only carries an excerpt.
+export function verificationRecord(commands, skills) {
+  const counts = { ok: 0, failed: 0, aborted: 0, unknown: 0 }
+  const records = commands.map((entry, index) => {
+    const bucket = entry.status === 'error' ? 'failed' : entry.status
+    if (bucket in counts) counts[bucket] += 1
+    else counts.unknown += 1
+    return {
+      index: index + 1,
+      command: entry.command,
+      status: entry.status,
+      ...(entry.exitCode === undefined ? {} : { exitCode: entry.exitCode }),
+      ...(entry.jobId ? { jobId: entry.jobId } : {}),
+      ...(entry.output ? { output: entry.output } : {}),
+      ...(entry.status === 'unknown' ? { note: MISSING_RESULT } : {}),
+    }
+  })
+  return { counts, skills: [...skills], commands: records }
 }
 
 function positive(value, fallback) {
