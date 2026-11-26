@@ -1,0 +1,567 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { install } from '../src/host/engineering.js'
+
+const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
+const TOOL_NAMES = new Set(['read', 'write', 'edit', 'str_replace_editor', 'apply_patch', 'glob', 'grep', 'bash',
+  'job_output', 'job_kill', 'job_list', 'todo_write', 'skill'])
+
+const pass = '{"verdict":"pass","findings":[]}'
+
+async function harness(t, behavior) {
+  const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-recovery-'))
+  const repoRaw = join(home, 'project')
+  await mkdir(repoRaw)
+  await writeFile(join(repoRaw, 'index.mjs'), 'export const value = 1\n')
+  await writeFile(join(repoRaw, 'CODING_STANDARDS.md'), 'Use const for fixed values.\n')
+  git(repoRaw, 'init', '-q')
+  git(repoRaw, 'add', '.')
+  git(repoRaw, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'Initial fixture')
+  const repo = await realpath(repoRaw)
+  const targetBranch = git(repo, 'symbolic-ref', '--short', 'HEAD')
+  const base = git(repo, 'rev-parse', 'HEAD')
+  const worktrees = join(home, 'worktrees')
+
+  const tools = new Map()
+  const listeners = new Map()
+  const sessions = new Map()
+  const answers = new Map()
+  const archived = []
+  const deliveries = []
+  const warnings = []
+  const disposers = []
+  const restrictions = []
+
+  const emit = (name, ...payload) => {
+    for (const listener of [...(listeners.get(name) ?? [])]) listener(...payload)
+  }
+  const ctx = {
+    tools: {
+      register(definition) {
+        tools.set(definition.name, definition)
+        return () => {}
+      },
+      guard() {
+        return () => {}
+      },
+      get(name) {
+        return TOOL_NAMES.has(name) ? { name } : undefined
+      },
+    },
+    on(name, handler) {
+      const list = listeners.get(name) ?? []
+      list.push(handler)
+      listeners.set(name, list)
+      return () => {
+        const at = list.indexOf(handler)
+        if (at >= 0) list.splice(at, 1)
+      }
+    },
+    effect(execute) {
+      const dispose = execute()
+      if (typeof dispose === 'function') disposers.push(dispose)
+      return () => {}
+    },
+    systemPrompt: { section: () => () => {} },
+    get(name) {
+      if (name === 'sandboxPolicy') return { resolve: ({ session }) => ({ mode: session.mode ?? 'workspace-write' }) }
+      if (name === 'approval') return { overrideOf: session => session.approval, config: { policy: 'ask' } }
+      return undefined
+    },
+    sessionController: {
+      async create({ cwd, sessionId }) {
+        const session = {
+          id: sessionId, header: { cwd }, title: '', mode: undefined, approval: undefined, restricted: undefined,
+          append(type, data) {
+            if (type === 'sandbox/mode') session.mode = data.mode
+            if (type === 'approval/policy') session.approval = data.policy
+          },
+        }
+        const agent = {
+          id: sessionId, session,
+          ctx: {
+            tools: {
+              restrict(options) {
+                session.restricted = options
+                restrictions.push({ sessionId, options })
+                return () => {}
+              },
+              guard() { return () => {} },
+              register() { return () => {} },
+            },
+          },
+        }
+        sessions.set(sessionId, agent)
+        return { sessionId }
+      },
+      async prompt({ sessionId }) {
+        const agent = sessions.get(sessionId)
+        const result = await behavior({ title: agent.session.title, cwd: agent.session.header.cwd, sessionId })
+        const text = typeof result === 'string' ? result : result?.text ?? ''
+        for (const [index, entry] of (result?.commandResults ?? []).entries()) {
+          const callId = `bash-${index}`
+          emit('session/event', { id: sessionId }, {
+            type: 'tool/call', data: { callId, name: 'bash', arguments: JSON.stringify({ command: entry.command }) },
+          })
+          emit('session/event', { id: sessionId }, {
+            type: 'tool/result',
+            data: { callId, message: { toolCallId: callId, content: entry.output, ...(entry.isError ? { isError: true } : {}) } },
+          })
+        }
+        for (const [index, name] of (result?.skills ?? []).entries()) {
+          const callId = `skill-${index}`
+          emit('session/event', { id: sessionId }, {
+            type: 'tool/call', data: { callId, name: 'skill', arguments: JSON.stringify({ name }) },
+          })
+          emit('session/event', { id: sessionId }, {
+            type: 'tool/result', data: { callId, message: { toolCallId: callId, content: 'loaded' } },
+          })
+        }
+        emit('session/event', { id: sessionId }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+        answers.set(sessionId, text)
+      },
+      async wait({ sessionId }) {
+        return {
+          reason: 'idle',
+          output: { records: [{ event: { data: { message: { content: [{ type: 'text', text: answers.get(sessionId) ?? '' }] } } } }] },
+        }
+      },
+      async cancel() {},
+    },
+    sessionTitle: { async rename(session, title) { session.title = title } },
+    sessions: { async flush() {} },
+    workspaceRegistry: {
+      async archiveSession(id) {
+        archived.push(id)
+      },
+    },
+  }
+
+  const runtime = {
+    ctx, config: { engineering: { repo, worktrees } }, home,
+    chatOwners: new Map([['main-chat', 'main'], ['worker-chat', 'worker']]),
+    isMain: id => id === 'main',
+    load: async () => {}, refresh: async () => {},
+    readOnly: () => undefined, ownsHomeLock: () => true,
+    warn: (...args) => warnings.push(args),
+    deliver: async message => { deliveries.push(message) },
+    resolveAgent: async sessionId => sessions.get(sessionId),
+    selectSessionModel: async () => {},
+    workDirOf: () => repo,
+    botOf: () => ({ name: 'Main', workDir: repo }),
+    cleanWorkDir: async path => path,
+    sessionsOfBot: () => ['main-chat'],
+    approveFolder: async () => {},
+    updateBot: async () => {},
+  }
+  install(runtime)
+
+  const mainAgent = { id: 'main-chat', session: { requestHeader: () => ({ config: { provider: 'mock', model: 'mock-model' } }) } }
+  const workerAgent = { id: 'worker-chat', session: mainAgent.session }
+  const call = (args, agent = mainAgent) => tools.get('engineering_ticket').execute(args, { agent, signal: new AbortController().signal })
+  const state = async id => JSON.parse(await readFile(join(home, 'engineering', id, 'state.json'), 'utf8'))
+  async function settle(id, number) {
+    const end = Date.now() + 15_000
+    while (Date.now() < end) {
+      const attempt = (await state(id).catch(() => undefined))?.attempts?.[number - 1]
+      if (attempt && attempt.status !== 'running') return attempt
+      await delay(20)
+    }
+    throw new Error(`Attempt ${number} of ${id} did not settle`)
+  }
+  t.after(async () => {
+    for (const dispose of disposers.reverse()) await dispose()
+    await rm(home, { recursive: true, force: true })
+  })
+  return { home, repo, targetBranch, base, sessions, archived, deliveries, warnings, call, state, settle, workerAgent, runtime }
+}
+
+test('resume continues a failed attempt in its retained worktree and keeps its evidence', async t => {
+  const implementations = { count: 0 }
+  const testHarness = await harness(t, async ({ title, cwd }) => {
+    if (title === 'recover-ticket Implementer') {
+      implementations.count += 1
+      if (implementations.count === 1) {
+        await writeFile(join(cwd, 'retained.mjs'), 'export const retained = true\n')
+        throw new Error('The Implementer stopped before committing.')
+      }
+      await writeFile(join(cwd, 'finished.mjs'), 'export const finished = true\n')
+      return { text: 'Finished the Ticket.', skills: ['tdd'],
+        commandResults: [{ command: 'node --test', output: 'ok 1\n[exit code: 0]' }] }
+    }
+    if (title.endsWith('Reviewer')) return { text: pass }
+    throw new Error(`Unexpected Session ${title}`)
+  })
+
+  await testHarness.call({ action: 'start', id: 'recover-ticket', spec: 'Approved Spec', ticket: 'Approved Ticket' })
+  const first = await testHarness.settle('recover-ticket', 1)
+  assert.equal(first.status, 'failed')
+  assert.match(first.error, /stopped before committing/)
+  assert.ok(first.worktree)
+  assert.ok(first.branch)
+
+  const receipt = JSON.parse(await testHarness.call({ action: 'resume', id: 'recover-ticket', attempt: 1 }))
+  assert.equal(receipt.attempt, 2)
+  assert.equal(receipt.status, 'running')
+  assert.equal(receipt.continuation.sourceAttempt, 1)
+  assert.equal(receipt.continuation.sourceStatus, 'failed')
+  assert.equal(receipt.worktree, first.worktree)
+
+  const second = await testHarness.settle('recover-ticket', 2)
+  assert.equal(second.status, 'delivered', second.error)
+  assert.equal(second.worktree, first.worktree)
+  assert.equal(second.branch, first.branch)
+  assert.equal(second.continuation.sourceAttempt, 1)
+  assert.deepEqual(second.continuation.retainedFiles, ['retained.mjs'])
+  assert.equal(second.continuation.evidence['verification.md'], true)
+  assert.match(second.verification, /node --test \[status: ok\]/)
+  assert.deepEqual(Object.keys(second.reviews).sort(), ['spec', 'standards'])
+  assert.equal(second.reviews.standards.verdict, 'pass')
+  assert.equal(second.reviews.spec.verdict, 'pass')
+  assert.ok(second.sessions.standards && second.sessions.spec)
+  assert.match(git(testHarness.repo, 'show', `${second.candidate}:retained.mjs`), /retained = true/)
+  assert.match(git(testHarness.repo, 'show', `${second.candidate}:finished.mjs`), /finished = true/)
+  assert.equal(git(testHarness.repo, 'rev-parse', first.branch), second.candidate)
+
+  const state = await testHarness.state('recover-ticket')
+  assert.equal(state.attempts.length, 2)
+  assert.equal(state.attempts[0].status, 'failed')
+  assert.equal(state.attempts[0].candidate, undefined)
+  assert.match(await readFile(join(testHarness.home, 'engineering', 'recover-ticket', 'attempt-1', 'implementer.md'), 'utf8'),
+    /did not return a final answer/)
+  assert.match(await readFile(join(testHarness.home, 'engineering', 'recover-ticket', 'attempt-2', 'verification.md'), 'utf8'),
+    /node --test/)
+
+  const implementer = testHarness.sessions.get(second.sessions.implementer)
+  assert.equal(implementer.session.mode, 'workspace-write')
+  assert.equal(implementer.session.approval, 'never')
+  assert.ok(implementer.session.restricted.allow.includes('bash'))
+  assert.ok(!implementer.session.restricted.allow.includes('subagent'))
+
+  const receiptAfter = JSON.parse(await testHarness.call({ action: 'status', id: 'recover-ticket' }))
+  assert.equal(receiptAfter.candidate, second.candidate)
+  assert.equal(receiptAfter.attempt, 2)
+  assert.equal(receiptAfter.history[0].evidence, join(testHarness.home, 'engineering', 'recover-ticket', 'attempt-1'))
+})
+
+test('adopt verifies a manually finished local commit and attaches it to the Ticket', async t => {
+  const testHarness = await harness(t, async ({ title }) => {
+    if (title === 'manual-ticket Implementer') throw new Error('The Implementer stopped before committing.')
+    if (title === 'manual-ticket Verifier') {
+      return { text: 'The project checks pass.', commandResults: [{ command: 'npm test', output: 'ok 1\n[exit code: 0]' }] }
+    }
+    if (title.endsWith('Reviewer')) return { text: pass }
+    throw new Error(`Unexpected Session ${title}`)
+  })
+
+  await testHarness.call({ action: 'start', id: 'manual-ticket', spec: 'Approved Spec', ticket: 'Approved Ticket' })
+  const failed = await testHarness.settle('manual-ticket', 1)
+  assert.equal(failed.status, 'failed')
+
+  git(testHarness.repo, 'switch', '-qc', 'manual-finish', testHarness.base)
+  await writeFile(join(testHarness.repo, 'manual.mjs'), 'export const manual = true\n')
+  git(testHarness.repo, 'add', 'manual.mjs')
+  git(testHarness.repo, '-c', 'user.name=Chief', '-c', 'user.email=chief@local.invalid', 'commit', '-qm', 'Finish the Ticket by hand')
+  const manual = git(testHarness.repo, 'rev-parse', 'HEAD')
+  git(testHarness.repo, 'switch', '-q', testHarness.targetBranch)
+
+  const receipt = JSON.parse(await testHarness.call({
+    action: 'adopt', id: 'manual-ticket', commit: manual, sourceBranch: 'manual-finish',
+  }))
+  assert.equal(receipt.attempt, 2)
+  assert.equal(receipt.status, 'running')
+  assert.equal(receipt.adopt.commit, manual)
+  assert.equal(receipt.adopt.branch, 'manual-finish')
+  assert.equal(receipt.adopt.base, testHarness.base)
+  assert.equal(receipt.candidate, undefined)
+
+  const adopted = await testHarness.settle('manual-ticket', 2)
+  assert.equal(adopted.status, 'delivered', adopted.error)
+  assert.equal(adopted.candidate, manual)
+  assert.equal(adopted.adopt.commit, manual)
+  assert.equal(adopted.adopt.branchTip, manual)
+  assert.equal(adopted.checks.commands, 1)
+  assert.deepEqual(adopted.checks.skills, [])
+  assert.match(adopted.verification, /\$ npm test \[status: ok\]/)
+  assert.deepEqual(Object.keys(adopted.reviews).sort(), ['spec', 'standards'])
+  assert.equal(adopted.reviews.standards.verdict, 'pass')
+  assert.equal(adopted.reviews.spec.verdict, 'pass')
+  assert.ok(adopted.sessions.standards && adopted.sessions.spec)
+
+  const evidence = join(testHarness.home, 'engineering', 'manual-ticket', 'attempt-2')
+  assert.match(await readFile(join(evidence, 'verification.md'), 'utf8'), /\$ npm test \[status: ok\]/)
+  assert.equal(JSON.parse(await readFile(join(evidence, 'verification.json'), 'utf8')).counts.ok, 1)
+  assert.match(await readFile(join(evidence, 'candidate.diff'), 'utf8'), /manual\.mjs/)
+  assert.match(await readFile(join(evidence, 'source.md'), 'utf8'), /manual-finish/)
+  assert.equal(JSON.parse(await readFile(join(testHarness.home, 'engineering', 'manual-ticket', 'state.json'), 'utf8'))
+    .attempts[0].status, 'failed')
+
+  const verifier = testHarness.sessions.get(adopted.sessions.verifier)
+  assert.equal(verifier.session.mode, 'workspace-write')
+  assert.equal(verifier.session.approval, 'never')
+  assert.ok(verifier.session.restricted.allow.includes('bash'))
+  assert.ok(!verifier.session.restricted.allow.includes('write'))
+  assert.ok(!verifier.session.restricted.allow.includes('edit'))
+
+  const diff = await testHarness.runtime.engineering.diff({ owner: 'main', kind: 'ticket', id: 'manual-ticket' })
+  assert.equal(diff.sha, manual)
+  assert.equal(diff.diff, `${git(testHarness.repo, 'diff', `${testHarness.base}...${manual}`)}\n`)
+})
+
+test('resume accepts an old record that kept only its worktree and flags the missing verification', async t => {
+  let implementations = 0
+  const testHarness = await harness(t, async ({ title, cwd }) => {
+    if (title === 'old-ticket Implementer') {
+      implementations += 1
+      if (implementations === 1) {
+        await writeFile(join(cwd, 'retained.mjs'), 'export const retained = true\n')
+        throw new Error('The previous Host stopped this attempt.')
+      }
+      await writeFile(join(cwd, 'finished.mjs'), 'export const finished = true\n')
+      return { text: 'Finished.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
+    }
+    if (title.endsWith('Reviewer')) return { text: pass }
+    throw new Error(`Unexpected Session ${title}`)
+  })
+  await testHarness.call({ action: 'start', id: 'old-ticket', spec: 'Spec', ticket: 'Ticket' })
+  const failed = await testHarness.settle('old-ticket', 1)
+  assert.equal(failed.status, 'failed')
+
+  const statePath = join(testHarness.home, 'engineering', 'old-ticket', 'state.json')
+  const state = await testHarness.state('old-ticket')
+  state.attempts[0] = { number: 1, status: 'interrupted', stage: 'implementation', worktree: state.attempts[0].worktree }
+  await writeFile(statePath, JSON.stringify(state))
+  await rm(join(testHarness.home, 'engineering', 'old-ticket', 'attempt-1'), { recursive: true, force: true })
+
+  const receipt = JSON.parse(await testHarness.call({ action: 'resume', id: 'old-ticket', attempt: 1 }))
+  assert.equal(receipt.continuation.sourceRunId, null)
+  assert.match(receipt.continuation.branch, /^engineering\//)
+  assert.equal(receipt.continuation.rerunVerification, true)
+  assert.deepEqual(receipt.continuation.evidence, {
+    'implementer.md': false, 'verification.md': false, 'verification.json': false, 'candidate.diff': false,
+  })
+  assert.deepEqual(receipt.continuation.retainedFiles, ['retained.mjs'])
+
+  const second = await testHarness.settle('old-ticket', 2)
+  assert.equal(second.status, 'delivered', second.error)
+  assert.equal(second.worktree, state.attempts[0].worktree)
+  assert.match(git(testHarness.repo, 'show', `${second.candidate}:retained.mjs`), /retained = true/)
+  assert.match(await readFile(join(testHarness.home, 'engineering', 'old-ticket', 'attempt-2', 'verification.md'), 'utf8'),
+    /node --test \[status: ok\]/)
+})
+
+test('duplicate and stale resume requests settle on the current attempt without starting another run', async t => {
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  let implementations = 0
+  const testHarness = await harness(t, async ({ title, cwd }) => {
+    if (title === 'dup-ticket Implementer') {
+      implementations += 1
+      if (implementations === 1) {
+        await writeFile(join(cwd, 'retained.mjs'), 'export const retained = true\n')
+        throw new Error('The Implementer stopped before committing.')
+      }
+      await writeFile(join(cwd, 'finished.mjs'), 'export const finished = true\n')
+      await gate
+      return { text: 'Finished.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
+    }
+    if (title.endsWith('Reviewer')) return { text: pass }
+    throw new Error(`Unexpected Session ${title}`)
+  })
+  await testHarness.call({ action: 'start', id: 'dup-ticket', spec: 'Spec', ticket: 'Ticket' })
+  await testHarness.settle('dup-ticket', 1)
+
+  const first = JSON.parse(await testHarness.call({ action: 'resume', id: 'dup-ticket', attempt: 1 }))
+  assert.equal(first.attempt, 2)
+  assert.equal(first.status, 'running')
+  const duplicate = JSON.parse(await testHarness.call({ action: 'resume', id: 'dup-ticket', attempt: 1 }))
+  assert.equal(duplicate.attempt, 2)
+  assert.equal(duplicate.status, 'running')
+  await assert.rejects(testHarness.call({ action: 'resume', id: 'dup-ticket', attempt: 99 }), /Attempt 2 is current/)
+  await assert.rejects(testHarness.call({ action: 'resume', id: 'dup-ticket', attempt: 1 }, testHarness.workerAgent), /Main Bot/)
+  assert.equal((await testHarness.state('dup-ticket')).attempts.length, 2)
+
+  release()
+  const delivered = await testHarness.settle('dup-ticket', 2)
+  assert.equal(delivered.status, 'delivered', delivered.error)
+  const replay = JSON.parse(await testHarness.call({ action: 'resume', id: 'dup-ticket', attempt: 1 }))
+  assert.equal(replay.attempt, 2)
+  assert.equal(replay.status, 'delivered')
+  assert.equal((await testHarness.state('dup-ticket')).attempts.length, 2)
+})
+
+test('a failed continuation can resume again in the same worktree with all retained work', async t => {
+  let implementations = 0
+  const testHarness = await harness(t, async ({ title, cwd }) => {
+    if (title === 'retry-ticket Implementer') {
+      implementations += 1
+      if (implementations === 1) {
+        await writeFile(join(cwd, 'first.mjs'), 'export const first = 1\n')
+        throw new Error('First attempt stopped.')
+      }
+      if (implementations === 2) {
+        await writeFile(join(cwd, 'second.mjs'), 'export const second = 2\n')
+        throw new Error('The continuation stopped too.')
+      }
+      await writeFile(join(cwd, 'third.mjs'), 'export const third = 3\n')
+      return { text: 'Finished.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
+    }
+    if (title.endsWith('Reviewer')) return { text: pass }
+    throw new Error(`Unexpected Session ${title}`)
+  })
+  await testHarness.call({ action: 'start', id: 'retry-ticket', spec: 'Spec', ticket: 'Ticket' })
+  const first = await testHarness.settle('retry-ticket', 1)
+  assert.equal(first.status, 'failed')
+
+  await testHarness.call({ action: 'resume', id: 'retry-ticket', attempt: 1 })
+  const second = await testHarness.settle('retry-ticket', 2)
+  assert.equal(second.status, 'failed')
+  assert.match(second.error, /continuation stopped too/)
+  assert.equal(second.worktree, first.worktree)
+
+  const receipt = JSON.parse(await testHarness.call({ action: 'resume', id: 'retry-ticket', attempt: 2 }))
+  assert.equal(receipt.attempt, 3)
+  assert.equal(receipt.continuation.sourceAttempt, 2)
+  const third = await testHarness.settle('retry-ticket', 3)
+  assert.equal(third.status, 'delivered', third.error)
+  assert.equal(third.worktree, first.worktree)
+  for (const name of ['first.mjs', 'second.mjs', 'third.mjs']) {
+    assert.ok(git(testHarness.repo, 'show', `${third.candidate}:${name}`).includes(name.replace('.mjs', '')))
+  }
+  const state = await testHarness.state('retry-ticket')
+  assert.equal(state.attempts.length, 3)
+  assert.equal(state.attempts[1].status, 'failed')
+  assert.equal(state.attempts[2].continuation.sourceAttempt, 2)
+  assert.ok(await readFile(join(testHarness.home, 'engineering', 'retry-ticket', 'attempt-2', 'verification.md'), 'utf8'))
+})
+
+test('resume refuses a retained worktree with a symlink escape or that is gone', async t => {
+  let implementations = 0
+  const testHarness = await harness(t, async ({ title, cwd }) => {
+    if (title === 'unsafe-ticket Implementer') {
+      implementations += 1
+      await writeFile(join(cwd, 'retained.mjs'), 'export const retained = true\n')
+      throw new Error('The attempt stopped.')
+    }
+    if (title.endsWith('Reviewer')) return { text: pass }
+    throw new Error(`Unexpected Session ${title}`)
+  })
+  await testHarness.call({ action: 'start', id: 'unsafe-ticket', spec: 'Spec', ticket: 'Ticket' })
+  const failed = await testHarness.settle('unsafe-ticket', 1)
+  assert.equal(failed.status, 'failed')
+  const outside = join(testHarness.home, 'outside.txt')
+  await writeFile(outside, 'outside\n')
+  await symlink(outside, join(failed.worktree, 'escape.txt'))
+  await assert.rejects(testHarness.call({ action: 'resume', id: 'unsafe-ticket', attempt: 1 }), /regular file/)
+  assert.equal((await testHarness.state('unsafe-ticket')).attempts.length, 1)
+
+  await rm(join(failed.worktree, 'escape.txt'))
+  await rm(failed.worktree, { recursive: true, force: true })
+  await assert.rejects(testHarness.call({ action: 'resume', id: 'unsafe-ticket', attempt: 1 }), /missing/)
+  assert.equal((await testHarness.state('unsafe-ticket')).attempts.length, 1)
+  assert.equal(implementations, 1)
+})
+
+test('rework still starts a fresh attempt from the Ticket base without the retained worktree', async t => {
+  let implementations = 0
+  const testHarness = await harness(t, async ({ title, cwd }) => {
+    if (title === 'rework-ticket Implementer') {
+      implementations += 1
+      if (implementations === 1) {
+        await writeFile(join(cwd, 'retained.mjs'), 'export const retained = true\n')
+        throw new Error('The first attempt stopped.')
+      }
+      await writeFile(join(cwd, 'fresh.mjs'), 'export const fresh = true\n')
+      return { text: 'Fresh work.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
+    }
+    if (title.endsWith('Reviewer')) return { text: pass }
+    throw new Error(`Unexpected Session ${title}`)
+  })
+  await testHarness.call({ action: 'start', id: 'rework-ticket', spec: 'Spec', ticket: 'Ticket' })
+  const first = await testHarness.settle('rework-ticket', 1)
+
+  const receipt = JSON.parse(await testHarness.call({ action: 'rework', id: 'rework-ticket', attempt: 1 }))
+  assert.equal(receipt.attempt, 2)
+  assert.equal(receipt.continuation, undefined)
+  const second = await testHarness.settle('rework-ticket', 2)
+  assert.equal(second.status, 'delivered', second.error)
+  assert.notEqual(second.worktree, first.worktree)
+  assert.equal(git(testHarness.repo, 'rev-parse', `${second.candidate}^`), testHarness.base)
+  assert.doesNotMatch(git(testHarness.repo, 'ls-tree', '--name-only', second.candidate), /retained\.mjs/)
+  assert.match(git(testHarness.repo, 'show', `${second.candidate}:fresh.mjs`), /fresh = true/)
+})
+
+test('adopt refuses a foreign commit, a wrong base, missing provenance, and failed verification', async t => {
+  const verifier = { fail: false }
+  const testHarness = await harness(t, async ({ title }) => {
+    if (title === 'adopt-ticket Implementer') throw new Error('The Implementer stopped before committing.')
+    if (title === 'adopt-ticket Verifier') {
+      return { text: 'Verification done.', commandResults: [{ command: 'npm test',
+        output: verifier.fail ? 'fail 1\n[exit code: 1]' : 'ok\n[exit code: 0]' }] }
+    }
+    if (title.endsWith('Reviewer')) return { text: pass }
+    throw new Error(`Unexpected Session ${title}`)
+  })
+  await testHarness.call({ action: 'start', id: 'adopt-ticket', spec: 'Spec', ticket: 'Ticket' })
+  await testHarness.settle('adopt-ticket', 1)
+
+  const other = join(testHarness.home, 'other-project')
+  await mkdir(other)
+  await writeFile(join(other, 'other.mjs'), 'export const other = true\n')
+  git(other, 'init', '-q')
+  git(other, 'add', '.')
+  git(other, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'Other')
+  const foreign = git(other, 'rev-parse', 'HEAD')
+  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: foreign }), /not found/)
+
+  const emptyTree = git(testHarness.repo, 'hash-object', '-t', 'tree', '/dev/null')
+  const unrelated = execFileSync('git', ['-C', testHarness.repo, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid',
+    'commit-tree', emptyTree, '-m', 'Unrelated'], { encoding: 'utf8' }).trim()
+  git(testHarness.repo, 'update-ref', 'refs/heads/unrelated', unrelated)
+  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: unrelated, sourceBranch: 'unrelated' }),
+    /descend from the Ticket base/)
+
+  git(testHarness.repo, 'switch', '-qc', 'dangling', testHarness.base)
+  await writeFile(join(testHarness.repo, 'dangling.mjs'), 'export const dangling = true\n')
+  git(testHarness.repo, 'add', 'dangling.mjs')
+  git(testHarness.repo, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'Dangling')
+  const dangling = git(testHarness.repo, 'rev-parse', 'HEAD')
+  git(testHarness.repo, 'switch', '-q', testHarness.targetBranch)
+  git(testHarness.repo, 'update-ref', '-d', 'refs/heads/dangling')
+  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: dangling }),
+    /Supply the local branch or worktree/)
+
+  git(testHarness.repo, 'switch', '-qc', 'manual-fail', testHarness.base)
+  await writeFile(join(testHarness.repo, 'fail.mjs'), 'export const fail = true\n')
+  git(testHarness.repo, 'add', 'fail.mjs')
+  git(testHarness.repo, '-c', 'user.name=Chief', '-c', 'user.email=chief@local.invalid', 'commit', '-qm', 'Manual work')
+  const failing = git(testHarness.repo, 'rev-parse', 'HEAD')
+  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: failing, sourceBranch: testHarness.targetBranch }),
+    /not on the source branch/)
+  git(testHarness.repo, 'switch', '-q', testHarness.targetBranch)
+  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: failing, sourceWorktree: testHarness.repo }),
+    /not at the manual completion/)
+
+  verifier.fail = true
+  const receipt = JSON.parse(await testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: failing, sourceBranch: 'manual-fail' }))
+  assert.equal(receipt.attempt, 2)
+  const failed = await testHarness.settle('adopt-ticket', 2)
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.candidate, failing)
+  assert.match(failed.error, /did not pass the project verification/)
+  assert.deepEqual(failed.reviews, {})
+  assert.match(await readFile(join(testHarness.home, 'engineering', 'adopt-ticket', 'attempt-2', 'verification.md'), 'utf8'),
+    /\[status: failed \(exit 1\)\]/)
+
+  const replay = JSON.parse(await testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: failing, sourceBranch: 'manual-fail' }))
+  assert.equal(replay.attempt, 2)
+  assert.equal(replay.status, 'failed')
+  assert.equal((await testHarness.state('adopt-ticket')).attempts.length, 2)
+  await assert.rejects(testHarness.call({ action: 'adopt', id: 'missing-ticket', commit: failing, sourceBranch: 'manual-fail' }),
+    /No engineering Ticket/)
+})

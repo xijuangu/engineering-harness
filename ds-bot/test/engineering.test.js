@@ -556,7 +556,7 @@ test('a task that cannot be archived cancels the turn and keeps its tool guard c
 })
 
 test('implement and review sessions apply role sandboxes, approval never, tool guards, and trace verification', async () => {
-  const registeredTools = new Set(['read', 'write', 'edit', 'glob', 'grep', 'bash', 'skill', 'subagent', 'message_bot'])
+  const registeredTools = new Set(['read', 'write', 'edit', 'glob', 'grep', 'bash', 'job_output', 'job_kill', 'job_list', 'skill', 'subagent', 'message_bot'])
   const listeners = new Map()
   const knobs = {}
   const restrictions = []
@@ -582,6 +582,12 @@ test('implement and review sessions apply role sandboxes, approval never, tool g
         if (activeRole === 'implement') {
           liveChecks.push({
             implSkill: guard({ name: 'skill', arguments: { name: 'implement' } }),
+            subagent: guard({ name: 'subagent' }),
+          })
+        } else if (activeRole === 'verify') {
+          liveChecks.push({
+            write: guard({ name: 'write' }),
+            bash: guard({ name: 'bash' }),
             subagent: guard({ name: 'subagent' }),
           })
         } else {
@@ -645,6 +651,17 @@ test('implement and review sessions apply role sandboxes, approval never, tool g
   assert.equal(liveChecks[1].reviewSkill, undefined)
   assert.match(liveChecks[1].bash ?? '', /unavailable/)
   assert.match(liveChecks[1].wrongSkill ?? '', /Only the code-review Skill/)
+
+  activeRole = 'verify'
+  await run({ title: 'Verify', cwd: '/ticket', route: {}, role: 'verify', prompt: 'Verify',
+    record: async () => {}, signal: new AbortController().signal })
+  assert.equal(knobs.mode, 'workspace-write')
+  assert.equal(knobs.approval, 'never')
+  assert.deepEqual(restrictions.at(-1).allow.slice().sort(),
+    ['bash', 'glob', 'grep', 'job_kill', 'job_list', 'job_output', 'read', 'skill'].sort())
+  assert.match(liveChecks[2].write ?? '', /unavailable/)
+  assert.equal(liveChecks[2].bash, undefined)
+  assert.match(liveChecks[2].subagent ?? '', /unavailable/)
 })
 
 test('verification evidence records subprocess exits, tool failures, and still-running commands', async () => {
