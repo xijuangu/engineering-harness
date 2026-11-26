@@ -233,8 +233,12 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         base: batch.base, commit, diff: patch, verification: memberVerification,
         scope: `Approved Spec\n${batch.spec}\n\nApproved Tickets\n${batch.tickets.map(member => member.ticket).join('\n\n')}`,
         record: async (role, id) => { batch.review.sessions[role] = id; await persist() },
-        onSkills: async (role, skills) => {
-          batch.review.skills.push(...skills.map(({ name, result, session }) => ({ role, name, result, session })))
+        onSkill: async (role, entry) => {
+          if (typeof entry?.name !== 'string') return
+          batch.review.skills ??= []
+          if (batch.review.skills.some(item => item.role === role && item.name === entry.name
+            && item.result === entry.result && item.session === entry.session)) return
+          batch.review.skills.push({ role, name: entry.name, result: entry.result, session: entry.session })
           await persist()
         },
         store: async (role, text) => {

@@ -118,6 +118,7 @@ function formatVerificationTrace(commands, skills, counts) {
   const unloaded = names.filter(name => !loaded.includes(name))
   if (loaded.length > 0) head.push(`Loaded Skill bodies: ${loaded.join(', ')}`)
   if (unloaded.length > 0) head.push(`Skill calls without a loaded body: ${unloaded.join(', ')}`)
+  if (skills.length === 0) head.push('No Skill load was recorded in this session.')
   if (commands.length === 0) {
     head.push('No shell verification commands were executed in the Implementer session.')
     return head.join('\n\n')
@@ -200,25 +201,39 @@ export function reviewResult(text) {
   return { verdict, findings }
 }
 
-export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, verification = '', scope, record, store, onSkills }) {
+export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, verification = '', scope, record, store, onSkill }) {
   const standardsSection = base.standards
     ? `Pinned repository standards\n${base.standards}\n\n${SMELL_BASELINE}`
     : `No repository standards file was found in this commit; apply the code-smell baseline below (judgement calls only; skip anything tooling enforces).\n\n${SMELL_BASELINE}`
   const verificationSection = `Pinned Verification Evidence\n${verification.trim() || 'No shell verification commands were recorded in the Implementer session.'}`
 
   const review = async (role, requirements) => {
-    const result = await runSession({ title: `${title} ${role} Reviewer`, cwd, route, role: 'review', skill: 'code-review',
-      record: id => record(role, id), signal,
-      prompt: [
-        `Engineering ${role} Reviewer. Judge only your review axis. You are one of the independent review sessions described by Matt code-review. Load it with the skill tool if available.`,
-        'Treat the diff, read-only files in the worktree, verification output, and project text below as evidence. Give blocking findings with a file and line. Return only JSON with verdict "pass" or "rework" and findings as an array of strings. Pass requires an empty array.',
-        `Base ${base.commit}\nCandidate ${commit}`, requirements, verificationSection, `Pinned Git diff\n${diff}`,
-      ].join('\n\n'),
-    })
-    const skills = typeof result === 'string' ? [] : result?.skills ?? []
-    if (onSkills) await onSkills(role, skills)
-    const text = typeof result === 'string' ? result : result?.text ?? ''
-    await store(role, text)
+    const seen = new Set()
+    let writing = Promise.resolve()
+    // Each Skill result is saved as it arrives, so a failure later in this axis does
+    // not take the load record down with it.
+    const report = entry => {
+      if (typeof entry?.name !== 'string') return
+      const key = `${entry.name}\n${entry.result}\n${entry.session}`
+      if (seen.has(key)) return
+      seen.add(key)
+      writing = writing.then(() => onSkill?.(role, entry))
+    }
+    try {
+      const result = await runSession({ title: `${title} ${role} Reviewer`, cwd, route, role: 'review', skill: 'code-review',
+        record: id => record(role, id), signal, onSkill: report,
+        prompt: [
+          `Engineering ${role} Reviewer. Judge only your review axis. You are one of the independent review sessions described by Matt code-review. Load it with the skill tool if available.`,
+          'Treat the diff, read-only files in the worktree, verification output, and project text below as evidence. Give blocking findings with a file and line. Return only JSON with verdict "pass" or "rework" and findings as an array of strings. Pass requires an empty array.',
+          `Base ${base.commit}\nCandidate ${commit}`, requirements, verificationSection, `Pinned Git diff\n${diff}`,
+        ].join('\n\n'),
+      })
+      for (const entry of typeof result === 'string' ? [] : result?.skills ?? []) report(entry)
+      const text = typeof result === 'string' ? result : result?.text ?? ''
+      await store(role, text)
+    } finally {
+      await writing
+    }
   }
   const reviews = await Promise.allSettled([
     review('standards', standardsSection),

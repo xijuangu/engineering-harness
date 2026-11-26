@@ -133,8 +133,23 @@ export function replyText(text) {
   }).join('\n\n')
 }
 
-export function historyEntry(event, group) {
-  if (event.type === 'assistant/message') {
+const SKILL_CONTENT = /<skill_content name="([^"]+)">/
+const SKILL_UNAVAILABLE = /^skill "([^"]+)" is (?:unknown|not available|unavailable)/i
+
+// A Skill call's result as one searchable line: read_own_chat skips ordinary tool
+// results, but a loaded Skill body is how a Bot knows what it actually read.
+export function skillLoadLine(event, sessionId) {
+  if (event?.type !== 'tool/result') return undefined
+  const content = event.data?.message?.content ?? event.data?.content
+  const text = typeof content === 'string' ? content : textOf(content)
+  const loaded = SKILL_CONTENT.exec(text)
+  if (loaded) return `[Skill load] ${loaded[1]} · loaded · Session ${sessionId}`
+  const failed = SKILL_UNAVAILABLE.exec(text.trim())
+  if (failed) return `[Skill load] ${failed[1]} · failed · Session ${sessionId}`
+  return undefined
+}
+
+export function historyEntry(event, group) {  if (event.type === 'assistant/message') {
     const text = textOf(event.data?.message?.content)
     return text === '' ? undefined : { answer: true, text }
   }
@@ -403,10 +418,17 @@ export function install(rt) {
   }
 
   // What was said in one part, newest first: the user, other Bots, and the Bot itself.
-  async function* partLines(sessionId, signal, { group = false, pages } = {}) {
+  async function* partLines(sessionId, signal, { group = false, pages, tools = false } = {}) {
     // Read backwards, a Bot's answers come before the message they answer.
     let answers = []
     for await (const event of rt.eventsBackwards(sessionId, signal, pages)) {
+      if (tools) {
+        const line = skillLoadLine(event, sessionId)
+        if (line !== undefined) {
+          yield { text: line, time: event.time, seq: event.seq, who: 'skill' }
+          continue
+        }
+      }
       const entry = historyEntry(event, group)
       if (entry === undefined) continue
       if (entry.answer) {
@@ -2118,5 +2140,5 @@ export function install(rt) {
     return true
   }
 
-  Object.assign(rt, { clock, partsOf, partsOfThread, historyEntry, partLines, noteText, earlierPage, chatPage, displayItems, applySteps, followFolder, followEngine, heldBack, newPart, switchPart, sessionTokens: session => tokensOf(session), switchJobs: () => switches.values() })
+  Object.assign(rt, { clock, partsOf, partsOfThread, historyEntry, skillLoadLine, partLines, noteText, earlierPage, chatPage, displayItems, applySteps, followFolder, followEngine, heldBack, newPart, switchPart, sessionTokens: session => tokensOf(session), switchJobs: () => switches.values() })
 }

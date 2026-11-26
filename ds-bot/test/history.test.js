@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { termQuery } from '../src/host/chat-index.js'
-import { canonicalHeadings, cardText, historyEntry, questionReply, readReply, replyText, viewCardText } from '../src/host/parts.js'
+import { canonicalHeadings, cardText, historyEntry, questionReply, readReply, replyText, skillLoadLine, viewCardText } from '../src/host/parts.js'
 import { VIEW_BYTE_LIMIT, viewBytes } from 'deep-view/core'
 
 test('cardText shows a question card as the user saw it', () => {
@@ -59,6 +59,19 @@ test('historyEntry keeps answers, user and Bot messages, and skips setup', () =>
   assert.deepEqual(historyEntry(said('[Group chat "G" · new message]', { kind: 'bot', role: 'room' }), false), { answer: false, who: 'bot', text: '', keepAnswers: false })
   assert.equal(historyEntry(said('[Group chat "G" · new message]', { kind: 'bot', role: 'room' }), true).text, '[Group chat "G" · new message]')
   assert.equal(historyEntry(said('time: now', { kind: 'plugin' }), false), undefined)
+})
+
+test('a Skill load line keeps its name, source Session, and result', () => {
+  const loaded = { type: 'tool/result', data: { message: { content: [
+    { type: 'text', text: '<skill_content name="tdd">\n<skill_instructions>Red, green, refactor.</skill_instructions>\n</skill_content>' },
+  ] } } }
+  assert.equal(skillLoadLine(loaded, 'session-part-1'), '[Skill load] tdd · loaded · Session session-part-1')
+  const failed = { type: 'tool/result', data: { message: {
+    content: 'skill "tdd-not-installed" is unknown or no longer available', isError: true,
+  } } }
+  assert.equal(skillLoadLine(failed, 'session-part-2'), '[Skill load] tdd-not-installed · failed · Session session-part-2')
+  assert.equal(skillLoadLine({ type: 'tool/result', data: { message: { content: 'ordinary output' } } }, 'session-part-3'), undefined)
+  assert.equal(skillLoadLine({ type: 'tool/call', data: { name: 'skill' } }, 'session-part-3'), undefined)
 })
 
 test('termQuery matches long words with FTS5 and short ones with LIKE', () => {

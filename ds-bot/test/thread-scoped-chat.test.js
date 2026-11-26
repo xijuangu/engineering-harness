@@ -16,7 +16,10 @@ function runtime() {
   const home = join(dir, 'home')
   writeFileSync(home, 'not a folder')
   const said = new Map([
-    ['fg1', [{ seq: 1, time: 1000, who: 'user', text: 'foreground question' }]],
+    ['fg1', [
+      { seq: 1, time: 1000, who: 'user', text: 'foreground question' },
+      { seq: 2, time: 1100, who: 'skill', text: '[Skill load] tdd · loaded · Session fg1' },
+    ]],
     ['fg2', [{ seq: 1, time: 2000, who: 'user', text: 'foreground latest' }]],
     ['bg1', [{ seq: 1, time: 1100, who: 'user', text: 'background thread beginning' }]],
     ['bg2', [{ seq: 1, time: 2100, who: 'user', text: 'background thread latest' }]],
@@ -56,4 +59,12 @@ test('search in a background part only sees that thread', async () => {
   assert.deepEqual(found.lines, ['[part 1 · now] background thread beginning', '[part 2 · now] background thread latest'])
   const none = await rt.searchOwnChat('b1', 'foreground', { askingId: 'bg2' })
   assert.deepEqual(none.lines, [])
+})
+
+test('a Skill load stays searchable after the chat moved to a new part', async () => {
+  const rt = runtime()
+  const found = await rt.searchOwnChat('b1', 'tdd', { askingId: 'fg2' })
+  assert.deepEqual(found.lines, ['[part 1 · now] [Skill load] tdd · loaded · Session fg1'])
+  const latest = await rt.latestOwnChat('b1', { askingId: 'fg2' })
+  assert.ok(!latest.some(line => line.includes('Skill load')), 'the latest read keeps messages, not load records')
 })

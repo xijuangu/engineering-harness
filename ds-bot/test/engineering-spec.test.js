@@ -128,7 +128,7 @@ const batchFiles = {
   'number.mjs': 'export const number = 1\n',
 }
 
-async function openBatch(t, { onIntegrate = async () => {}, beforeReady = async () => {} } = {}) {
+async function openBatch(t, { onIntegrate = async () => {}, beforeReady = async () => {}, runSession } = {}) {
   const candidates = new Map()
   const tickets = new Map()
   const reviews = []
@@ -157,9 +157,10 @@ async function openBatch(t, { onIntegrate = async () => {}, beforeReady = async 
           const finished = beforeReady(id, batch.branch).then(() => { attempt.status = 'ready' })
           return { finished }
         },
-        async runSession({ title, prompt, role, record }) {
-          await record(title)
-          reviews.push({ title, prompt, role })
+        async runSession(options) {
+          if (runSession) return runSession(options)
+          await options.record(options.title)
+          reviews.push({ title: options.title, prompt: options.prompt, role: options.role })
           return { text: '{"verdict":"pass","findings":[]}', verification: '' }
         },
       }).stop
@@ -201,6 +202,55 @@ test('a batch merges onto an advanced integration branch tip and passes combined
   assert.ok(reviews.every(call => call.role === 'review' && call.prompt.includes(`\nCandidate ${delivered}`)))
   assert.ok(reviews.every(call => call.prompt.includes('$ npm test')))
   assert.equal(git('rev-parse', 'HEAD'), base)
+})
+
+test('a batch keeps each review axis Skill body when one axis Session fails', async t => {
+  const runSession = async ({ title, record, onSkill }) => {
+    const axis = title.endsWith('standards Reviewer') ? 'standards' : 'spec'
+    const session = `session-${axis}`
+    await record(session)
+    onSkill?.({ name: 'code-review', result: 'loaded', session })
+    if (axis === 'standards') throw new Error('The standards reviewer Session failed.')
+    return { text: '{"verdict":"pass","findings":[]}' }
+  }
+  const { home, candidate, call, settled } = await openBatch(t, { runSession })
+  const commit = await candidate(a.id, 'project.mjs', "export const code = 'API'\n")
+  await call({ action: 'start', id: 'axis-skills', spec: 'Change the project code to API.', tickets: [a] })
+  const result = await settled
+  assert.equal(result.status, 'blocked')
+  assert.match(result.error, /standards reviewer/)
+  assert.deepEqual(result.reviews.spec, { verdict: 'pass', findings: [] })
+  assert.equal(result.reviews.standards, undefined)
+  assert.deepEqual(result.skills, [
+    { role: 'standards', name: 'code-review', result: 'loaded', session: 'session-standards' },
+    { role: 'spec', name: 'code-review', result: 'loaded', session: 'session-spec' },
+  ])
+  assert.deepEqual(result.sessions, { standards: 'session-standards', spec: 'session-spec' })
+  assert.equal(result.commit, undefined)
+  assert.ok(commit)
+  const stored = JSON.parse(await readFile(join(home, 'engineering', '.specs', 'axis-skills', 'state.json'), 'utf8'))
+  assert.deepEqual(stored.review.skills, result.skills)
+  assert.deepEqual(stored.review.sessions, result.sessions)
+})
+
+test('a delivered batch records both review axis Skill bodies', async t => {
+  const runSession = async ({ title, record, onSkill }) => {
+    const axis = title.endsWith('standards Reviewer') ? 'standards' : 'spec'
+    const session = `session-${axis}`
+    await record(session)
+    onSkill?.({ name: 'code-review', result: 'loaded', session })
+    return { text: '{"verdict":"pass","findings":[]}' }
+  }
+  const { candidate, call, settled } = await openBatch(t, { runSession })
+  await candidate(a.id, 'project.mjs', "export const code = 'API'\n")
+  await call({ action: 'start', id: 'axis-skills-pass', spec: 'Change the project code to API.', tickets: [a] })
+  const result = await settled
+  assert.equal(result.status, 'delivered', result.error)
+  assert.deepEqual(result.skills, [
+    { role: 'standards', name: 'code-review', result: 'loaded', session: 'session-standards' },
+    { role: 'spec', name: 'code-review', result: 'loaded', session: 'session-spec' },
+  ])
+  assert.deepEqual(result.sessions, { standards: 'session-standards', spec: 'session-spec' })
 })
 
 test('a batch integrates an independent Ticket after another Ticket hits a merge conflict', { timeout: 90_000 }, async t => {

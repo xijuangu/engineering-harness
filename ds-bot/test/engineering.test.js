@@ -741,22 +741,28 @@ test('role instructions alone do not record a loaded Skill', async () => {
     signal: new AbortController().signal })
   assert.deepEqual(review.skills, [])
   assert.doesNotMatch(review.verification, /Loaded Skill bodies|Skill calls without a loaded body/)
+  assert.match(review.verification, /^No Skill load was recorded in this session\.$/m)
 })
 
 test('reviewPair records an axis Skill load even when the other axis fails', async () => {
   const recorded = {}
+  const seen = (role, entry) => (recorded[role] ??= []).push(entry)
   await assert.rejects(reviewPair(async options => {
-    if (options.title.includes('spec')) throw new Error('The spec reviewer Session failed.')
+    if (options.title.includes('standards')) {
+      options.onSkill({ name: 'code-review', result: 'loaded', session: 'session-standards' })
+      throw new Error('The standards reviewer Session failed.')
+    }
+    options.onSkill({ name: 'code-review', result: 'loaded', session: 'session-spec' })
     return { text: '{"verdict":"pass","findings":[]}',
-      skills: [{ name: 'code-review', result: 'loaded', session: 'session-standards' }] }
+      skills: [{ name: 'code-review', result: 'loaded', session: 'session-spec' }] }
   }, {
     title: 'doc-ticket', cwd: '/worktree', route: { provider: 'p', model: 'm' }, signal: new AbortController().signal,
     base: { commit: 'base123', standards: '' }, commit: 'cand456', diff: 'diff --git a/a b/a',
-    scope: 'Approved Spec', record: async () => {}, store: async () => {},
-    onSkills: (role, skills) => { recorded[role] = skills },
-  }), /spec reviewer Session failed/)
+    scope: 'Approved Spec', record: async () => {}, store: async () => {}, onSkill: seen,
+  }), /standards reviewer Session failed/)
   assert.deepEqual(recorded, {
     standards: [{ name: 'code-review', result: 'loaded', session: 'session-standards' }],
+    spec: [{ name: 'code-review', result: 'loaded', session: 'session-spec' }],
   })
 })
 

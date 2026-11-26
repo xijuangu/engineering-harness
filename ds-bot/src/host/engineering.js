@@ -193,6 +193,18 @@ export function install(rt) {
       attempt.sessions[role] = sessionId
       await persist()
     }
+    const recordSkill = (role, entry) => {
+      if (typeof entry?.name !== 'string') return false
+      attempt.skills ??= []
+      if (attempt.skills.some(item => item.role === role && item.name === entry.name
+        && item.result === entry.result && item.session === entry.session)) return false
+      attempt.skills.push({ role, name: entry.name, result: entry.result, session: entry.session })
+      return true
+    }
+    const saveSkill = (role, entry) => {
+      if (!recordSkill(role, entry)) return
+      void persist().catch(error => rt.warn('engineering: could not save a Skill load for %s: %s', ticket.id, error))
+    }
     const evidence = (name, content) => atomicWrite(join(directory, name), content)
     const base = attempt.base ?? ticket.base
     try {
@@ -211,6 +223,7 @@ export function install(rt) {
       const implResult = await runSession({
         title: `${ticket.id} Implementer`, cwd: checkout.path, route: attempt.route, role: 'implement',
         record: recordSession('implementer'), signal,
+        onSkill: entry => saveSkill('implementer', entry),
         budgetMs: rt.config.engineering?.implementerBudgetMs,
         heartbeatMs: rt.config.engineering?.implementerHeartbeatMs,
         onProgress: async progress => {
@@ -233,7 +246,7 @@ export function install(rt) {
       await evidence('verification.md', `${verification}\n`)
       await evidence('verification.json', `${JSON.stringify(verificationRecord(commands, skills), null, 2)}\n`)
       attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.status === 'failed' || c.status === 'error').length }
-      attempt.skills = skills.map(({ name, result, session }) => ({ role: 'implementer', name, result, session }))
+      for (const entry of skills) recordSkill('implementer', entry)
       attempt.verification = verification
       attempt.endReason = 'completed'
       attempt.progress = { ...attempt.progress, phase: 'completed', elapsedMs: implResult.durationMs,
@@ -258,10 +271,7 @@ export function install(rt) {
           base, commit: candidate.commit, diff: candidate.diff, verification,
           scope: `Approved Spec\n${ticket.spec}\n\nApproved Ticket\n${ticket.body}`,
           record: (role, id) => recordSession(role)(id),
-          onSkills: async (role, skills) => {
-            attempt.skills.push(...skills.map(({ name, result, session }) => ({ role, name, result, session })))
-            await persist()
-          },
+          onSkill: saveSkill,
           store: async (role, text) => {
             await evidence(`${role}.md`, `${text}\n`)
             attempt.reviews[role] = reviewResult(text)
@@ -284,8 +294,8 @@ export function install(rt) {
         await evidence('verification.md', `${failureEvidence.verification}\n`)
         await evidence('verification.json', `${JSON.stringify(verificationRecord(failureEvidence.commands, failureEvidence.skills), null, 2)}\n`)
         attempt.checks = { commands: failureEvidence.commands.length,
-          failedCommands: failureEvidence.commands.filter(entry => entry.status === 'failed' || entry.status === 'error').length,
-          skills: failureEvidence.skills }
+          failedCommands: failureEvidence.commands.filter(entry => entry.status === 'failed' || entry.status === 'error').length }
+        for (const entry of failureEvidence.skills ?? []) recordSkill('implementer', entry)
         attempt.verification = failureEvidence.verification
         attempt.progress = { ...attempt.progress, phase: endReason, elapsedMs: failureEvidence.durationMs,
           budgetMs: failureEvidence.budgetMs, updatedAt: Date.now() }
