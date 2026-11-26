@@ -19,7 +19,7 @@ const MAIN_GUIDANCE = [
   'Before engineering_ticket start, present the short Spec and Ticket with explicit acceptance criteria and wait for the user to confirm them. You can keep talking while a run is active. Report delivery when engineering_ticket status or a verified completion receipt confirms it.',
   'For an approved Spec with multiple dependent Tickets, use engineering_spec to start the batch and read its integrated status. A verified individual candidate can still be waiting for integration. Report a batch delivered when its integrated SHA has passing dual-axis review verdicts.',
   'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
-  'When an attempt failed or the Host stopped it, keep its worktree: report what was retained and use engineering_ticket resume with the current attempt number only after the user confirms continuing that attempt. When the user finished the work by hand, use engineering_ticket adopt with the full local commit SHA and its source branch or worktree. The Host then runs the project verification and the usual independent review on the resulting candidate.',
+  'When an attempt failed or the Host stopped it, keep its worktree: report what was retained and, only after the user confirms continuing that attempt, use engineering_ticket resume with the current attempt number and confirm: true. When the user finished the work by hand and identifies its commit, use engineering_ticket adopt with the full local commit SHA, its source branch or worktree, and confirm: true. The Host then runs the project verification and the usual independent review on the resulting candidate.',
 ].join('\n')
 
 const COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
@@ -204,6 +204,22 @@ export function install(rt) {
       await persist()
     }
     const evidence = (name, content) => atomicWrite(join(directory, name), content)
+    const recordSessionResult = async (file, result) => {
+      const text = typeof result === 'string' ? result : result?.text ?? ''
+      const commands = typeof result === 'string' ? [] : result?.commands ?? []
+      const skills = typeof result === 'string' ? [] : result?.skills ?? []
+      const verification = typeof result === 'string' ? '' : result?.verification ?? ''
+      await evidence(file, `${text}\n`)
+      await evidence('verification.md', `${verification}\n`)
+      await evidence('verification.json', `${JSON.stringify(verificationRecord(commands, skills), null, 2)}\n`)
+      attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.status === 'failed' || c.status === 'error').length, skills }
+      attempt.verification = verification
+      attempt.endReason = 'completed'
+      attempt.progress = { ...attempt.progress, phase: 'completed', elapsedMs: result.durationMs,
+        budgetMs: result.budgetMs, updatedAt: Date.now() }
+      attempt.finishedAt = Date.now()
+      return { commands, verification }
+    }
     const base = attempt.base ?? ticket.base
     const continuation = attempt.continuation
     const adoption = attempt.adopt
@@ -217,7 +233,6 @@ export function install(rt) {
       let candidate
       let reviewerCwd
       let verifyCandidate
-      let verificationFailure
       if (adoption !== undefined) {
         const source = await manualCandidate(ticket.project.repo, base.commit, adoption.commit,
           { branch: adoption.branch, worktree: adoption.worktree }, signal)
@@ -254,25 +269,17 @@ export function install(rt) {
             `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`,
           ].join('\n\n'),
         })
-        const verifierText = typeof verifier === 'string' ? verifier : verifier?.text ?? ''
-        const commands = typeof verifier === 'string' ? [] : verifier?.commands ?? []
-        const skills = typeof verifier === 'string' ? [] : verifier?.skills ?? []
-        verification = typeof verifier === 'string' ? '' : verifier?.verification ?? ''
-        await evidence('verifier.md', `${verifierText}\n`)
-        await evidence('verification.md', `${verification}\n`)
-        await evidence('verification.json', `${JSON.stringify(verificationRecord(commands, skills), null, 2)}\n`)
-        attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.status === 'failed' || c.status === 'error').length, skills }
-        attempt.verification = verification
-        attempt.endReason = 'completed'
-        attempt.progress = { ...attempt.progress, phase: 'completed', elapsedMs: verifier.durationMs,
-          budgetMs: verifier.budgetMs, updatedAt: Date.now() }
-        attempt.finishedAt = Date.now()
+        const result = await recordSessionResult('verifier.md', verifier)
+        verification = result.verification
         await adopted.verifyUnchanged()
-        const notOk = commands.filter(entry => entry.status !== 'ok')
-        if (commands.length === 0) {
-          verificationFailure = 'The manual completion has no project verification command; delivery needs completed evidence.'
-        } else if (notOk.length > 0) {
-          verificationFailure = `The manual completion did not pass the project verification: ${notOk.length} of ${commands.length} command(s) were not ok. See attempt-${attempt.number}/verification.md.`
+        const notOk = result.commands.filter(entry => entry.status !== 'ok')
+        if (result.commands.length === 0) {
+          await evidence('candidate.diff', source.diff)
+          throw new Error('The manual completion has no project verification command; delivery needs completed evidence.')
+        }
+        if (notOk.length > 0) {
+          await evidence('candidate.diff', source.diff)
+          throw new Error(`The manual completion did not pass the project verification: ${notOk.length} of ${result.commands.length} command(s) were not ok. See attempt-${attempt.number}/verification.md.`)
         }
         candidate = { commit: source.commit, diff: source.diff }
         verifyCandidate = () => adopted.verifyUnchanged()
@@ -313,20 +320,12 @@ export function install(rt) {
             `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`, priorFindings,
           ].filter(Boolean).join('\n\n'),
         })
-        const implText = typeof implResult === 'string' ? implResult : implResult?.text ?? ''
-        const commands = typeof implResult === 'string' ? [] : implResult?.commands ?? []
-        const skills = typeof implResult === 'string' ? [] : implResult?.skills ?? []
-        verification = typeof implResult === 'string' ? '' : implResult?.verification ?? ''
-        await evidence('implementer.md', `${implText}\n`)
-        await evidence('verification.md', `${verification}\n`)
-        await evidence('verification.json', `${JSON.stringify(verificationRecord(commands, skills), null, 2)}\n`)
-        attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.status === 'failed' || c.status === 'error').length, skills }
-        attempt.verification = verification
-        attempt.endReason = 'completed'
-        attempt.progress = { ...attempt.progress, phase: 'completed', elapsedMs: implResult.durationMs,
-          budgetMs: implResult.budgetMs, updatedAt: Date.now() }
-        attempt.finishedAt = Date.now()
-        const unfinished = commands.filter(entry => entry.status === 'unknown' || entry.status === 'aborted')
+        const result = await recordSessionResult('implementer.md', implResult)
+        verification = result.verification
+        if (continuation !== undefined && result.commands.length === 0) {
+          throw new Error('A resumed attempt needs project verification evidence; the Implementer recorded no verification command.')
+        }
+        const unfinished = result.commands.filter(entry => entry.status === 'unknown' || entry.status === 'aborted')
         if (unfinished.length > 0) {
           throw new Error(`The Implementer ended with ${unfinished.length} verification command(s) still running or stopped; the Ticket cannot be delivered from partial evidence.`)
         }
@@ -340,7 +339,6 @@ export function install(rt) {
       await evidence('candidate.diff', candidate.diff)
       await persist()
       await verifyCandidate()
-      if (verificationFailure !== undefined) throw new Error(verificationFailure)
 
       if (ticket.batch === undefined || ticket.review === true) {
         attempt.stage = 'review'
@@ -521,6 +519,8 @@ export function install(rt) {
         if (existing === previous) return report(current)
         throw new Error(`Attempt ${existing.number} continued attempt ${args.attempt}; attempt ${previous.number} is current.`)
       }
+      if (args.confirm !== true) throw new Error('Continuing a retained attempt requires explicit confirmation (confirm: true).')
+      if (!previous) throw new Error('No engineering attempt to resume.')
       if (args.attempt !== previous.number) throw new Error(`Attempt ${previous.number} is current. Resume was not started.`)
       if (previous.status === 'running') throw new Error(`Attempt ${previous.number} is still running. Resume was not started.`)
       if (previous.status === 'delivered') throw new Error('The Ticket already has a delivered candidate.')
@@ -563,6 +563,7 @@ export function install(rt) {
         if (existing === previous) return report(current)
         throw new Error(`That manual completion is already attempt ${existing.number}; attempt ${previous.number} is current.`)
       }
+      if (args.confirm !== true) throw new Error('Adopting a manual completion requires explicit confirmation (confirm: true).')
       if (previous?.status === 'running') throw new Error(`Attempt ${previous.number} is still running. Adopt was not started.`)
       if (previous?.status === 'delivered') throw new Error('The Ticket already has a delivered candidate.')
       const source = await manualCandidate(current.project.repo, current.base.commit, commit,
@@ -622,7 +623,7 @@ export function install(rt) {
       sourceBranch: textParam('Local branch that proves where the manual completion came from'),
       sourceWorktree: textParam('Registered worktree path that proves where the manual completion came from'),
       text: textParam('Evidence-based retrospective Markdown for retro'),
-      confirm: { type: 'boolean', description: 'Explicit user confirmation for merge' },
+      confirm: { type: 'boolean', description: 'Explicit user confirmation for merge, resume, or adopt' },
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },
     }, output,
     async execute(args, exec) {

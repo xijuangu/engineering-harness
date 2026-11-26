@@ -205,7 +205,9 @@ test('resume continues a failed attempt in its retained worktree and keeps its e
   assert.ok(first.worktree)
   assert.ok(first.branch)
 
-  const receipt = JSON.parse(await testHarness.call({ action: 'resume', id: 'recover-ticket', attempt: 1 }))
+  await assert.rejects(testHarness.call({ action: 'resume', id: 'recover-ticket', attempt: 1 }), /explicit confirmation/)
+  assert.equal((await testHarness.state('recover-ticket')).attempts.length, 1)
+  const receipt = JSON.parse(await testHarness.call({ action: 'resume', id: 'recover-ticket', attempt: 1, confirm: true }))
   assert.equal(receipt.attempt, 2)
   assert.equal(receipt.status, 'running')
   assert.equal(receipt.continuation.sourceAttempt, 1)
@@ -270,8 +272,11 @@ test('adopt verifies a manually finished local commit and attaches it to the Tic
   const manual = git(testHarness.repo, 'rev-parse', 'HEAD')
   git(testHarness.repo, 'switch', '-q', testHarness.targetBranch)
 
+  await assert.rejects(testHarness.call({ action: 'adopt', id: 'manual-ticket', commit: manual, sourceBranch: 'manual-finish' }),
+    /explicit confirmation/)
+  assert.equal((await testHarness.state('manual-ticket')).attempts.length, 1)
   const receipt = JSON.parse(await testHarness.call({
-    action: 'adopt', id: 'manual-ticket', commit: manual, sourceBranch: 'manual-finish',
+    action: 'adopt', id: 'manual-ticket', commit: manual, sourceBranch: 'manual-finish', confirm: true,
   }))
   assert.equal(receipt.attempt, 2)
   assert.equal(receipt.status, 'running')
@@ -338,7 +343,7 @@ test('resume accepts an old record that kept only its worktree and flags the mis
   await writeFile(statePath, JSON.stringify(state))
   await rm(join(testHarness.home, 'engineering', 'old-ticket', 'attempt-1'), { recursive: true, force: true })
 
-  const receipt = JSON.parse(await testHarness.call({ action: 'resume', id: 'old-ticket', attempt: 1 }))
+  const receipt = JSON.parse(await testHarness.call({ action: 'resume', id: 'old-ticket', attempt: 1, confirm: true }))
   assert.equal(receipt.continuation.sourceRunId, null)
   assert.match(receipt.continuation.branch, /^engineering\//)
   assert.equal(receipt.continuation.rerunVerification, true)
@@ -376,13 +381,13 @@ test('duplicate and stale resume requests settle on the current attempt without 
   await testHarness.call({ action: 'start', id: 'dup-ticket', spec: 'Spec', ticket: 'Ticket' })
   await testHarness.settle('dup-ticket', 1)
 
-  const first = JSON.parse(await testHarness.call({ action: 'resume', id: 'dup-ticket', attempt: 1 }))
+  const first = JSON.parse(await testHarness.call({ action: 'resume', id: 'dup-ticket', attempt: 1, confirm: true }))
   assert.equal(first.attempt, 2)
   assert.equal(first.status, 'running')
   const duplicate = JSON.parse(await testHarness.call({ action: 'resume', id: 'dup-ticket', attempt: 1 }))
   assert.equal(duplicate.attempt, 2)
   assert.equal(duplicate.status, 'running')
-  await assert.rejects(testHarness.call({ action: 'resume', id: 'dup-ticket', attempt: 99 }), /Attempt 2 is current/)
+  await assert.rejects(testHarness.call({ action: 'resume', id: 'dup-ticket', attempt: 99, confirm: true }), /Attempt 2 is current/)
   await assert.rejects(testHarness.call({ action: 'resume', id: 'dup-ticket', attempt: 1 }, testHarness.workerAgent), /Main Bot/)
   assert.equal((await testHarness.state('dup-ticket')).attempts.length, 2)
 
@@ -393,6 +398,66 @@ test('duplicate and stale resume requests settle on the current attempt without 
   assert.equal(replay.attempt, 2)
   assert.equal(replay.status, 'delivered')
   assert.equal((await testHarness.state('dup-ticket')).attempts.length, 2)
+})
+
+test('resume refuses an attempt that is still running', async t => {
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const testHarness = await harness(t, async ({ title }) => {
+    if (title === 'running-ticket Implementer') {
+      await gate
+      throw new Error('The attempt stopped.')
+    }
+    if (title.endsWith('Reviewer')) return { text: pass }
+    throw new Error(`Unexpected Session ${title}`)
+  })
+  await testHarness.call({ action: 'start', id: 'running-ticket', spec: 'Spec', ticket: 'Ticket' })
+  await assert.rejects(testHarness.call({ action: 'resume', id: 'running-ticket', attempt: 1, confirm: true }),
+    /still running/)
+  assert.equal((await testHarness.state('running-ticket')).attempts.length, 1)
+  release()
+  const failed = await testHarness.settle('running-ticket', 1)
+  assert.equal(failed.status, 'failed')
+})
+
+test('a resumed attempt needs its own project verification evidence', async t => {
+  let implementations = 0
+  const testHarness = await harness(t, async ({ title, cwd }) => {
+    if (title === 'evidence-ticket Implementer') {
+      implementations += 1
+      if (implementations === 1) {
+        await writeFile(join(cwd, 'retained.mjs'), 'export const retained = true\n')
+        throw new Error('The first attempt stopped.')
+      }
+      if (implementations === 2) {
+        await writeFile(join(cwd, 'finished.mjs'), 'export const finished = true\n')
+        return { text: 'Finished without running a check.' }
+      }
+      await writeFile(join(cwd, 'verified.mjs'), 'export const verified = true\n')
+      return { text: 'Verified.', commandResults: [{ command: 'node --test index.test.mjs', output: 'ok\n[exit code: 0]' }] }
+    }
+    if (title.endsWith('Reviewer')) return { text: pass }
+    throw new Error(`Unexpected Session ${title}`)
+  })
+  await testHarness.call({ action: 'start', id: 'evidence-ticket', spec: 'Spec', ticket: 'Ticket' })
+  const first = await testHarness.settle('evidence-ticket', 1)
+  await testHarness.call({ action: 'resume', id: 'evidence-ticket', attempt: 1, confirm: true })
+  const second = await testHarness.settle('evidence-ticket', 2)
+  assert.equal(second.status, 'failed')
+  assert.match(second.error, /verification evidence/)
+  assert.equal(second.candidate, undefined)
+  assert.equal(second.worktree, first.worktree)
+  assert.match(await readFile(join(testHarness.home, 'engineering', 'evidence-ticket', 'attempt-2', 'verification.md'), 'utf8'),
+    /No shell verification commands/)
+
+  const receipt = JSON.parse(await testHarness.call({ action: 'resume', id: 'evidence-ticket', attempt: 2, confirm: true }))
+  assert.equal(receipt.attempt, 3)
+  const third = await testHarness.settle('evidence-ticket', 3)
+  assert.equal(third.status, 'delivered', third.error)
+  assert.equal(third.worktree, first.worktree)
+  for (const name of ['retained.mjs', 'finished.mjs', 'verified.mjs']) {
+    assert.match(git(testHarness.repo, 'show', `${third.candidate}:${name}`), /true/)
+  }
 })
 
 test('a failed continuation can resume again in the same worktree with all retained work', async t => {
@@ -418,13 +483,13 @@ test('a failed continuation can resume again in the same worktree with all retai
   const first = await testHarness.settle('retry-ticket', 1)
   assert.equal(first.status, 'failed')
 
-  await testHarness.call({ action: 'resume', id: 'retry-ticket', attempt: 1 })
+  await testHarness.call({ action: 'resume', id: 'retry-ticket', attempt: 1, confirm: true })
   const second = await testHarness.settle('retry-ticket', 2)
   assert.equal(second.status, 'failed')
   assert.match(second.error, /continuation stopped too/)
   assert.equal(second.worktree, first.worktree)
 
-  const receipt = JSON.parse(await testHarness.call({ action: 'resume', id: 'retry-ticket', attempt: 2 }))
+  const receipt = JSON.parse(await testHarness.call({ action: 'resume', id: 'retry-ticket', attempt: 2, confirm: true }))
   assert.equal(receipt.attempt, 3)
   assert.equal(receipt.continuation.sourceAttempt, 2)
   const third = await testHarness.settle('retry-ticket', 3)
@@ -457,12 +522,12 @@ test('resume refuses a retained worktree with a symlink escape or that is gone',
   const outside = join(testHarness.home, 'outside.txt')
   await writeFile(outside, 'outside\n')
   await symlink(outside, join(failed.worktree, 'escape.txt'))
-  await assert.rejects(testHarness.call({ action: 'resume', id: 'unsafe-ticket', attempt: 1 }), /regular file/)
+  await assert.rejects(testHarness.call({ action: 'resume', id: 'unsafe-ticket', attempt: 1, confirm: true }), /regular file/)
   assert.equal((await testHarness.state('unsafe-ticket')).attempts.length, 1)
 
   await rm(join(failed.worktree, 'escape.txt'))
   await rm(failed.worktree, { recursive: true, force: true })
-  await assert.rejects(testHarness.call({ action: 'resume', id: 'unsafe-ticket', attempt: 1 }), /missing/)
+  await assert.rejects(testHarness.call({ action: 'resume', id: 'unsafe-ticket', attempt: 1, confirm: true }), /missing/)
   assert.equal((await testHarness.state('unsafe-ticket')).attempts.length, 1)
   assert.equal(implementations, 1)
 })
@@ -517,13 +582,13 @@ test('adopt refuses a foreign commit, a wrong base, missing provenance, and fail
   git(other, 'add', '.')
   git(other, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'Other')
   const foreign = git(other, 'rev-parse', 'HEAD')
-  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: foreign }), /not found/)
+  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: foreign, confirm: true }), /not found/)
 
   const emptyTree = git(testHarness.repo, 'hash-object', '-t', 'tree', '/dev/null')
   const unrelated = execFileSync('git', ['-C', testHarness.repo, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid',
     'commit-tree', emptyTree, '-m', 'Unrelated'], { encoding: 'utf8' }).trim()
   git(testHarness.repo, 'update-ref', 'refs/heads/unrelated', unrelated)
-  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: unrelated, sourceBranch: 'unrelated' }),
+  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: unrelated, sourceBranch: 'unrelated', confirm: true }),
     /descend from the Ticket base/)
 
   git(testHarness.repo, 'switch', '-qc', 'dangling', testHarness.base)
@@ -533,7 +598,7 @@ test('adopt refuses a foreign commit, a wrong base, missing provenance, and fail
   const dangling = git(testHarness.repo, 'rev-parse', 'HEAD')
   git(testHarness.repo, 'switch', '-q', testHarness.targetBranch)
   git(testHarness.repo, 'update-ref', '-d', 'refs/heads/dangling')
-  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: dangling }),
+  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: dangling, confirm: true }),
     /Supply the local branch or worktree/)
 
   git(testHarness.repo, 'switch', '-qc', 'manual-fail', testHarness.base)
@@ -541,22 +606,25 @@ test('adopt refuses a foreign commit, a wrong base, missing provenance, and fail
   git(testHarness.repo, 'add', 'fail.mjs')
   git(testHarness.repo, '-c', 'user.name=Chief', '-c', 'user.email=chief@local.invalid', 'commit', '-qm', 'Manual work')
   const failing = git(testHarness.repo, 'rev-parse', 'HEAD')
-  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: failing, sourceBranch: testHarness.targetBranch }),
+  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: failing, sourceBranch: testHarness.targetBranch, confirm: true }),
     /not on the source branch/)
   git(testHarness.repo, 'switch', '-q', testHarness.targetBranch)
-  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: failing, sourceWorktree: testHarness.repo }),
+  await assert.rejects(testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: failing, sourceWorktree: testHarness.repo, confirm: true }),
     /not at the manual completion/)
 
   verifier.fail = true
-  const receipt = JSON.parse(await testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: failing, sourceBranch: 'manual-fail' }))
+  const receipt = JSON.parse(await testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: failing, sourceBranch: 'manual-fail', confirm: true }))
   assert.equal(receipt.attempt, 2)
   const failed = await testHarness.settle('adopt-ticket', 2)
   assert.equal(failed.status, 'failed')
-  assert.equal(failed.candidate, failing)
+  assert.equal(failed.candidate, undefined)
+  assert.equal(failed.adopt.commit, failing)
   assert.match(failed.error, /did not pass the project verification/)
   assert.deepEqual(failed.reviews, {})
-  assert.match(await readFile(join(testHarness.home, 'engineering', 'adopt-ticket', 'attempt-2', 'verification.md'), 'utf8'),
-    /\[status: failed \(exit 1\)\]/)
+  assert.equal(failed.checks.failedCommands, 1)
+  const failedEvidence = join(testHarness.home, 'engineering', 'adopt-ticket', 'attempt-2')
+  assert.match(await readFile(join(failedEvidence, 'verification.md'), 'utf8'), /\[status: failed \(exit 1\)\]/)
+  assert.match(await readFile(join(failedEvidence, 'candidate.diff'), 'utf8'), /fail\.mjs/)
 
   const replay = JSON.parse(await testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: failing, sourceBranch: 'manual-fail' }))
   assert.equal(replay.attempt, 2)

@@ -142,14 +142,21 @@ async function verifyRegularCommitEntries(repo, baseCommit, targetCommit, signal
   }
 }
 
-function checkoutView(path, branch, name, base, signal, expectedMarker) {
+async function regularMarker(path, message = 'Git worktree marker changed during the Ticket.') {
+  const marker = join(path, '.git')
+  const stat = await lstat(marker).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (!stat?.isFile() || stat.nlink !== 1) throw new Error(message)
+  return marker
+}
+
+function checkoutHandle(path, branch, name, base, signal, expectedMarker) {
   const marker = join(path, '.git')
 
   async function verifyWorktree() {
-    const stat = await lstat(marker).catch(error => {
-      if (error.code !== 'ENOENT') throw error
-    })
-    if (!stat?.isFile() || stat.nlink !== 1 || await realpath(path) !== path || await readFile(marker, 'utf8') !== expectedMarker) {
+    await regularMarker(path)
+    if (await realpath(path) !== path || await readFile(marker, 'utf8') !== expectedMarker) {
       throw new Error('Git worktree marker changed during the Ticket.')
     }
   }
@@ -218,10 +225,8 @@ export async function openCheckout(config, base, name, signal) {
   const path = await checkoutPath(config, base, name)
   const branch = `engineering/${name}`
   await git(base.repo, ['worktree', 'add', '--quiet', '-b', branch, path, base.commit], signal)
-  return checkoutView(path, branch, name, base, signal, await readFile(join(path, '.git'), 'utf8'))
+  return checkoutHandle(path, branch, name, base, signal, await readFile(join(path, '.git'), 'utf8'))
 }
-
-const RETAINED_NAME = /^[a-z0-9][a-z0-9-]{0,90}$/
 
 // A failed or interrupted attempt keeps its worktree. Continue in that same
 // worktree only when Git still registers it under the configured worktrees root,
@@ -248,16 +253,12 @@ export async function openRetainedCheckout(config, base, { path: retained, branc
     throw new Error('A retained Ticket worktree must stay outside the project checkout.')
   }
   const name = basename(path)
-  if (!RETAINED_NAME.test(name) || await checkoutPath(config, base, name) !== path) {
+  if (!CHECKOUT_NAME.test(name) || await checkoutPath(config, base, name) !== path) {
     throw new Error('The retained Ticket worktree is outside the configured worktrees root.')
   }
   const registered = (await git(base.repo, ['worktree', 'list', '--porcelain', '-z'], signal)).split('\0')
   if (!registered.includes(`worktree ${path}`)) throw new Error('The retained Ticket worktree is not registered with the project.')
-  const marker = join(path, '.git')
-  const stat = await lstat(marker).catch(error => {
-    if (error.code !== 'ENOENT') throw error
-  })
-  if (!stat?.isFile() || stat.nlink !== 1) throw new Error('The retained Ticket worktree marker is missing or changed.')
+  const marker = await regularMarker(path, 'The retained Ticket worktree marker is missing or changed.')
   const expectedMarker = await readFile(marker, 'utf8')
   const pointer = /^gitdir: (.+)\n?$/.exec(expectedMarker)
   if (!pointer) throw new Error('The retained Ticket worktree marker is malformed.')
@@ -283,7 +284,7 @@ export async function openRetainedCheckout(config, base, { path: retained, branc
   if (!await isAncestor(base.repo, base.commit, head, signal)) {
     throw new Error('The retained Ticket worktree no longer descends from its pinned base.')
   }
-  return checkoutView(path, currentBranch, name, base, signal, expectedMarker)
+  return checkoutHandle(path, currentBranch, name, base, signal, expectedMarker)
 }
 
 // A manually finished commit is only adopted when it belongs to this project,
@@ -345,10 +346,8 @@ export async function openAdoptedCheckout(config, base, name, commit, signal) {
   const expectedMarker = await readFile(marker, 'utf8')
 
   async function verifyWorktree() {
-    const stat = await lstat(marker).catch(error => {
-      if (error.code !== 'ENOENT') throw error
-    })
-    if (!stat?.isFile() || stat.nlink !== 1 || await realpath(path) !== path || await readFile(marker, 'utf8') !== expectedMarker) {
+    await regularMarker(path)
+    if (await realpath(path) !== path || await readFile(marker, 'utf8') !== expectedMarker) {
       throw new Error('Git worktree marker changed during the Ticket.')
     }
   }
