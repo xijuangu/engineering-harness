@@ -77,6 +77,41 @@ function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
       : null)
 }
 
+const ROLE_LABEL = {
+  main: () => t('Main Bot'),
+  implementer: () => t('Implementer'),
+  standards: () => t('Standards'),
+  spec: () => t('Spec'),
+}
+
+const ROLE_DUTY = {
+  main: () => t('Leads this project in the Main chat.'),
+  implementer: () => t('Builds each approved Ticket in an isolated worktree.'),
+  standards: () => t('Reviews candidates against repository standards.'),
+  spec: () => t('Reviews candidates against the approved Spec.'),
+}
+
+function RoleRow({ item, main }) {
+  const working = item.state === 'working'
+  const name = ROLE_LABEL[item.id]?.() ?? item.id.charAt(0).toUpperCase() + item.id.slice(1)
+  const duty = ROLE_DUTY[item.id]?.() ?? ''
+  return h('div', {
+    className: `bt-eng-role ${working ? 'bt-eng-role-working' : ''}`.trim(),
+    'data-role': item.id, 'data-state': item.state,
+  },
+    h('div', { className: 'bt-eng-role-copy' },
+      h('div', { className: 'bt-eng-role-name' },
+        name,
+        item.id === 'main' && main?.name ? h('span', { className: 'bt-chip bt-eng-role-bot' }, main.name) : null),
+      h('div', { className: 'bt-eng-role-duty' }, duty)),
+    h('div', { className: 'bt-eng-role-state' },
+      h('span', { className: 'bt-tag' }, working ? t('Working') : t('Ready')),
+      (item.work ?? []).map((entry, index) => h('span', {
+        key: `${entry.kind}:${entry.id}:${index}`, className: 'bt-eng-mono bt-eng-role-work',
+        'data-session': entry.session, title: entry.session ? `${entry.kind === 'batch' ? t('Batch') : t('Ticket')} ${entry.id} · ${entry.session}` : undefined,
+      }, `${entry.id}${entry.attempt === undefined ? '' : ` · #${entry.attempt}`}`))))
+}
+
 export function EngineeringSection({ owner, roster, actions, run }) {
   const [data, setData] = useState(null)
   const [draft, setDraft] = useState('')
@@ -92,6 +127,7 @@ export function EngineeringSection({ owner, roster, actions, run }) {
 
   const projects = data?.projects ?? []
   const activeRepo = data?.activeRepo ?? ''
+  const roles = data?.roles ?? null
   const tickets = data?.tickets ?? []
   const batches = data?.batches ?? []
 
@@ -134,6 +170,14 @@ export function EngineeringSection({ owner, roster, actions, run }) {
           }),
           h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: draft.trim() === '', onClick: () => { void addProject() } }, t('Add project')))
       : null,
+    roles
+      ? h('div', { className: 'bt-eng-roles' },
+          h('div', { className: 'bt-eng-head' },
+            h('div', { className: 'bt-section-title' }, t('Engineering roles')),
+            h('span', { className: 'bt-eng-mono bt-eng-role-project' }, roles.name || roles.repo)),
+          roles.items.map(item => h(RoleRow, { key: item.id, item, main: roles.main })),
+          h('div', { className: 'bt-note' }, t('Implementer and reviewer Sessions belong to the selected project; they are not team Bots in the sidebar.')))
+      : null,
     h('div', { className: 'bt-section-title bt-eng-sub' }, t('Tickets & Batches')),
     tickets.length === 0 && batches.length === 0
       ? h('div', { className: 'bt-note' }, t('No tickets or batches yet.'))
@@ -156,6 +200,16 @@ export const ENGINEERING_CSS = `
 .bt-eng-row,.bt-eng-add,.bt-eng-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .bt-eng-select,.bt-eng-input{flex:1;min-width:0}
 .bt-eng-sub{margin-top:4px}
+.bt-eng-roles{display:flex;flex-direction:column;gap:6px}
+.bt-eng-role{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 10px;border-radius:10px;background:var(--bt-card);border:1px solid var(--bt-line)}
+.bt-eng-role-copy{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.bt-eng-role-name{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--bt-ink)}
+.bt-eng-role-bot{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt-eng-role-duty{font-size:12px;line-height:16px;color:var(--bt-ink-2)}
+.bt-eng-role-state{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex-shrink:0}
+.bt-eng-role-work{font-size:11px;line-height:16px;color:var(--bt-ink-2);max-width:160px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt-eng-role-working .bt-tag{color:var(--bt-green)}
+.bt-eng-role-project{font-size:11px;color:var(--bt-ink-3);max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-eng-list{display:flex;flex-direction:column;gap:6px}
 .bt-eng-item{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:10px;background:var(--bt-card);border:1px solid var(--bt-line)}
 .bt-eng-item-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}

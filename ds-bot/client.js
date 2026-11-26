@@ -1840,6 +1840,15 @@ var JA = {
   "A running session keeps using model calls in the background.": "実行中のセッションはバックグラウンドでモデル呼び出しを続けます。",
   "This session is still running. Wait for it to finish, or stop it.": "このセッションはまだ実行中です。終了を待つか、停止してください。",
   "Engineering": "エンジニアリング",
+  "Engineering roles": "エンジニアリングの役割",
+  "Implementer": "実装者",
+  "Standards": "標準レビュー",
+  "Spec": "仕様レビュー",
+  "Leads this project in the Main chat.": "メインチャットでこのプロジェクトを進めます。",
+  "Builds each approved Ticket in an isolated worktree.": "承認済みの各チケットを分離されたワークツリーで実装します。",
+  "Reviews candidates against repository standards.": "リポジトリの標準に照らして候補をレビューします。",
+  "Reviews candidates against the approved Spec.": "承認済みの仕様に照らして候補をレビューします。",
+  "Implementer and reviewer Sessions belong to the selected project; they are not team Bots in the sidebar.": "Implementer とレビューのセッションは選択中のプロジェクトに属し、サイドバーのチーム Bot ではありません。",
   "Engineering project": "エンジニアリングプロジェクト",
   "No engineering project selected.": "エンジニアリングプロジェクトが選択されていません。",
   "Project repository path": "プロジェクトリポジトリパス",
@@ -4317,6 +4326,15 @@ var KO = {
   "A running session keeps using model calls in the background.": "실행 중인 세션은 백그라운드에서 모델 호출을 계속 사용합니다.",
   "This session is still running. Wait for it to finish, or stop it.": "이 세션은 아직 실행 중입니다. 끝날 때까지 기다리거나 중지하세요.",
   "Engineering": "엔지니어링",
+  "Engineering roles": "엔지니어링 역할",
+  "Implementer": "구현자",
+  "Standards": "표준 검토",
+  "Spec": "명세 검토",
+  "Leads this project in the Main chat.": "메인 채팅에서 이 프로젝트를 이끕니다.",
+  "Builds each approved Ticket in an isolated worktree.": "승인된 각 티켓을 격리된 워크트리에서 구현합니다.",
+  "Reviews candidates against repository standards.": "저장소 표준에 따라 후보를 검토합니다.",
+  "Reviews candidates against the approved Spec.": "승인된 명세에 따라 후보를 검토합니다.",
+  "Implementer and reviewer Sessions belong to the selected project; they are not team Bots in the sidebar.": "Implementer와 검토 세션은 선택한 프로젝트에 속하며, 사이드바의 팀 Bot이 아닙니다.",
   "Engineering project": "엔지니어링 프로젝트",
   "No engineering project selected.": "선택된 엔지니어링 프로젝트가 없습니다.",
   "Project repository path": "프로젝트 저장소 경로",
@@ -6795,6 +6813,15 @@ var ES = {
   "A running session keeps using model calls in the background.": "Una sesión en ejecución sigue usando llamadas al modelo en segundo plano.",
   "This session is still running. Wait for it to finish, or stop it.": "Esta sesión sigue en ejecución. Espera a que termine o detenla.",
   "Engineering": "Ingeniería",
+  "Engineering roles": "Roles de ingeniería",
+  "Implementer": "Implementador",
+  "Standards": "Revisión de estándares",
+  "Spec": "Revisión de especificación",
+  "Leads this project in the Main chat.": "Dirige este proyecto en el chat de Main.",
+  "Builds each approved Ticket in an isolated worktree.": "Implementa cada Ticket aprobado en un worktree aislado.",
+  "Reviews candidates against repository standards.": "Revisa los candidatos según los estándares del repositorio.",
+  "Reviews candidates against the approved Spec.": "Revisa los candidatos según la Spec aprobada.",
+  "Implementer and reviewer Sessions belong to the selected project; they are not team Bots in the sidebar.": "Las sesiones de Implementer y de revisión pertenecen al proyecto seleccionado; no son Bots del equipo en la barra lateral.",
   "Engineering project": "Proyecto de ingeniería",
   "No engineering project selected.": "No hay ningún proyecto de ingeniería seleccionado.",
   "Project repository path": "Ruta del repositorio del proyecto",
@@ -9229,6 +9256,15 @@ var FR = {
   "A running session keeps using model calls in the background.": "Une session en cours continue d’utiliser des appels au modèle en arrière-plan.",
   "This session is still running. Wait for it to finish, or stop it.": "Cette session est toujours en cours. Attendez la fin ou arrêtez-la.",
   "Engineering": "Ingénierie",
+  "Engineering roles": "Rôles d’ingénierie",
+  "Implementer": "Implémenteur",
+  "Standards": "Revue des standards",
+  "Spec": "Revue de spécification",
+  "Leads this project in the Main chat.": "Pilote ce projet dans le chat Main.",
+  "Builds each approved Ticket in an isolated worktree.": "Implémente chaque Ticket approuvé dans un worktree isolé.",
+  "Reviews candidates against repository standards.": "Évalue les candidats selon les standards du dépôt.",
+  "Reviews candidates against the approved Spec.": "Évalue les candidats selon la Spec approuvée.",
+  "Implementer and reviewer Sessions belong to the selected project; they are not team Bots in the sidebar.": "Les sessions Implementer et de revue appartiennent au projet sélectionné ; ce ne sont pas des Bots d’équipe dans la barre latérale.",
   "Engineering project": "Projet d’ingénierie",
   "No engineering project selected.": "Aucun projet d’ingénierie sélectionné.",
   "Project repository path": "Chemin du dépôt du projet",
@@ -11706,6 +11742,15 @@ var DE = {
   "A running session keeps using model calls in the background.": "Eine laufende Sitzung verbraucht weiterhin Modellaufrufe im Hintergrund.",
   "This session is still running. Wait for it to finish, or stop it.": "Diese Sitzung läuft noch. Warte, bis sie endet, oder stoppe sie.",
   "Engineering": "Engineering",
+  "Engineering roles": "Engineering-Rollen",
+  "Implementer": "Implementierer",
+  "Standards": "Standardprüfung",
+  "Spec": "Spezifikationsprüfung",
+  "Leads this project in the Main chat.": "Führt dieses Projekt im Main-Chat.",
+  "Builds each approved Ticket in an isolated worktree.": "Setzt jeden freigegebenen Ticket in einem isolierten Worktree um.",
+  "Reviews candidates against repository standards.": "Prüft Kandidaten anhand der Repository-Standards.",
+  "Reviews candidates against the approved Spec.": "Prüft Kandidaten anhand der freigegebenen Spec.",
+  "Implementer and reviewer Sessions belong to the selected project; they are not team Bots in the sidebar.": "Implementer- und Review-Sitzungen gehören zum ausgewählten Projekt; sie sind keine Team-Bots in der Seitenleiste.",
   "Engineering project": "Engineering-Projekt",
   "No engineering project selected.": "Kein Engineering-Projekt ausgewählt.",
   "Project repository path": "Projekt-Repository-Pfad",
@@ -14087,6 +14132,15 @@ var ZH = {
   "A running session keeps using model calls in the background.": "运行中的会话会在后台继续消耗模型调用。",
   "This session is still running. Wait for it to finish, or stop it.": "这个会话还在运行。等它结束，或先停止它。",
   "Engineering": "工程交付",
+  "Engineering roles": "工程角色",
+  "Implementer": "实施者",
+  "Standards": "规范评审",
+  "Spec": "规格评审",
+  "Leads this project in the Main chat.": "在主 Bot 对话里推进这个项目。",
+  "Builds each approved Ticket in an isolated worktree.": "在隔离的 worktree 里实现每张已批准的任务单。",
+  "Reviews candidates against repository standards.": "按仓库规范评审候选。",
+  "Reviews candidates against the approved Spec.": "按已批准的 Spec 评审候选。",
+  "Implementer and reviewer Sessions belong to the selected project; they are not team Bots in the sidebar.": "Implementer 和评审会话属于选中的项目，不是团队侧栏里的常驻 Bot。",
   "Engineering project": "工程项目",
   "No engineering project selected.": "尚未选择工程项目。",
   "Project repository path": "项目仓库路径",
@@ -36842,6 +36896,53 @@ function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
     ) : null
   );
 }
+var ROLE_LABEL = {
+  main: () => t("Main Bot"),
+  implementer: () => t("Implementer"),
+  standards: () => t("Standards"),
+  spec: () => t("Spec")
+};
+var ROLE_DUTY = {
+  main: () => t("Leads this project in the Main chat."),
+  implementer: () => t("Builds each approved Ticket in an isolated worktree."),
+  standards: () => t("Reviews candidates against repository standards."),
+  spec: () => t("Reviews candidates against the approved Spec.")
+};
+function RoleRow({ item, main }) {
+  const working = item.state === "working";
+  const name = ROLE_LABEL[item.id]?.() ?? item.id.charAt(0).toUpperCase() + item.id.slice(1);
+  const duty = ROLE_DUTY[item.id]?.() ?? "";
+  return (0, import_react51.createElement)(
+    "div",
+    {
+      className: `bt-eng-role ${working ? "bt-eng-role-working" : ""}`.trim(),
+      "data-role": item.id,
+      "data-state": item.state
+    },
+    (0, import_react51.createElement)(
+      "div",
+      { className: "bt-eng-role-copy" },
+      (0, import_react51.createElement)(
+        "div",
+        { className: "bt-eng-role-name" },
+        name,
+        item.id === "main" && main?.name ? (0, import_react51.createElement)("span", { className: "bt-chip bt-eng-role-bot" }, main.name) : null
+      ),
+      (0, import_react51.createElement)("div", { className: "bt-eng-role-duty" }, duty)
+    ),
+    (0, import_react51.createElement)(
+      "div",
+      { className: "bt-eng-role-state" },
+      (0, import_react51.createElement)("span", { className: "bt-tag" }, working ? t("Working") : t("Ready")),
+      (item.work ?? []).map((entry, index) => (0, import_react51.createElement)("span", {
+        key: `${entry.kind}:${entry.id}:${index}`,
+        className: "bt-eng-mono bt-eng-role-work",
+        "data-session": entry.session,
+        title: entry.session ? `${entry.kind === "batch" ? t("Batch") : t("Ticket")} ${entry.id} · ${entry.session}` : void 0
+      }, `${entry.id}${entry.attempt === void 0 ? "" : ` · #${entry.attempt}`}`))
+    )
+  );
+}
 function EngineeringSection({ owner, roster, actions, run: run2 }) {
   const [data, setData] = (0, import_react51.useState)(null);
   const [draft, setDraft] = (0, import_react51.useState)("");
@@ -36855,6 +36956,7 @@ function EngineeringSection({ owner, roster, actions, run: run2 }) {
   }, [owner, roster?.revision]);
   const projects2 = data?.projects ?? [];
   const activeRepo = data?.activeRepo ?? "";
+  const roles = data?.roles ?? null;
   const tickets = data?.tickets ?? [];
   const batches = data?.batches ?? [];
   const selectProject = (repo) => {
@@ -36914,6 +37016,18 @@ function EngineeringSection({ owner, roster, actions, run: run2 }) {
         void addProject();
       } }, t("Add project"))
     ) : null,
+    roles ? (0, import_react51.createElement)(
+      "div",
+      { className: "bt-eng-roles" },
+      (0, import_react51.createElement)(
+        "div",
+        { className: "bt-eng-head" },
+        (0, import_react51.createElement)("div", { className: "bt-section-title" }, t("Engineering roles")),
+        (0, import_react51.createElement)("span", { className: "bt-eng-mono bt-eng-role-project" }, roles.name || roles.repo)
+      ),
+      roles.items.map((item) => (0, import_react51.createElement)(RoleRow, { key: item.id, item, main: roles.main })),
+      (0, import_react51.createElement)("div", { className: "bt-note" }, t("Implementer and reviewer Sessions belong to the selected project; they are not team Bots in the sidebar."))
+    ) : null,
     (0, import_react51.createElement)("div", { className: "bt-section-title bt-eng-sub" }, t("Tickets & Batches")),
     tickets.length === 0 && batches.length === 0 ? (0, import_react51.createElement)("div", { className: "bt-note" }, t("No tickets or batches yet.")) : (0, import_react51.createElement)(
       "div",
@@ -36942,6 +37056,16 @@ var ENGINEERING_CSS = `
 .bt-eng-row,.bt-eng-add,.bt-eng-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .bt-eng-select,.bt-eng-input{flex:1;min-width:0}
 .bt-eng-sub{margin-top:4px}
+.bt-eng-roles{display:flex;flex-direction:column;gap:6px}
+.bt-eng-role{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 10px;border-radius:10px;background:var(--bt-card);border:1px solid var(--bt-line)}
+.bt-eng-role-copy{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.bt-eng-role-name{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--bt-ink)}
+.bt-eng-role-bot{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt-eng-role-duty{font-size:12px;line-height:16px;color:var(--bt-ink-2)}
+.bt-eng-role-state{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex-shrink:0}
+.bt-eng-role-work{font-size:11px;line-height:16px;color:var(--bt-ink-2);max-width:160px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt-eng-role-working .bt-tag{color:var(--bt-green)}
+.bt-eng-role-project{font-size:11px;color:var(--bt-ink-3);max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-eng-list{display:flex;flex-direction:column;gap:6px}
 .bt-eng-item{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:10px;background:var(--bt-card);border:1px solid var(--bt-line)}
 .bt-eng-item-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}

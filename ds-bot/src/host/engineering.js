@@ -167,6 +167,63 @@ export function install(rt) {
       merge: ticket.merge, error: attempt.error, evidence: join(root, ticket.id), retro: ticket.retro === true })
   }
 
+  // Roles are derived from the project's Tickets and Spec batches, never stored as
+  // team Bots: the same project start shows the same four roles and no extra Bot.
+  function roleWork(tickets, batches) {
+    const work = { implementer: [], standards: [], spec: [] }
+    const item = (kind, record, role) => ({
+      kind, id: record.id, ...(record.attempt === undefined ? {} : { attempt: record.attempt }), stage: record.stage,
+      ...(record.sessions?.[role] ? { session: record.sessions[role] } : {}),
+    })
+    // Each reviewer records its verdict as soon as that Session settles, so a review
+    // stage can have one axis finished while the other still reads the candidate.
+    const reviewWork = (kind, record) => {
+      for (const role of ['standards', 'spec']) {
+        if (record.reviews?.[role] === undefined) work[role].push(item(kind, record, role))
+      }
+    }
+    for (const ticket of tickets) {
+      if (ticket.status !== 'running') continue
+      if (ticket.stage === 'implementation') work.implementer.push(item('ticket', ticket, 'implementer'))
+      if (ticket.stage === 'review') reviewWork('ticket', ticket)
+    }
+    for (const batch of batches) {
+      if (batch.status === 'running' && batch.stage === 'review') reviewWork('batch', batch)
+    }
+    return work
+  }
+
+  async function roleTickets(owner, repo) {
+    const tickets = []
+    for (const id of await storedIds(root)) {
+      try {
+        const ticket = await find(id)
+        if (ticket?.owner !== owner || ticket.project?.repo !== repo) continue
+        const attempt = ticket.attempts.at(-1)
+        if (!attempt) continue
+        tickets.push({ id, attempt: attempt.number, status: attempt.status, stage: attempt.stage,
+          sessions: attempt.sessions ?? {}, reviews: attempt.reviews ?? {} })
+      } catch (error) {
+        rt.warn('engineering: could not read %s for the role state: %s', id, error)
+      }
+    }
+    return tickets
+  }
+
+  function rolesFor(owner, project, tickets, batches) {
+    const bot = rt.botOf(owner)
+    const work = roleWork(tickets, batches)
+    return {
+      repo: project.repo,
+      name: project.name,
+      main: { id: owner, name: bot?.name ?? owner, role: bot?.role ?? null, sessionId: rt.chatOf(owner) },
+      items: [
+        { id: 'main', state: 'ready' },
+        ...['implementer', 'standards', 'spec'].map(id => ({ id, state: work[id].length > 0 ? 'working' : 'ready', work: work[id] })),
+      ],
+    }
+  }
+
   function launch(ticket, attempt, parentSignal) {
     const controller = new AbortController()
     const signal = parentSignal ? AbortSignal.any([parentSignal, controller.signal]) : controller.signal
@@ -484,7 +541,10 @@ export function install(rt) {
         specs.details(owner, signal),
       ])
       const summary = JSON.parse(summaryText)
-      return { ...projectState, ...summary, batches }
+      const roles = projectState.active
+        ? rolesFor(owner, projectState.active, await roleTickets(owner, projectState.active.repo), batches)
+        : null
+      return { ...projectState, ...summary, batches, roles }
     },
     registerProject: (args, signal) => projects.register(args, signal),
     selectProject: args => projects.select(args),

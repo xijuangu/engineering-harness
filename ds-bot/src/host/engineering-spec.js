@@ -112,6 +112,8 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       return {
         id, status: batch.status, stage: batch.stage, branch: batch.branch,
         commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
+        sessions: batch.review?.sessions ?? {},
+        reviews: batch.review?.reviews ?? {},
         merge: batch.merge, merged: Boolean(batch.merge?.mergeCommit), error: batch.error,
       }
     })))
