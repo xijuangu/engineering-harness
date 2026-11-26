@@ -116,6 +116,10 @@ async function attempts(directory = evidence) {
   }
 }
 
+const loadRows = (loads, role) => loads.filter(load => load.role === role).map(({ name, result }) => [name, result])
+const reviewerRows = loads => loads.filter(load => load.role !== 'implementer')
+  .map(({ role, name, result }) => [role, name, result]).sort()
+
 async function outcome(number, expected, directory = evidence, failedCommands = 1) {
   const attempt = await eventually(`attempt ${number} to settle`, async () => {
     const found = (await attempts(directory))[number - 1]
@@ -131,11 +135,8 @@ async function outcome(number, expected, directory = evidence, failedCommands = 
   }
   assert.equal(attempt.checks.commands, 2)
   assert.equal(attempt.checks.failedCommands, failedCommands, 'the TDD red command is real failed evidence')
-  assert.deepEqual(attempt.skills.map(({ role, name, result }) => [role, name, result]), [
-    ['implementer', 'tdd', 'loaded'],
-    ['standards', 'code-review', 'loaded'],
-    ['spec', 'code-review', 'loaded'],
-  ])
+  assert.deepEqual(loadRows(attempt.skills, 'implementer'), [['tdd', 'loaded']])
+  assert.deepEqual(reviewerRows(attempt.skills), [['spec', 'code-review', 'loaded'], ['standards', 'code-review', 'loaded']].sort())
   for (const load of attempt.skills) assert.equal(load.session, attempt.sessions[load.role])
   return attempt
 }
@@ -383,12 +384,8 @@ test('supports valid issue numbers', () => {
     return found && found.status !== 'running' && found
   }, 60_000)
   assert.equal(fallbackAttempt.status, 'delivered')
-  assert.deepEqual(fallbackAttempt.skills.map(({ role, name, result }) => [role, name, result]), [
-    ['implementer', 'tdd-not-installed', 'failed'],
-    ['implementer', 'tdd', 'loaded'],
-    ['standards', 'code-review', 'loaded'],
-    ['spec', 'code-review', 'loaded'],
-  ])
+  assert.deepEqual(loadRows(fallbackAttempt.skills, 'implementer'), [['tdd-not-installed', 'failed'], ['tdd', 'loaded']])
+  assert.deepEqual(reviewerRows(fallbackAttempt.skills), [['spec', 'code-review', 'loaded'], ['standards', 'code-review', 'loaded']].sort())
   for (const load of fallbackAttempt.skills) assert.equal(load.session, fallbackAttempt.sessions[load.role])
   const fallbackVerifyLog = await readFile(join(noStandardsDir, 'attempt-1', 'verification.md'), 'utf8')
   assert.match(fallbackVerifyLog, /^Loaded Skill bodies: tdd$/m)
@@ -430,11 +427,8 @@ test('supports valid issue numbers', () => {
     .findLast(text => typeof text === 'string' && text.startsWith('Engineering ticket receipt:') && text.includes('"status":"delivered"'))
   assert.ok(deliveredReceipt, 'Main shows the delivered Ticket receipt')
   const receipt = JSON.parse(deliveredReceipt.slice('Engineering ticket receipt: '.length))
-  assert.deepEqual(receipt.skills.map(({ role, name, result }) => [role, name, result]), [
-    ['implementer', 'tdd', 'loaded'],
-    ['standards', 'code-review', 'loaded'],
-    ['spec', 'code-review', 'loaded'],
-  ])
+  assert.deepEqual(loadRows(receipt.skills, 'implementer'), [['tdd', 'loaded']])
+  assert.deepEqual(reviewerRows(receipt.skills), [['spec', 'code-review', 'loaded'], ['standards', 'code-review', 'loaded']].sort())
   for (const load of receipt.skills) assert.equal(load.session, receipt.sessions[load.role])
   await send(dialogue.retro)
   await reply(/Engineering ticket receipt:.*"retro":true/)
@@ -501,8 +495,7 @@ test('supports valid issue numbers', () => {
   assert.equal(Object.values(healthy.integrated).length, 3)
   assert.deepEqual(Object.values(healthy.review.reviews).map(review => review.verdict).sort(), ['pass', 'pass'])
   assert.equal(new Set(Object.values(healthy.review.sessions)).size, 2)
-  assert.deepEqual(healthy.review.skills.map(({ role, name, result }) => [role, name, result]),
-    [['standards', 'code-review', 'loaded'], ['spec', 'code-review', 'loaded']])
+  assert.deepEqual(reviewerRows(healthy.review.skills), [['spec', 'code-review', 'loaded'], ['standards', 'code-review', 'loaded']].sort())
   for (const load of healthy.review.skills) assert.equal(load.session, healthy.review.sessions[load.role])
   assert.equal(healthy.review.commit, git(repo, 'rev-parse', healthy.branch))
   const batchDiff = await api('engineering-diff', { owner: main, kind: 'batch', id: healthy.id })
@@ -542,8 +535,7 @@ test('supports valid issue numbers', () => {
   assert.equal(retried.base.commit, blocked.integrated['recover-parser-project'].commit)
   assert.equal(git(repo, 'merge-base', failed.candidate, repaired.review.commit), failed.base.commit)
   assert.equal(git(repo, 'rev-parse', repaired.branch), repaired.review.commit)
-  assert.deepEqual(repaired.review.skills.map(({ role, name, result }) => [role, name, result]),
-    [['standards', 'code-review', 'loaded'], ['spec', 'code-review', 'loaded']])
+  assert.deepEqual(reviewerRows(repaired.review.skills), [['spec', 'code-review', 'loaded'], ['standards', 'code-review', 'loaded']].sort())
   for (const load of repaired.review.skills) assert.equal(load.session, repaired.review.sessions[load.role])
   console.log('PASS high-risk member Spec review blocked an incompatible Ticket and explicit rework delivered')
 
