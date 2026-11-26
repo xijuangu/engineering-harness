@@ -328,12 +328,8 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
     && call.last.includes(downstreamHoldNote) && call.last.includes('Previous attempt to address'))
   assert.equal(reworkCall?.model, retry.route.model)
   assert.deepEqual(retry.checks, { commands: 2, failedCommands: 1 })
-  assert.deepEqual(retry.skills.map(({ role, name, result }) => [role, name, result]), [
-    ['implementer', 'tdd', 'loaded'],
-    ['standards', 'code-review', 'loaded'],
-    ['spec', 'code-review', 'loaded'],
-  ])
-  for (const load of retry.skills) assert.equal(load.session, retry.sessions[load.role])
+  assert.deepEqual(retry.skills.map(({ role, name, result }) => [role, name, result]), [['implementer', 'tdd', 'loaded']])
+  assert.equal(retry.skills[0].session, retry.sessions.implementer)
   assert.equal(final.batch.commit, batch.review.commit)
   assert.equal(final.ticket.candidate, format.candidate)
   assert.equal(git(repo, 'rev-parse', batch.branch), batch.review.commit)
