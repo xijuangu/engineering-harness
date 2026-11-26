@@ -120,7 +120,7 @@ export function continuityReply({ request, previousTool, response, error, histor
   return say(`Continuity status ${JSON.stringify({
     phase, anchor, approval: line.slice(line.indexOf('User: ') + 'User: '.length),
     scope: 'alphabetic-only', release: 'local-acceptance',
-    ticket: { id: ticket.id, status: ticket.status, attempt: ticket.attempt, candidate: ticket.candidate, checks: ticket.checks },
+    ticket: { id: ticket.id, status: ticket.status, attempt: ticket.attempt, candidate: ticket.candidate, checks: ticket.checks, skills: ticket.skills },
     batch: batch && { id: batch.id, status: batch.status, tip: batch.tip, commit: batch.commit,
       tickets: batch.tickets.map(({ id, attempt, candidate, commit, status, waitingFor }) => ({ id, attempt, candidate, commit, status, waitingFor })),
     },
@@ -252,7 +252,9 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   await settle()
   const delivered = await probe('first delivery', 'deepseek-flash', /整理解析器的依赖工单/)
   assert.equal(delivered.ticket.candidate, format.candidate)
-  assert.deepEqual(delivered.ticket.checks, { commands: 2, failedCommands: 1, skills: ['tdd'] })
+  assert.deepEqual(delivered.ticket.checks, { commands: 2, failedCommands: 1 })
+  assert.deepEqual(delivered.ticket.skills.map(({ role, name, result }) => [role, name, result]), [['implementer', 'tdd', 'loaded']])
+  assert.equal(delivered.ticket.skills[0].session, format.sessions.implementer)
   assert.equal((await chat()).items.filter(item => item.kind === 'bot' && item.text.startsWith(receipt)).length, 1)
   assert.equal(git(repo, 'rev-parse', format.branch), format.candidate)
   console.log('PASS continuity kept decisions and accepted a background Ticket receipt across Checkpoint and Handoff')
@@ -321,7 +323,9 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   const reworkCall = (await modelCalls()).find(call => call.last?.includes('Engineering Implementer.')
     && call.last.includes(downstreamHoldNote) && call.last.includes('Previous attempt to address'))
   assert.equal(reworkCall?.model, retry.route.model)
-  assert.deepEqual(retry.checks, { commands: 2, failedCommands: 1, skills: ['tdd'] })
+  assert.deepEqual(retry.checks, { commands: 2, failedCommands: 1 })
+  assert.deepEqual(retry.skills.map(({ role, name, result }) => [role, name, result]), [['implementer', 'tdd', 'loaded']])
+  assert.equal(retry.skills[0].session, retry.sessions.implementer)
   assert.equal(final.batch.commit, batch.review.commit)
   assert.equal(final.ticket.candidate, format.candidate)
   assert.equal(git(repo, 'rev-parse', batch.branch), batch.review.commit)
