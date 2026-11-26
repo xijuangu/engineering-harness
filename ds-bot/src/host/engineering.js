@@ -167,9 +167,12 @@ export function install(rt) {
       kind, id: record.id, ...(record.attempt === undefined ? {} : { attempt: record.attempt }), stage: record.stage,
       ...(record.sessions?.[role] ? { session: record.sessions[role] } : {}),
     })
+    // Each reviewer records its verdict as soon as that Session settles, so a review
+    // stage can have one axis finished while the other still reads the candidate.
     const reviewWork = (kind, record) => {
-      work.standards.push(item(kind, record, 'standards'))
-      work.spec.push(item(kind, record, 'spec'))
+      for (const role of ['standards', 'spec']) {
+        if (record.reviews?.[role] === undefined) work[role].push(item(kind, record, role))
+      }
     }
     for (const ticket of tickets) {
       if (ticket.status !== 'running') continue
@@ -190,7 +193,8 @@ export function install(rt) {
         if (ticket?.owner !== owner || ticket.project?.repo !== repo) continue
         const attempt = ticket.attempts.at(-1)
         if (!attempt) continue
-        tickets.push({ id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, sessions: attempt.sessions ?? {} })
+        tickets.push({ id, attempt: attempt.number, status: attempt.status, stage: attempt.stage,
+          sessions: attempt.sessions ?? {}, reviews: attempt.reviews ?? {} })
       } catch (error) {
         rt.warn('engineering: could not read %s for the role state: %s', id, error)
       }

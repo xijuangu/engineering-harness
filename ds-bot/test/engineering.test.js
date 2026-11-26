@@ -251,6 +251,101 @@ test('engineering roles follow the formal Ticket stage and keep Main identity', 
   assert.equal(settled.roles.main.sessionId, 'main-chat')
 })
 
+test('engineering roles stop working on each review axis once its verdict is recorded', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-role-axes-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const repoRaw = join(home, 'repo')
+  await mkdir(repoRaw)
+  await writeFile(join(repoRaw, 'README.md'), '# Fixture\n')
+  execFileSync('git', ['-C', repoRaw, 'init', '-q'])
+  execFileSync('git', ['-C', repoRaw, 'add', '.'])
+  execFileSync('git', ['-C', repoRaw, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'Fixture'])
+  const repo = await realpath(repoRaw)
+  const ticketDir = join(home, 'engineering', 'axes-ticket')
+  const batchDir = join(home, 'engineering', '.specs', 'axes-batch')
+  const writeTicket = attempt => writeFile(join(ticketDir, 'state.json'), JSON.stringify({
+    id: 'axes-ticket', owner: 'main', project: { repo }, base: { commit: 'base' }, spec: 'Spec', body: 'Ticket', attempts: [attempt],
+  }))
+  const writeBatch = review => writeFile(join(batchDir, 'state.json'), JSON.stringify({
+    id: 'axes-batch', owner: 'main', project: { repo }, base: { repo, commit: 'base' }, branch: 'engineering/spec-axes-batch',
+    status: 'running', stage: 'review', tickets: [], integrated: {}, failures: {}, review,
+  }))
+  await mkdir(ticketDir, { recursive: true })
+  await mkdir(batchDir, { recursive: true })
+  const mount = () => {
+    const runtime = {
+      ctx: { tools: { register() {}, guard() {} }, on() {}, effect() {}, workspaceRegistry: { async archiveSession() {} } },
+      config: { engineering: { repo } }, home, chatOwners: new Map([['main-chat', 'main']]), isMain: id => id === 'main',
+      botOf: () => ({ name: 'Chief', role: 'Chief of Staff' }), chatOf: () => 'main-chat', workDirOf: () => repo,
+      readOnly: () => 'Another Host owns this Bot home.', ownsHomeLock: () => false, load: async () => {}, refresh: async () => {}, warn() {},
+    }
+    install(runtime)
+    return runtime
+  }
+  const runtime = mount()
+  const roleOf = async (runtime, id) => (await runtime.engineering.state('main')).roles.items.find(item => item.id === id)
+  const statesOf = async () => (await runtime.engineering.state('main')).roles.items.map(item => item.state)
+  const passed = { verdict: 'pass', findings: [] }
+  const reviewAttempt = reviews => ({
+    number: 1, runId: 'r1', status: 'running', stage: 'review',
+    sessions: { implementer: 'impl-session', standards: 'standards-session', spec: 'spec-session' }, reviews,
+  })
+
+  // Both reviewers work on the same Ticket attempt.
+  await writeTicket(reviewAttempt({}))
+  assert.deepEqual(await statesOf(), ['ready', 'ready', 'working', 'working'])
+  assert.deepEqual((await roleOf(runtime, 'standards')).work,
+    [{ kind: 'ticket', id: 'axes-ticket', attempt: 1, stage: 'review', session: 'standards-session' }])
+  assert.deepEqual((await roleOf(runtime, 'spec')).work,
+    [{ kind: 'ticket', id: 'axes-ticket', attempt: 1, stage: 'review', session: 'spec-session' }])
+
+  // Standards submitted its verdict; Spec is still reviewing.
+  await writeTicket(reviewAttempt({ standards: { verdict: 'rework', findings: ['finding'] } }))
+  assert.deepEqual(await statesOf(), ['ready', 'ready', 'ready', 'working'])
+  assert.deepEqual((await roleOf(runtime, 'standards')).work, [])
+  assert.deepEqual((await roleOf(runtime, 'spec')).work,
+    [{ kind: 'ticket', id: 'axes-ticket', attempt: 1, stage: 'review', session: 'spec-session' }])
+
+  // The other order: Spec submitted first, Standards is still reviewing.
+  await writeTicket(reviewAttempt({ spec: passed }))
+  assert.deepEqual(await statesOf(), ['ready', 'ready', 'working', 'ready'])
+  assert.deepEqual((await roleOf(runtime, 'standards')).work,
+    [{ kind: 'ticket', id: 'axes-ticket', attempt: 1, stage: 'review', session: 'standards-session' }])
+  assert.deepEqual((await roleOf(runtime, 'spec')).work, [])
+
+  // Both verdicts are in before the attempt status settles.
+  await writeTicket(reviewAttempt({ standards: passed, spec: passed }))
+  assert.deepEqual(await statesOf(), ['ready', 'ready', 'ready', 'ready'])
+
+  // A Spec batch follows the same per-axis rule.
+  await rm(ticketDir, { recursive: true, force: true })
+  const batchReview = reviews => ({ commit: 'integrated', sessions: { standards: 'batch-standards', spec: 'batch-spec' }, reviews })
+  await writeBatch(batchReview({}))
+  assert.deepEqual(await statesOf(), ['ready', 'ready', 'working', 'working'])
+  assert.deepEqual((await roleOf(runtime, 'standards')).work,
+    [{ kind: 'batch', id: 'axes-batch', stage: 'review', session: 'batch-standards' }])
+
+  await writeBatch(batchReview({ standards: { verdict: 'rework', findings: ['finding'] } }))
+  assert.deepEqual(await statesOf(), ['ready', 'ready', 'ready', 'working'])
+  assert.deepEqual((await roleOf(runtime, 'standards')).work, [])
+  assert.deepEqual((await roleOf(runtime, 'spec')).work,
+    [{ kind: 'batch', id: 'axes-batch', stage: 'review', session: 'batch-spec' }])
+
+  await writeBatch(batchReview({ spec: passed }))
+  assert.deepEqual(await statesOf(), ['ready', 'ready', 'working', 'ready'])
+  assert.deepEqual((await roleOf(runtime, 'standards')).work,
+    [{ kind: 'batch', id: 'axes-batch', stage: 'review', session: 'batch-standards' }])
+
+  // A restarted Host reads the same project roles and the same Main chat.
+  await writeBatch(batchReview({}))
+  const restarted = mount()
+  const restartedRoles = (await restarted.engineering.state('main')).roles
+  assert.deepEqual(restartedRoles.items.map(item => item.state), ['ready', 'ready', 'working', 'working'])
+  assert.equal(restartedRoles.repo, repo)
+  assert.equal(restartedRoles.main.sessionId, 'main-chat')
+  assert.equal(restartedRoles.main.name, 'Chief')
+})
+
 test('multi-project registry persists across restarts and follows Main working folder switches', async t => {
   const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-projects-'))
   t.after(() => rm(home, { recursive: true, force: true }))

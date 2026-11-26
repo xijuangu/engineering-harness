@@ -356,8 +356,29 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   assert.match(flatten(roleRows[2]).join(' '), /#1/)
   assert.equal(roleRows[2].props['data-state'], 'working')
   assert.match(flatten(roleRows[3]).join(' '), /doc-review/)
+  assert.ok(collect(n => n.props?.['data-session'] === 'session-standards', roleRows[2])[0], 'Standards shows its Session')
+  assert.ok(collect(n => n.props?.['data-session'] === 'session-spec', roleRows[3])[0], 'Spec shows its Session')
   const rolesNote = collect(n => n.props?.className === 'bt-note' && flatten(n).join(' ').includes('not team Bots'))
   assert.equal(rolesNote.length, 1, 'engineering Sessions are distinguished from team Bots')
+
+  // A recorded verdict stops that axis while the other reviewer Session keeps working.
+  currentState = {
+    ...currentState,
+    roles: { ...currentState.roles,
+      items: currentState.roles.items.map(item => item.id === 'standards' ? { ...item, state: 'ready', work: [] } : item) },
+  }
+  const refresh = collect(n => n.type === 'button' && flatten(n).join('') === 'Refresh')[0]
+  assert.ok(refresh, 'roles refresh button')
+  await refresh.props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  rerender()
+  const axisRows = collect(n => n.type === 'div' && n.props?.['data-role'] !== undefined)
+  assert.deepEqual(axisRows.map(row => row.props['data-state']), ['ready', 'ready', 'ready', 'working'])
+  assert.match(flatten(axisRows[2]).join(' '), /Ready/)
+  assert.doesNotMatch(flatten(axisRows[2]).join(' '), /doc-review/)
+  assert.match(flatten(axisRows[3]).join(' '), /Working/)
+  assert.match(flatten(axisRows[3]).join(' '), /doc-review/)
+  assert.ok(collect(n => n.props?.['data-session'] === 'session-spec', axisRows[3])[0], 'Spec keeps its Session')
 
   // Switch project via select
   const select = collect(n => n.type === 'select')[0]
