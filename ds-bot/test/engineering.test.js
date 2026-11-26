@@ -671,6 +671,12 @@ test('only a confirmed Skill body result is recorded as a loaded Skill', async (
         result('s1', [{ type: 'text', text: '<skill_content name="tdd">\n<skill_instructions>red green</skill_instructions>\n</skill_content>' }])
         call('s2', 'skill', { name: 'code-review' })
         result('s2', 'skill "code-review" is unknown or no longer available', { isError: true })
+        call('s3', 'skill', { name: 'grilling' })
+        result('s3', 'skill "grilling" is not available for model invocation', { isError: true })
+        call('s4', 'skill', { name: 'implement' })
+        result('s4', 'skill "implement" is unknown or no longer available', { isError: true })
+        call('s5', 'skill', { name: 'implement' })
+        result('s5', '<skill_content name="implement">\n<skill_instructions>ship it</skill_instructions>\n</skill_content>')
         emit({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
       },
       async wait() {
@@ -691,10 +697,13 @@ test('only a confirmed Skill body result is recorded as a loaded Skill', async (
   assert.deepEqual(impl.skills, [
     { name: 'tdd', result: 'loaded', session: sessionId },
     { name: 'code-review', result: 'failed', session: sessionId },
+    { name: 'grilling', result: 'failed', session: sessionId },
+    { name: 'implement', result: 'failed', session: sessionId },
+    { name: 'implement', result: 'loaded', session: sessionId },
   ])
-  assert.match(impl.verification, /^Loaded Skill bodies: tdd$/m)
-  assert.doesNotMatch(impl.verification, /Loaded Skill bodies:.*code-review/)
-  assert.match(impl.verification, /^Skill calls without a loaded body: code-review$/m)
+  assert.match(impl.verification, /^Loaded Skill bodies: tdd, implement$/m)
+  assert.doesNotMatch(impl.verification, /Loaded Skill bodies:.*(?:code-review|grilling)/)
+  assert.match(impl.verification, /^Skill calls without a loaded body: code-review, grilling$/m)
 })
 
 test('role instructions alone do not record a loaded Skill', async () => {
@@ -734,20 +743,20 @@ test('role instructions alone do not record a loaded Skill', async () => {
   assert.doesNotMatch(review.verification, /Loaded Skill bodies|Skill calls without a loaded body/)
 })
 
-test('reviewPair returns the Skill body each review axis actually loaded', async () => {
-  const sessions = { standards: 'session-standards', spec: 'session-spec' }
-  const axes = await reviewPair(async options => {
-    const axis = options.title.includes('standards') ? 'standards' : 'spec'
+test('reviewPair records an axis Skill load even when the other axis fails', async () => {
+  const recorded = {}
+  await assert.rejects(reviewPair(async options => {
+    if (options.title.includes('spec')) throw new Error('The spec reviewer Session failed.')
     return { text: '{"verdict":"pass","findings":[]}',
-      skills: [{ name: 'code-review', result: 'loaded', session: sessions[axis] }] }
+      skills: [{ name: 'code-review', result: 'loaded', session: 'session-standards' }] }
   }, {
     title: 'doc-ticket', cwd: '/worktree', route: { provider: 'p', model: 'm' }, signal: new AbortController().signal,
     base: { commit: 'base123', standards: '' }, commit: 'cand456', diff: 'diff --git a/a b/a',
     scope: 'Approved Spec', record: async () => {}, store: async () => {},
-  })
-  assert.deepEqual(axes, {
+    onSkills: (role, skills) => { recorded[role] = skills },
+  }), /spec reviewer Session failed/)
+  assert.deepEqual(recorded, {
     standards: [{ name: 'code-review', result: 'loaded', session: 'session-standards' }],
-    spec: [{ name: 'code-review', result: 'loaded', session: 'session-spec' }],
   })
 })
 

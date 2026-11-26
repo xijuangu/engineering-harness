@@ -225,15 +225,18 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       return `### Ticket ${id}\n${text || 'No shell verification commands recorded.'}`
     }).join('\n\n').slice(0, 12_000)
 
-    let reviewSkills
     await inspectIntegration(batch.project, batch.base, { tip, signal }, async ({ path, commit, diff }) => {
       const patch = await diff()
       await atomicWrite(join(evidence, 'integrated.diff'), patch)
       await atomicWrite(join(evidence, 'integrated-verification.md'), `${memberVerification}\n`)
-      reviewSkills = await reviewPair(runSession, { title: batch.id, cwd: path, route: batch.route, signal,
+      await reviewPair(runSession, { title: batch.id, cwd: path, route: batch.route, signal,
         base: batch.base, commit, diff: patch, verification: memberVerification,
         scope: `Approved Spec\n${batch.spec}\n\nApproved Tickets\n${batch.tickets.map(member => member.ticket).join('\n\n')}`,
         record: async (role, id) => { batch.review.sessions[role] = id; await persist() },
+        onSkills: async (role, skills) => {
+          batch.review.skills.push(...skills.map(({ name, result, session }) => ({ role, name, result, session })))
+          await persist()
+        },
         store: async (role, text) => {
           await atomicWrite(join(evidence, `${role}.md`), `${text}\n`)
           batch.review.reviews[role] = reviewResult(text)
@@ -241,10 +244,6 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         },
       })
     })
-    for (const role of ['standards', 'spec']) {
-      batch.review.skills.push(...reviewSkills[role].map(({ name, result, session }) => ({ role, name, result, session })))
-    }
-    await persist()
     if (!['standards', 'spec'].every(role => batch.review.reviews[role]?.verdict === 'pass')) {
       blockForReview(batch)
       return

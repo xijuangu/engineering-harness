@@ -254,20 +254,20 @@ export function install(rt) {
       if (ticket.batch === undefined || ticket.review === true) {
         attempt.stage = 'review'
         await persist()
-        const reviewSkills = await reviewPair(runSession, { title: ticket.id, cwd: checkout.path, route: attempt.route, signal,
+        await reviewPair(runSession, { title: ticket.id, cwd: checkout.path, route: attempt.route, signal,
           base, commit: candidate.commit, diff: candidate.diff, verification,
           scope: `Approved Spec\n${ticket.spec}\n\nApproved Ticket\n${ticket.body}`,
           record: (role, id) => recordSession(role)(id),
+          onSkills: async (role, skills) => {
+            attempt.skills.push(...skills.map(({ name, result, session }) => ({ role, name, result, session })))
+            await persist()
+          },
           store: async (role, text) => {
             await evidence(`${role}.md`, `${text}\n`)
             attempt.reviews[role] = reviewResult(text)
             await persist()
           },
         })
-        for (const role of ['standards', 'spec']) {
-          attempt.skills.push(...reviewSkills[role].map(({ name, result, session }) => ({ role, name, result, session })))
-        }
-        await persist()
         await checkout.verifyCandidate(candidate.commit)
       }
       signal.throwIfAborted()

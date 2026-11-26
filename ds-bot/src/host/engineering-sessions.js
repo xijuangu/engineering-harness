@@ -113,10 +113,11 @@ function commandHeader(entry) {
 // push a later command's real status out of the summary.
 function formatVerificationTrace(commands, skills, counts) {
   const head = []
-  const loaded = [...new Set(skills.filter(entry => entry.result === 'loaded').map(entry => entry.name))]
-  const failed = [...new Set(skills.filter(entry => entry.result === 'failed').map(entry => entry.name))]
+  const names = [...new Set(skills.map(entry => entry.name))]
+  const loaded = names.filter(name => skills.some(entry => entry.name === name && entry.result === 'loaded'))
+  const unloaded = names.filter(name => !loaded.includes(name))
   if (loaded.length > 0) head.push(`Loaded Skill bodies: ${loaded.join(', ')}`)
-  if (failed.length > 0) head.push(`Skill calls without a loaded body: ${failed.join(', ')}`)
+  if (unloaded.length > 0) head.push(`Skill calls without a loaded body: ${unloaded.join(', ')}`)
   if (commands.length === 0) {
     head.push('No shell verification commands were executed in the Implementer session.')
     return head.join('\n\n')
@@ -199,7 +200,7 @@ export function reviewResult(text) {
   return { verdict, findings }
 }
 
-export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, verification = '', scope, record, store }) {
+export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, verification = '', scope, record, store, onSkills }) {
   const standardsSection = base.standards
     ? `Pinned repository standards\n${base.standards}\n\n${SMELL_BASELINE}`
     : `No repository standards file was found in this commit; apply the code-smell baseline below (judgement calls only; skip anything tooling enforces).\n\n${SMELL_BASELINE}`
@@ -214,9 +215,10 @@ export async function reviewPair(runSession, { title, cwd, route, signal, base, 
         `Base ${base.commit}\nCandidate ${commit}`, requirements, verificationSection, `Pinned Git diff\n${diff}`,
       ].join('\n\n'),
     })
+    const skills = typeof result === 'string' ? [] : result?.skills ?? []
+    if (onSkills) await onSkills(role, skills)
     const text = typeof result === 'string' ? result : result?.text ?? ''
     await store(role, text)
-    return typeof result === 'string' ? [] : result?.skills ?? []
   }
   const reviews = await Promise.allSettled([
     review('standards', standardsSection),
@@ -224,7 +226,6 @@ export async function reviewPair(runSession, { title, cwd, route, signal, base, 
   ])
   const failure = reviews.find(result => result.status === 'rejected')
   if (failure) throw failure.reason
-  return { standards: reviews[0].value, spec: reviews[1].value }
 }
 
 export function sessionRunner(rt, recorded = new Set()) {
@@ -340,8 +341,8 @@ export function sessionRunner(rt, recorded = new Set()) {
           const rawText = rawTextOf(event)
           const isError = Boolean(event.data?.message?.isError ?? event.data?.isError ?? event.data?.error !== undefined)
           if (call.name === 'skill' && typeof call.args.name === 'string') {
-            // A skill call only loaded a body when DSH returns its rendered content;
-            // an unknown, disallowed, or failed call leaves the role with its instructions.
+            // DSH renders a loaded skill as `<skill_content name="…">`; tool/result
+            // exposes that rendered message rather than the tool's structured output.
             const loaded = !isError && rawText.includes(`<skill_content name="${call.args.name}">`)
             const entry = { name: call.args.name, result: loaded ? 'loaded' : 'failed', session: sessionId }
             skills.push(entry)
