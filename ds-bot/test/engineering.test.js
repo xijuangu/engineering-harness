@@ -25,7 +25,7 @@ async function storedTicket(t, status) {
   await mkdir(directory, { recursive: true })
   await writeFile(state, JSON.stringify(ticket))
   const archived = []
-  function open({ readOnly = false, configured = true } = {}) {
+  function open({ readOnly = false, configured = true, ownsLock = !readOnly, warn = assert.fail } = {}) {
     let tool
     let guard
     const hooks = new Map()
@@ -36,9 +36,9 @@ async function storedTicket(t, status) {
     }
     install({ ctx, config: { engineering: configured ? { repo } : undefined }, home,
       chatOwners: new Map([['chat', 'main']]), isMain: id => id === 'main',
-      refresh: async () => {}, readOnly: () => readOnly ? 'Another Host owns this Bot home.' : undefined, ownsHomeLock: () => !readOnly,
-      warn: assert.fail })
-    return { guard, hooks, call: (action, args) => tool.execute({ action, ...(action === 'overview' ? {} : { id: 'case' }), ...args }, { agent: { id: 'chat' } }) }
+      refresh: async () => {}, readOnly: () => readOnly ? 'Another Host owns this Bot home.' : undefined, ownsHomeLock: () => ownsLock,
+      warn })
+    return { guard, hooks, call: (action, args, signal) => tool.execute({ action, ...(action === 'overview' ? {} : { id: 'case' }), ...args }, { agent: { id: 'chat' }, signal }) }
   }
   async function put(overrides) {
     const target = join(home, 'engineering', overrides.id)
@@ -62,6 +62,24 @@ test('project overview reads fresh Ticket summaries for this Main and configured
   await put({ id: 'case', attempts: [{ number: 1, status: 'rework', stage: 'review', candidate: 'candidate' }] })
   assert.deepEqual(JSON.parse(await call('overview')).tickets,
     [{ id: 'case', attempt: 1, status: 'rework', stage: 'review', candidate: 'candidate' }])
+})
+
+test('an aborted first overview does not lose the startup project', async t => {
+  const { open, home, repo } = await storedTicket(t, 'delivered')
+  const { call } = open()
+  await call('overview', {}, AbortSignal.abort())
+  assert.equal(JSON.parse(await call('overview')).repo, repo)
+  const stored = JSON.parse(await readFile(join(home, 'engineering', 'projects.json'), 'utf8'))
+  assert.equal(stored.projects[repo].repo, repo)
+})
+
+test('the startup project can be read without writing the registry on a Host without the home lock', async t => {
+  const { open, home, repo } = await storedTicket(t, 'delivered')
+  const warnings = []
+  const { call } = open({ ownsLock: false, warn: (...args) => warnings.push(args) })
+  assert.equal(JSON.parse(await call('overview')).repo, repo)
+  await assert.rejects(readFile(join(home, 'engineering', 'projects.json')), { code: 'ENOENT' })
+  assert.deepEqual(warnings, [])
 })
 
 test('the first writable project overview reconciles abandoned standalone and batch work', async t => {

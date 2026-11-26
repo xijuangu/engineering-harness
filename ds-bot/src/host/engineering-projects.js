@@ -44,14 +44,15 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
 
   // Canonicalize the initial project once and persist it over any stored entry. A
   // missing or non-Git path is skipped so startup never depends on it.
-  function resolveSeed(signal) {
-    seedPromise ??= resolveSeedOnce(signal)
+  function resolveSeed() {
+    // The startup project belongs to the Host, so a cancelled request cannot clear it.
+    seedPromise ??= resolveSeedOnce()
     return seedPromise
   }
 
-  async function resolveSeedOnce(signal) {
+  async function resolveSeedOnce() {
     if (typeof configured?.repo !== 'string' || !configured.repo) return undefined
-    const repo = await gitRootOf(configured.repo, signal)
+    const repo = await gitRootOf(configured.repo)
     if (!repo) return undefined
     const worktrees = typeof configured.worktrees === 'string' && configured.worktrees
       ? resolve(configured.worktrees)
@@ -62,7 +63,7 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
       name: typeof configured.name === 'string' && configured.name.trim() ? configured.name.trim() : (basename(repo) || repo),
       updatedAt: Date.now(),
     }
-    if (rt.readOnly?.() === undefined) {
+    if (rt.readOnly?.() === undefined && rt.ownsHomeLock()) {
       try {
         const registry = await readRegistry()
         registry.projects[repo] = { ...registry.projects[repo], ...seed }
@@ -103,7 +104,7 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
   }
 
   async function listState(owner, signal) {
-    await resolveSeed(signal)
+    await resolveSeed()
     const registry = await readRegistry()
     const projects = combinedMap(registry)
     const workDir = owner === undefined ? undefined : (rt.workDirOf?.({ botId: owner }) ?? rt.botOf?.(owner)?.workDir)
@@ -142,7 +143,7 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
   }
 
   async function register({ owner, repo, worktrees, name, select = true }, signal, exec) {
-    await resolveSeed(signal)
+    await resolveSeed()
     checkWrite()
     if (typeof repo !== 'string' || !isAbsolute(repo)) throw new Error('Engineering project repo must be an absolute directory path.')
     const candidateWorktrees = typeof worktrees === 'string' && worktrees ? worktrees : defaultWorktreesOf(root, await canonicalPath(repo))
