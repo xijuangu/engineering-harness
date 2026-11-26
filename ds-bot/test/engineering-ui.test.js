@@ -218,7 +218,7 @@ test('api/bot serves pinned plain-text diffs for delivered tickets and batches i
 
 test('EngineeringSection UI registers/switches projects and guards merge behind explicit confirmation', async () => {
   const { outputFiles } = await build({
-    stdin: { contents: "export { EngineeringSection } from './src/client/engineering-panel.js'", resolveDir: PLUGIN },
+    stdin: { contents: "export { EngineeringSection } from './src/client/engineering-panel.js'\nexport { installLocale, DICTIONARY } from './src/client/i18n.js'", resolveDir: PLUGIN },
     bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
     external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
   })
@@ -264,7 +264,7 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
     module: mod, exports: mod.exports, document: dom.window.document, window: dom.window,
     require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: n => n } : {}),
   })
-  const { EngineeringSection } = mod.exports
+  const { EngineeringSection, installLocale, DICTIONARY } = mod.exports
   const collect = (match, root = concrete, out = []) => {
     const walk = (node) => {
       if (node === null || node === undefined || typeof node !== 'object') return
@@ -458,4 +458,44 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   rerender()
   const failedRowAfter = collect(n => n.props?.['data-key'] === 'batch:spec-failed')[0]
   assert.match(flatten(failedRowAfter).join(''), /No recorded diff for this delivery/)
+
+  // Chinese panel: role names and the Ticket/Batch labels in a work title come through
+  // the locale instead of the raw role or work ids.
+  currentState = {
+    ...currentState,
+    roles: { ...currentState.roles,
+      items: currentState.roles.items.map(item => item.id === 'implementer'
+        ? { ...item, state: 'working', work: [{ kind: 'ticket', id: 'doc-update', attempt: 2, stage: 'implementation', session: 'session-impl' }] }
+        : item.id === 'standards'
+          ? { ...item, state: 'working', work: [{ kind: 'batch', id: 'spec-batch', attempt: 1, stage: 'review', session: 'session-standards' }] }
+          : { ...item, state: 'working', work: [{ kind: 'ticket', id: 'doc-review', attempt: 1, stage: 'review', session: 'session-spec' }] }) },
+  }
+  const zhRefresh = collect(n => n.type === 'button' && flatten(n).join('') === 'Refresh')[0]
+  await zhRefresh.props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  installLocale({
+    bind: () => (key, params) => {
+      const text = DICTIONARY.zh[key] ?? key
+      return params ? text.replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match)) : text
+    },
+    register: () => () => {},
+    getLocale: () => ({ active: 'zh', locales: [] }),
+  })
+  rerender()
+  const zhRows = collect(n => n.type === 'div' && n.props?.['data-role'] !== undefined)
+  assert.deepEqual(zhRows.map(row => row.props['data-role']), ['main', 'implementer', 'standards', 'spec'], 'role ids stay internal')
+  const roleName = row => flatten(collect(n => n.props?.className === 'bt-eng-role-name', row)[0]).join('')
+  assert.match(roleName(zhRows[0]), /^主 Bot/)
+  assert.equal(roleName(zhRows[1]), '实施者')
+  assert.equal(roleName(zhRows[2]), '规范评审')
+  assert.equal(roleName(zhRows[3]), '规格评审')
+  const implWork = collect(n => n.props?.['data-session'] === 'session-impl', zhRows[1])[0]
+  assert.ok(implWork, 'Implementer keeps its Session')
+  assert.equal(implWork.props.title, '任务单 doc-update · session-impl')
+  const standardsWork = collect(n => n.props?.['data-session'] === 'session-standards', zhRows[2])[0]
+  assert.ok(standardsWork, 'Standards keeps its Session')
+  assert.equal(standardsWork.props.title, '批次 spec-batch · session-standards')
+  const specWork = collect(n => n.props?.['data-session'] === 'session-spec', zhRows[3])[0]
+  assert.ok(specWork, 'Spec keeps its Session')
+  assert.equal(specWork.props.title, '任务单 doc-review · session-spec')
 })

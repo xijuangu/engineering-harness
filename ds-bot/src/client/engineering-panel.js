@@ -79,6 +79,9 @@ function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
 
 const ROLE_LABEL = {
   main: () => t('Main Bot'),
+  implementer: () => t('Implementer'),
+  standards: () => t('Standards'),
+  spec: () => t('Spec'),
 }
 
 const ROLE_DUTY = {
@@ -105,7 +108,7 @@ function RoleRow({ item, main }) {
       h('span', { className: 'bt-tag' }, working ? t('Working') : t('Ready')),
       (item.work ?? []).map((entry, index) => h('span', {
         key: `${entry.kind}:${entry.id}:${index}`, className: 'bt-eng-mono bt-eng-role-work',
-        'data-session': entry.session, title: entry.session ? `${entry.kind} ${entry.id} · ${entry.session}` : undefined,
+        'data-session': entry.session, title: entry.session ? `${entry.kind === 'batch' ? t('Batch') : t('Ticket')} ${entry.id} · ${entry.session}` : undefined,
       }, `${entry.id}${entry.attempt === undefined ? '' : ` · #${entry.attempt}`}`))))
 }
 

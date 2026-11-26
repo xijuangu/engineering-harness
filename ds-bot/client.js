@@ -1841,6 +1841,9 @@ var JA = {
   "This session is still running. Wait for it to finish, or stop it.": "このセッションはまだ実行中です。終了を待つか、停止してください。",
   "Engineering": "エンジニアリング",
   "Engineering roles": "エンジニアリングの役割",
+  "Implementer": "実装者",
+  "Standards": "標準レビュー",
+  "Spec": "仕様レビュー",
   "Leads this project in the Main chat.": "メインチャットでこのプロジェクトを進めます。",
   "Builds each approved Ticket in an isolated worktree.": "承認済みの各チケットを分離されたワークツリーで実装します。",
   "Reviews candidates against repository standards.": "リポジトリの標準に照らして候補をレビューします。",
@@ -4324,6 +4327,9 @@ var KO = {
   "This session is still running. Wait for it to finish, or stop it.": "이 세션은 아직 실행 중입니다. 끝날 때까지 기다리거나 중지하세요.",
   "Engineering": "엔지니어링",
   "Engineering roles": "엔지니어링 역할",
+  "Implementer": "구현자",
+  "Standards": "표준 검토",
+  "Spec": "명세 검토",
   "Leads this project in the Main chat.": "메인 채팅에서 이 프로젝트를 이끕니다.",
   "Builds each approved Ticket in an isolated worktree.": "승인된 각 티켓을 격리된 워크트리에서 구현합니다.",
   "Reviews candidates against repository standards.": "저장소 표준에 따라 후보를 검토합니다.",
@@ -6808,6 +6814,9 @@ var ES = {
   "This session is still running. Wait for it to finish, or stop it.": "Esta sesión sigue en ejecución. Espera a que termine o detenla.",
   "Engineering": "Ingeniería",
   "Engineering roles": "Roles de ingeniería",
+  "Implementer": "Implementador",
+  "Standards": "Revisión de estándares",
+  "Spec": "Revisión de especificación",
   "Leads this project in the Main chat.": "Dirige este proyecto en el chat de Main.",
   "Builds each approved Ticket in an isolated worktree.": "Implementa cada Ticket aprobado en un worktree aislado.",
   "Reviews candidates against repository standards.": "Revisa los candidatos según los estándares del repositorio.",
@@ -9248,6 +9257,9 @@ var FR = {
   "This session is still running. Wait for it to finish, or stop it.": "Cette session est toujours en cours. Attendez la fin ou arrêtez-la.",
   "Engineering": "Ingénierie",
   "Engineering roles": "Rôles d’ingénierie",
+  "Implementer": "Implémenteur",
+  "Standards": "Revue des standards",
+  "Spec": "Revue de spécification",
   "Leads this project in the Main chat.": "Pilote ce projet dans le chat Main.",
   "Builds each approved Ticket in an isolated worktree.": "Implémente chaque Ticket approuvé dans un worktree isolé.",
   "Reviews candidates against repository standards.": "Évalue les candidats selon les standards du dépôt.",
@@ -11731,6 +11743,9 @@ var DE = {
   "This session is still running. Wait for it to finish, or stop it.": "Diese Sitzung läuft noch. Warte, bis sie endet, oder stoppe sie.",
   "Engineering": "Engineering",
   "Engineering roles": "Engineering-Rollen",
+  "Implementer": "Implementierer",
+  "Standards": "Standardprüfung",
+  "Spec": "Spezifikationsprüfung",
   "Leads this project in the Main chat.": "Führt dieses Projekt im Main-Chat.",
   "Builds each approved Ticket in an isolated worktree.": "Setzt jeden freigegebenen Ticket in einem isolierten Worktree um.",
   "Reviews candidates against repository standards.": "Prüft Kandidaten anhand der Repository-Standards.",
@@ -14118,6 +14133,9 @@ var ZH = {
   "This session is still running. Wait for it to finish, or stop it.": "这个会话还在运行。等它结束，或先停止它。",
   "Engineering": "工程交付",
   "Engineering roles": "工程角色",
+  "Implementer": "实施者",
+  "Standards": "规范评审",
+  "Spec": "规格评审",
   "Leads this project in the Main chat.": "在主 Bot 对话里推进这个项目。",
   "Builds each approved Ticket in an isolated worktree.": "在隔离的 worktree 里实现每张已批准的任务单。",
   "Reviews candidates against repository standards.": "按仓库规范评审候选。",
@@ -36879,7 +36897,10 @@ function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
   );
 }
 var ROLE_LABEL = {
-  main: () => t("Main Bot")
+  main: () => t("Main Bot"),
+  implementer: () => t("Implementer"),
+  standards: () => t("Standards"),
+  spec: () => t("Spec")
 };
 var ROLE_DUTY = {
   main: () => t("Leads this project in the Main chat."),
@@ -36917,7 +36938,7 @@ function RoleRow({ item, main }) {
         key: `${entry.kind}:${entry.id}:${index}`,
         className: "bt-eng-mono bt-eng-role-work",
         "data-session": entry.session,
-        title: entry.session ? `${entry.kind} ${entry.id} · ${entry.session}` : void 0
+        title: entry.session ? `${entry.kind === "batch" ? t("Batch") : t("Ticket")} ${entry.id} · ${entry.session}` : void 0
       }, `${entry.id}${entry.attempt === void 0 ? "" : ` · #${entry.attempt}`}`))
     )
   );
