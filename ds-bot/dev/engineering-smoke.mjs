@@ -335,10 +335,14 @@ test('supports valid issue numbers', () => {
 
   const verifyLog = await readFile(join(evidence, 'attempt-2', 'verification.md'), 'utf8')
   assert.match(verifyLog, /Loaded Skills: tdd/)
+  assert.deepEqual(verifyLog.match(/\[status: [^\]]+\]$/gm), ['[status: failed (exit 1)]', '[status: ok]'])
   assert.match(verifyLog, /ERR_ASSERTION/)
   assert.match(verifyLog, /^✔ supports valid issue numbers\b/m)
   assert.match(verifyLog, /^ℹ fail 0$/m)
-  assert.match(await readFile(join(evidence, 'attempt-2', 'candidate.diff'), 'utf8'), /docs\/issue-code\.md/)
+  const ticketDiff = await api('engineering-diff', { owner: main, kind: 'ticket', id: example.id })
+  assert.equal(ticketDiff.sha, second.candidate)
+  assert.equal(ticketDiff.diff, await readFile(join(evidence, 'attempt-2', 'candidate.diff'), 'utf8'))
+  assert.match(ticketDiff.diff, /docs\/issue-code\.md/)
   const calls = await modelCalls()
   const taskCalls = calls.filter(call => /Engineering (Implementer|(?:standards|spec) Reviewer)\./.test(call.last))
   assert.equal(taskCalls.length, 6)
@@ -470,6 +474,9 @@ test('supports valid issue numbers', () => {
   assert.deepEqual(Object.values(healthy.review.reviews).map(review => review.verdict).sort(), ['pass', 'pass'])
   assert.equal(new Set(Object.values(healthy.review.sessions)).size, 2)
   assert.equal(healthy.review.commit, git(repo, 'rev-parse', healthy.branch))
+  const batchDiff = await api('engineering-diff', { owner: main, kind: 'batch', id: healthy.id })
+  assert.equal(batchDiff.sha, healthy.review.commit)
+  assert.equal(batchDiff.diff, await readFile(join(healthy.review.evidence, 'integrated.diff'), 'utf8'))
   assert.equal(git(repo, 'rev-parse', 'HEAD'), base)
   for (const ticket of [project, number, parser]) {
     const attempt = ticket.attempts[0]

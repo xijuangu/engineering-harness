@@ -1587,12 +1587,15 @@ export function install(rt) {
     if (!hard && Date.now() < (noteFailures.get(agent.id)?.until ?? 0)) return
     checking.add(agent.id)
     try {
-      if (await decide(agent, { midTurn: false }) === 'compact') {
+      const action = await decide(agent, { midTurn: false })
+      // Input can start a new turn during the Steward call. Recheck when that turn ends.
+      if (agent.status !== 'idle') return
+      if (action === 'compact') {
         const condensed = await condense(agent, lines, { inTurn: false })
         if (condensed !== false) return
       }
       if (switches.has(agent.id)) return
-      if (!await canMakeRoom(agent)) return
+      if (!await canMakeRoom(agent) || agent.status !== 'idle') return
       startSwitch(agent, { hard: (tokensOf(agent.session) ?? tokens) >= lines.hard })
     } finally {
       checking.delete(agent.id)

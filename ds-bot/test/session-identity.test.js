@@ -62,7 +62,7 @@ function start() {
       yield { type: 'finish', reason: { kind: 'error', failure: { message: MISSING } } }
       return
     }
-    yield { type: 'text-delta', index: 0, text: bench.respond(options) }
+    yield { type: 'text-delta', index: 0, text: await bench.respond(options) }
     yield { type: 'finish', reason: { kind: 'stop' } }
   }
   Object.assign(ctx, {
@@ -123,6 +123,35 @@ for (const sessionId of ['b2', 'g3']) {
     assert.deepEqual(bench.requests.map(request => [request.sessionId, request.purpose]), [[sessionId, 'compaction']])
   })
 }
+
+test('an idle Steward decision leaves a new turn free to finish its tool call', { timeout: 5000 }, async (t) => {
+  const { ctx, rt, bench, stop } = start()
+  t.after(stop)
+  await rt.load()
+  const session = { id: 'm1', seq: 2, requestHeader: () => ({ config: { provider: 'deepseek', model: 'v4' } }), deriveMessages: () => [], toolHistory: () => [] }
+  const agent = { id: session.id, session, status: 'idle', whenIdle: () => new Promise(() => {}) }
+  const preStep = ctx.listeners.get('agent/pre-step').find(listener => /adoptCompaction/.test(String(listener)))
+  const next = { kind: 'continue' }
+  const step = number => preStep({ agent, messages: [], step: number, signal: new AbortController().signal }, () => next)
+  await step(1)
+
+  bench.tokens = 80_000
+  const started = Promise.withResolvers()
+  const decision = Promise.withResolvers()
+  bench.respond = options => {
+    if (options.purpose !== 'compaction') return '{"changes":[]}'
+    started.resolve()
+    return decision.promise
+  }
+  ctx.emit('agent/status', { agent, status: 'idle' })
+  await started.promise
+
+  agent.status = 'running'
+  decision.resolve('{"action":"switch"}')
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.equal(await step(2), next, 'the active turn should receive its tool result before switching parts')
+})
 
 test('an image in a Bot chat is read for that chat, and the chat gets the reading', async (t) => {
   const { ctx, bench, stop } = start()
