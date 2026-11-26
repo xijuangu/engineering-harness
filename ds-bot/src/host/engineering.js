@@ -19,6 +19,7 @@ const MAIN_GUIDANCE = [
   'Before engineering_ticket start, present the short Spec and Ticket with explicit acceptance criteria and wait for the user to confirm them. You can keep talking while a run is active. Report delivery when engineering_ticket status or a verified completion receipt confirms it.',
   'For an approved Spec with multiple dependent Tickets, use engineering_spec to start the batch and read its integrated status. A verified individual candidate can still be waiting for integration. Report a batch delivered when its integrated SHA has passing dual-axis review verdicts.',
   'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
+  'When you report a Ticket or batch, its receipt lists the Skill loads recorded so far with the source Session and result. A role with a Session but no load entry received only its task instructions; a failed result means the Skill body was not loaded. Test and review evidence, not a load record, shows whether the work followed the Skill.',
 ].join('\n')
 
 // The launcher passes its explicit initial project as JSON; an empty value keeps the
@@ -161,7 +162,8 @@ export function install(rt) {
     return JSON.stringify({ id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage,
       endReason: attempt.endReason, progress: attempt.progress,
       repo: ticket.project?.repo, base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: attempt.branch,
-      candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, reviews: attempt.reviews,
+      candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, sessions: attempt.sessions,
+      skills: attempt.skills ?? [], reviews: attempt.reviews,
       verification: attempt.status === 'running' ? undefined : attempt.verification,
       attemptEvidence: join(root, ticket.id, `attempt-${attempt.number}`),
       merge: ticket.merge, error: attempt.error, evidence: join(root, ticket.id), retro: ticket.retro === true })
@@ -230,7 +232,8 @@ export function install(rt) {
       await evidence('implementer.md', `${implText}\n`)
       await evidence('verification.md', `${verification}\n`)
       await evidence('verification.json', `${JSON.stringify(verificationRecord(commands, skills), null, 2)}\n`)
-      attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.status === 'failed' || c.status === 'error').length, skills }
+      attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.status === 'failed' || c.status === 'error').length }
+      attempt.skills = skills.map(({ name, result, session }) => ({ role: 'implementer', name, result, session }))
       attempt.verification = verification
       attempt.endReason = 'completed'
       attempt.progress = { ...attempt.progress, phase: 'completed', elapsedMs: implResult.durationMs,
@@ -251,7 +254,7 @@ export function install(rt) {
       if (ticket.batch === undefined || ticket.review === true) {
         attempt.stage = 'review'
         await persist()
-        await reviewPair(runSession, { title: ticket.id, cwd: checkout.path, route: attempt.route, signal,
+        const reviewSkills = await reviewPair(runSession, { title: ticket.id, cwd: checkout.path, route: attempt.route, signal,
           base, commit: candidate.commit, diff: candidate.diff, verification,
           scope: `Approved Spec\n${ticket.spec}\n\nApproved Ticket\n${ticket.body}`,
           record: (role, id) => recordSession(role)(id),
@@ -261,6 +264,10 @@ export function install(rt) {
             await persist()
           },
         })
+        for (const role of ['standards', 'spec']) {
+          attempt.skills.push(...reviewSkills[role].map(({ name, result, session }) => ({ role, name, result, session })))
+        }
+        await persist()
         await checkout.verifyCandidate(candidate.commit)
       }
       signal.throwIfAborted()
@@ -334,7 +341,7 @@ export function install(rt) {
   async function begin(ticket, route, signal, options = {}) {
     signal.throwIfAborted()
     const attempt = { number: ticket.attempts.length + 1, runId: randomUUID(), status: 'running', stage: 'implementation',
-      route, checks: {}, sessions: {}, reviews: {}, ...options }
+      route, checks: {}, sessions: {}, skills: [], reviews: {}, ...options }
     ticket.attempts.push(attempt)
     await save(ticket)
     return { finished: launch(ticket, attempt, ticket.batch === undefined ? undefined : signal) }

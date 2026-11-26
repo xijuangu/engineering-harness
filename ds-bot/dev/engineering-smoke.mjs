@@ -131,7 +131,12 @@ async function outcome(number, expected, directory = evidence, failedCommands = 
   }
   assert.equal(attempt.checks.commands, 2)
   assert.equal(attempt.checks.failedCommands, failedCommands, 'the TDD red command is real failed evidence')
-  assert.deepEqual(attempt.checks.skills, ['tdd'])
+  assert.deepEqual(attempt.skills.map(({ role, name, result }) => [role, name, result]), [
+    ['implementer', 'tdd', 'loaded'],
+    ['standards', 'code-review', 'loaded'],
+    ['spec', 'code-review', 'loaded'],
+  ])
+  for (const load of attempt.skills) assert.equal(load.session, attempt.sessions[load.role])
   return attempt
 }
 
@@ -209,6 +214,8 @@ test('supports valid issue numbers', () => {
       return null
     })
     assert.equal(installed, join(skills, 'skills', 'engineering', 'codebase-design'), 'The launcher must install codebase-design before Web starts')
+    assert.equal(await realpath(join(home, 'profiles/web/node_modules/ds-bot')), await realpath(plugin),
+      'The launcher must load the candidate Fork, not another checkout')
     console.log('PASS direct launcher installed Matt Skills and started an isolated Web profile')
   }
   let api = await connect(web.url)
@@ -334,7 +341,8 @@ test('supports valid issue numbers', () => {
   assert.equal(await readFile(join(repo, example.source), 'utf8'), beforeSource)
 
   const verifyLog = await readFile(join(evidence, 'attempt-2', 'verification.md'), 'utf8')
-  assert.match(verifyLog, /Loaded Skills: tdd/)
+  assert.match(verifyLog, /^Loaded Skill bodies: tdd$/m)
+  assert.doesNotMatch(verifyLog, /Skill calls without a loaded body/)
   assert.deepEqual(verifyLog.match(/\[status: [^\]]+\]$/gm), ['[status: failed (exit 1)]', '[status: ok]'])
   assert.match(verifyLog, /ERR_ASSERTION/)
   assert.match(verifyLog, /^✔ supports valid issue numbers\b/m)
@@ -375,6 +383,16 @@ test('supports valid issue numbers', () => {
     return found && found.status !== 'running' && found
   }, 60_000)
   assert.equal(fallbackAttempt.status, 'delivered')
+  assert.deepEqual(fallbackAttempt.skills.map(({ role, name, result }) => [role, name, result]), [
+    ['implementer', 'tdd-not-installed', 'failed'],
+    ['implementer', 'tdd', 'loaded'],
+    ['standards', 'code-review', 'loaded'],
+    ['spec', 'code-review', 'loaded'],
+  ])
+  for (const load of fallbackAttempt.skills) assert.equal(load.session, fallbackAttempt.sessions[load.role])
+  const fallbackVerifyLog = await readFile(join(noStandardsDir, 'attempt-1', 'verification.md'), 'utf8')
+  assert.match(fallbackVerifyLog, /^Loaded Skill bodies: tdd$/m)
+  assert.match(fallbackVerifyLog, /^Skill calls without a loaded body: tdd-not-installed$/m)
   const fallbackStandardsCall = (await modelCalls()).slice(beforeRepoBCalls)
     .find(call => call.last?.includes('Engineering standards Reviewer.') && call.last.includes(fallbackAttempt.candidate))
   assert.ok(fallbackStandardsCall?.last.includes('No repository standards file was found'))
@@ -408,6 +426,16 @@ test('supports valid issue numbers', () => {
   assert.equal((await chat()).sessionId, previousSession)
   await send(dialogue.status)
   await reply(/Engineering ticket receipt:.*"status":"delivered"/)
+  const deliveredReceipt = (await chat()).items.map(item => item.text)
+    .findLast(text => typeof text === 'string' && text.startsWith('Engineering ticket receipt:') && text.includes('"status":"delivered"'))
+  assert.ok(deliveredReceipt, 'Main shows the delivered Ticket receipt')
+  const receipt = JSON.parse(deliveredReceipt.slice('Engineering ticket receipt: '.length))
+  assert.deepEqual(receipt.skills.map(({ role, name, result }) => [role, name, result]), [
+    ['implementer', 'tdd', 'loaded'],
+    ['standards', 'code-review', 'loaded'],
+    ['spec', 'code-review', 'loaded'],
+  ])
+  for (const load of receipt.skills) assert.equal(load.session, receipt.sessions[load.role])
   await send(dialogue.retro)
   await reply(/Engineering ticket receipt:.*"retro":true/)
   assert.match(await readFile(join(evidence, 'retro.md'), 'utf8'), /prefer-const/)
@@ -473,6 +501,9 @@ test('supports valid issue numbers', () => {
   assert.equal(Object.values(healthy.integrated).length, 3)
   assert.deepEqual(Object.values(healthy.review.reviews).map(review => review.verdict).sort(), ['pass', 'pass'])
   assert.equal(new Set(Object.values(healthy.review.sessions)).size, 2)
+  assert.deepEqual(healthy.review.skills.map(({ role, name, result }) => [role, name, result]),
+    [['standards', 'code-review', 'loaded'], ['spec', 'code-review', 'loaded']])
+  for (const load of healthy.review.skills) assert.equal(load.session, healthy.review.sessions[load.role])
   assert.equal(healthy.review.commit, git(repo, 'rev-parse', healthy.branch))
   const batchDiff = await api('engineering-diff', { owner: main, kind: 'batch', id: healthy.id })
   assert.equal(batchDiff.sha, healthy.review.commit)
@@ -511,6 +542,9 @@ test('supports valid issue numbers', () => {
   assert.equal(retried.base.commit, blocked.integrated['recover-parser-project'].commit)
   assert.equal(git(repo, 'merge-base', failed.candidate, repaired.review.commit), failed.base.commit)
   assert.equal(git(repo, 'rev-parse', repaired.branch), repaired.review.commit)
+  assert.deepEqual(repaired.review.skills.map(({ role, name, result }) => [role, name, result]),
+    [['standards', 'code-review', 'loaded'], ['spec', 'code-review', 'loaded']])
+  for (const load of repaired.review.skills) assert.equal(load.session, repaired.review.sessions[load.role])
   console.log('PASS high-risk member Spec review blocked an incompatible Ticket and explicit rework delivered')
 
   // Reproduce the persisted state where Git moved but the final acknowledgement did not reach disk.
@@ -602,9 +636,16 @@ test('supports valid issue numbers', () => {
       }
     }
     const result = { upstream: '5e9b7da8882da3b68d8a0624342708c2150a9156', dsh: '0.2.2-rc.1', mattBaseline, mattRevision, node: process.version,
+      fork: git(plugin, 'rev-parse', 'HEAD'), workingTreeChanges: Boolean(git(plugin, 'status', '--porcelain')),
       base, ticket: example.id, mainStableAfterRestart: true, isolatedTaskSessions: sessions.length,
       attempts: [first, second].map(({ number, candidate, branch, checks, reviews, status }) => ({ number, candidate, branch, checks, reviews, status })) }
     await writeFile(join(output, 'verification.json'), `${JSON.stringify(result, null, 2)}\n`)
+    await copyFile(join(noStandardsDir, 'attempt-1', 'verification.md'), join(output, 'failed-skill-verification.md'))
+    await writeFile(join(output, 'skill-loads.json'), `${JSON.stringify({
+      ticketReceipt: { sessions: receipt.sessions, skills: receipt.skills },
+      failedSkillAttempt: { sessions: fallbackAttempt.sessions, skills: fallbackAttempt.skills },
+      batchReviews: [healthy, repaired].map(batch => ({ id: batch.id, sessions: batch.review.sessions, skills: batch.review.skills })),
+    }, null, 2)}\n`)
     const refs = [git(repo, 'symbolic-ref', 'HEAD'), ...[first, second].map(attempt => `refs/heads/${attempt.branch}`)]
     git(repo, 'bundle', 'create', join(output, 'candidates.bundle'), ...refs)
     git(repo, 'bundle', 'verify', join(output, 'candidates.bundle'))
