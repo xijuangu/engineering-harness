@@ -110,6 +110,49 @@ test('api/bot engineering endpoints manage projects and require confirmation for
   assert.equal(removed.value.projects.length, 1)
 })
 
+test('api/bot engineering state prepares the four roles for the active project without adding Bots', async t => {
+  const { root, rt, call } = bootHost(t)
+  await rt.bootstrap()
+  const repoA = makeGitRepo(root, 'roles-a')
+  const repoB = makeGitRepo(root, 'roles-b')
+  const mainId = rt.state.mainBotIds[0]
+  const botCount = Object.keys(rt.state.bots).length
+
+  const empty = await call('engineering-state', { owner: mainId })
+  assert.equal(empty.ok, true, empty.error?.message)
+  assert.equal(empty.value.roles, null, 'roles appear with an engineering project')
+
+  const registered = await call('engineering-project-register', { repo: repoA })
+  assert.equal(registered.ok, true, registered.error?.message)
+  const stateA = await call('engineering-state', { owner: mainId })
+  assert.equal(stateA.ok, true, stateA.error?.message)
+  const roles = stateA.value.roles
+  assert.ok(roles, 'the active project prepares the engineering roles')
+  assert.equal(roles.repo, repoA)
+  assert.equal(roles.name, 'roles-a')
+  assert.equal(roles.main.id, mainId)
+  assert.equal(roles.main.name, rt.state.bots[mainId].name)
+  assert.ok(roles.main.sessionId, 'Main keeps its long-lived chat Session')
+  assert.deepEqual(roles.items.map(item => item.id), ['main', 'implementer', 'standards', 'spec'])
+  assert.deepEqual(roles.items.map(item => item.state), ['ready', 'ready', 'ready', 'ready'])
+  assert.ok(roles.items.every(item => (item.work ?? []).length === 0))
+  assert.equal(Object.keys(rt.state.bots).length, botCount, 'roles are not permanent team Bots')
+
+  await call('engineering-project-register', { repo: repoB, select: false })
+  await call('engineering-project-select', { repo: repoB })
+  const stateB = await call('engineering-state', { owner: mainId })
+  assert.equal(stateB.value.roles.repo, repoB)
+  assert.equal(stateB.value.roles.main.sessionId, roles.main.sessionId, 'switching projects keeps the Main chat')
+  assert.deepEqual(stateB.value.tickets, [])
+
+  await call('engineering-project-select', { repo: repoA })
+  const back = await call('engineering-state', { owner: mainId })
+  assert.equal(back.value.roles.repo, repoA)
+  assert.equal(back.value.roles.main.sessionId, roles.main.sessionId)
+  assert.equal(back.value.roles.items.length, 4)
+  assert.equal(Object.keys(rt.state.bots).length, botCount)
+})
+
 test('api/bot serves pinned plain-text diffs for delivered tickets and batches in the active project', async t => {
   const { root, home, rt, call } = bootHost(t)
   await rt.bootstrap()
@@ -246,7 +289,20 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   let currentState = {
     activeRepo: '/repos/alpha',
     projects: [{ repo: '/repos/alpha', name: 'alpha' }, { repo: '/repos/beta', name: 'beta' }],
-    tickets: [{ id: 'doc-update', attempt: 1, status: 'delivered', stage: 'delivered', candidate: ticketSha, branch: 'engineering/doc-update' }],
+    roles: {
+      repo: '/repos/alpha', name: 'alpha',
+      main: { id: 'main-1', name: 'Chief', role: 'Chief of Staff', sessionId: 'session-main' },
+      items: [
+        { id: 'main', state: 'ready' },
+        { id: 'implementer', state: 'ready', work: [] },
+        { id: 'standards', state: 'working', work: [{ kind: 'ticket', id: 'doc-review', attempt: 1, stage: 'review', session: 'session-standards' }] },
+        { id: 'spec', state: 'working', work: [{ kind: 'ticket', id: 'doc-review', attempt: 1, stage: 'review', session: 'session-spec' }] },
+      ],
+    },
+    tickets: [
+      { id: 'doc-update', attempt: 1, status: 'delivered', stage: 'delivered', candidate: ticketSha, branch: 'engineering/doc-update' },
+      { id: 'doc-review', attempt: 1, status: 'running', stage: 'review', branch: 'engineering/doc-review' },
+    ],
     batches: [
       { id: 'spec-batch', status: 'delivered', stage: 'delivered', commit: batchSha, branch: 'engineering/spec-batch' },
       { id: 'spec-failed', status: 'delivered', stage: 'delivered', commit: 'c'.repeat(40), branch: 'engineering/spec-failed' },
@@ -256,7 +312,15 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
     folders: async () => ({ team: '/team', picker: null, folders: [] }),
     engineeringState: async () => currentState,
     engineeringRegister: async body => { calls.push(['register', { ...body }]); return currentState },
-    engineeringSelect: async body => { calls.push(['select', { ...body }]); currentState = { ...currentState, activeRepo: body.repo }; return currentState },
+    engineeringSelect: async body => {
+      calls.push(['select', { ...body }])
+      currentState = {
+        ...currentState, activeRepo: body.repo,
+        roles: { ...currentState.roles, repo: body.repo, name: 'beta',
+          items: currentState.roles.items.map(item => ({ ...item, state: 'ready', work: [] })) },
+      }
+      return currentState
+    },
     engineeringRemove: async body => { calls.push(['remove', { ...body }]); return currentState },
     engineeringMergeTicket: async body => {
       calls.push(['mergeTicket', { ...body }])
@@ -281,11 +345,32 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   await new Promise(resolve => setTimeout(resolve, 10))
   rerender()
 
+  const heading = collect(n => n.props?.className === 'bt-section-title' && flatten(n).join('') === 'Engineering roles')
+  assert.equal(heading.length, 1, 'roles heading')
+  const roleRows = collect(n => n.type === 'div' && n.props?.['data-role'] !== undefined)
+  assert.deepEqual(roleRows.map(row => row.props['data-role']), ['main', 'implementer', 'standards', 'spec'])
+  assert.deepEqual(roleRows.map(row => row.props['data-state']), ['ready', 'ready', 'working', 'working'])
+  assert.match(flatten(roleRows[0]).join(' '), /Chief/)
+  assert.match(flatten(roleRows[1]).join(' '), /Ready/)
+  assert.match(flatten(roleRows[2]).join(' '), /doc-review/)
+  assert.match(flatten(roleRows[2]).join(' '), /#1/)
+  assert.equal(roleRows[2].props['data-state'], 'working')
+  assert.match(flatten(roleRows[3]).join(' '), /doc-review/)
+  const rolesNote = collect(n => n.props?.className === 'bt-note' && flatten(n).join(' ').includes('not team Bots'))
+  assert.equal(rolesNote.length, 1, 'engineering Sessions are distinguished from team Bots')
+
   // Switch project via select
   const select = collect(n => n.type === 'select')[0]
   assert.ok(select, 'project selector')
   await select.props.onChange({ target: { value: '/repos/beta' } })
   assert.deepEqual(calls[0], ['select', { owner: 'main-1', repo: '/repos/beta' }])
+  await new Promise(resolve => setTimeout(resolve, 10))
+  rerender()
+  const projectLabel = collect(n => typeof n.props?.className === 'string' && n.props.className.includes('bt-eng-role-project'))[0]
+  assert.ok(projectLabel, 'role project label')
+  assert.equal(flatten(projectLabel).join(''), 'beta')
+  const switchedRoles = collect(n => n.type === 'div' && n.props?.['data-role'] !== undefined)
+  assert.deepEqual(switchedRoles.map(row => row.props['data-state']), ['ready', 'ready', 'ready', 'ready'])
 
   // Register new project via path input + Add button
   const input = collect(n => n.type === 'input')[0]

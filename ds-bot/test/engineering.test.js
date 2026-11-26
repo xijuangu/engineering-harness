@@ -179,6 +179,78 @@ test('engineering tools mount for Main Bot without static config and stay scoped
   assert.match(guidance, /When a milestone settles/)
 })
 
+test('engineering roles follow the formal Ticket stage and keep Main identity', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-roles-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const repoRaw = join(home, 'repo')
+  await mkdir(repoRaw)
+  await writeFile(join(repoRaw, 'README.md'), '# Fixture\n')
+  execFileSync('git', ['-C', repoRaw, 'init', '-q'])
+  execFileSync('git', ['-C', repoRaw, 'add', '.'])
+  execFileSync('git', ['-C', repoRaw, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'Fixture'])
+  const repo = await realpath(repoRaw)
+  const ticketDir = join(home, 'engineering', 'roles-ticket')
+  const batchDir = join(home, 'engineering', '.specs', 'roles-batch')
+  const writeTicket = attempts => writeFile(join(ticketDir, 'state.json'), JSON.stringify({
+    id: 'roles-ticket', owner: 'main', project: { repo }, base: { commit: 'base' }, spec: 'Spec', body: 'Ticket', attempts,
+  }))
+  const writeBatch = review => writeFile(join(batchDir, 'state.json'), JSON.stringify({
+    id: 'roles-batch', owner: 'main', project: { repo }, base: { repo, commit: 'base' }, branch: 'engineering/spec-roles-batch',
+    status: 'running', stage: 'review', tickets: [], integrated: {}, failures: {}, review,
+  }))
+  await mkdir(ticketDir, { recursive: true })
+  await mkdir(batchDir, { recursive: true })
+  await writeTicket([{ number: 1, runId: 'r1', status: 'running', stage: 'implementation', sessions: { implementer: 'session-impl' } }])
+  const runtime = {
+    ctx: { tools: { register() {}, guard() {} }, on() {}, effect() {}, workspaceRegistry: { async archiveSession() {} } },
+    config: { engineering: { repo } }, home, chatOwners: new Map([['main-chat', 'main']]), isMain: id => id === 'main',
+    botOf: () => ({ name: 'Chief', role: 'Chief of Staff' }), chatOf: () => 'main-chat', workDirOf: () => repo,
+    readOnly: () => 'Another Host owns this Bot home.', ownsHomeLock: () => false, load: async () => {}, refresh: async () => {}, warn() {},
+  }
+  install(runtime)
+
+  const first = await runtime.engineering.state('main')
+  assert.equal(first.roles.repo, repo)
+  assert.equal(first.roles.main.id, 'main')
+  assert.equal(first.roles.main.name, 'Chief')
+  assert.equal(first.roles.main.sessionId, 'main-chat')
+  assert.deepEqual(first.roles.items, [
+    { id: 'main', state: 'ready' },
+    { id: 'implementer', state: 'working', work: [
+      { kind: 'ticket', id: 'roles-ticket', attempt: 1, stage: 'implementation', session: 'session-impl' },
+    ] },
+    { id: 'standards', state: 'ready', work: [] },
+    { id: 'spec', state: 'ready', work: [] },
+  ])
+
+  await writeTicket([{ number: 1, runId: 'r1', status: 'running', stage: 'review', sessions: {
+    implementer: 'session-impl', standards: 'session-standards', spec: 'session-spec',
+  } }])
+  const review = await runtime.engineering.state('main')
+  assert.equal(review.roles.items[1].state, 'ready')
+  assert.deepEqual(review.roles.items[2].work, [
+    { kind: 'ticket', id: 'roles-ticket', attempt: 1, stage: 'review', session: 'session-standards' },
+  ])
+  assert.deepEqual(review.roles.items[3].work, [
+    { kind: 'ticket', id: 'roles-ticket', attempt: 1, stage: 'review', session: 'session-spec' },
+  ])
+
+  await writeBatch({ commit: 'integrated', sessions: { standards: 'batch-standards', spec: 'batch-spec' }, reviews: {} })
+  const batch = await runtime.engineering.state('main')
+  assert.deepEqual(batch.roles.items[2].work, [
+    { kind: 'ticket', id: 'roles-ticket', attempt: 1, stage: 'review', session: 'session-standards' },
+    { kind: 'batch', id: 'roles-batch', stage: 'review', session: 'batch-standards' },
+  ])
+  assert.deepEqual(batch.roles.items[3].work.map(work => work.kind), ['ticket', 'batch'])
+
+  await rm(batchDir, { recursive: true, force: true })
+  await writeTicket([{ number: 1, runId: 'r1', status: 'delivered', stage: 'delivered', candidate: 'candidate',
+    sessions: { implementer: 'session-impl', standards: 'session-standards', spec: 'session-spec' } }])
+  const settled = await runtime.engineering.state('main')
+  assert.deepEqual(settled.roles.items.map(item => item.state), ['ready', 'ready', 'ready', 'ready'])
+  assert.equal(settled.roles.main.sessionId, 'main-chat')
+})
+
 test('multi-project registry persists across restarts and follows Main working folder switches', async t => {
   const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-projects-'))
   t.after(() => rm(home, { recursive: true, force: true }))
