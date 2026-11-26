@@ -253,8 +253,12 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   const delivered = await probe('first delivery', 'deepseek-flash', /整理解析器的依赖工单/)
   assert.equal(delivered.ticket.candidate, format.candidate)
   assert.deepEqual(delivered.ticket.checks, { commands: 2, failedCommands: 1 })
-  assert.deepEqual(delivered.ticket.skills.map(({ role, name, result }) => [role, name, result]), [['implementer', 'tdd', 'loaded']])
-  assert.equal(delivered.ticket.skills[0].session, format.sessions.implementer)
+  assert.deepEqual(delivered.ticket.skills.map(({ role, name, result }) => [role, name, result]), [
+    ['implementer', 'tdd', 'loaded'],
+    ['standards', 'code-review', 'loaded'],
+    ['spec', 'code-review', 'loaded'],
+  ])
+  for (const load of delivered.ticket.skills) assert.equal(load.session, format.sessions[load.role])
   assert.equal((await chat()).items.filter(item => item.kind === 'bot' && item.text.startsWith(receipt)).length, 1)
   assert.equal(git(repo, 'rev-parse', format.branch), format.candidate)
   console.log('PASS continuity kept decisions and accepted a background Ticket receipt across Checkpoint and Handoff')
@@ -324,8 +328,12 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
     && call.last.includes(downstreamHoldNote) && call.last.includes('Previous attempt to address'))
   assert.equal(reworkCall?.model, retry.route.model)
   assert.deepEqual(retry.checks, { commands: 2, failedCommands: 1 })
-  assert.deepEqual(retry.skills.map(({ role, name, result }) => [role, name, result]), [['implementer', 'tdd', 'loaded']])
-  assert.equal(retry.skills[0].session, retry.sessions.implementer)
+  assert.deepEqual(retry.skills.map(({ role, name, result }) => [role, name, result]), [
+    ['implementer', 'tdd', 'loaded'],
+    ['standards', 'code-review', 'loaded'],
+    ['spec', 'code-review', 'loaded'],
+  ])
+  for (const load of retry.skills) assert.equal(load.session, retry.sessions[load.role])
   assert.equal(final.batch.commit, batch.review.commit)
   assert.equal(final.ticket.candidate, format.candidate)
   assert.equal(git(repo, 'rev-parse', batch.branch), batch.review.commit)
