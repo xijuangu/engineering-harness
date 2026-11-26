@@ -548,7 +548,8 @@ test('a task that cannot be archived cancels the turn and keeps its tool guard c
   }
   const run = sessionRunner({ ctx, resolveAgent: async () => agent, selectSessionModel: async () => {} })
   await assert.rejects(run({ title: 'Case', cwd: '/ticket', route: {}, prompt: 'Perform the case',
-    tools: [{ name: 'ticket_file' }], record: async id => { recorded = id }, signal: new AbortController().signal }), /archive failed/)
+    tools: [{ name: 'ticket_file' }], record: async id => { recorded = id },
+    signal: new AbortController().signal, budgetMs: 1 }), /archive failed/)
   assert.equal(cancelled, recorded)
   assert.match(guard?.({ name: 'ticket_file' }) ?? '', /unavailable/)
   assert.match(guard?.({ name: 'bash' }) ?? '', /unavailable/)
@@ -699,12 +700,12 @@ test('verification evidence records subprocess exits, tool failures, and still-r
     ['npm test', 'ok', 0],
     ['npm test -- broken', 'failed', 1],
     ['missing-tool', 'error', undefined],
-    ['npm run build', 'running', undefined],
+    ['npm run build', 'unknown', undefined],
   ])
   assert.match(impl.verification, /\$ npm test \[status: ok\]/)
   assert.match(impl.verification, /\$ npm test -- broken \[status: failed \(exit 1\)\]/)
   assert.match(impl.verification, /\$ missing-tool \[status: error\]/)
-  assert.match(impl.verification, /\$ npm run build \[status: running\]/)
+  assert.match(impl.verification, /\$ npm run build \[status: unknown \(background job job-1\)\]/)
 
   const prompts = []
   await reviewPair(async options => {
@@ -719,7 +720,7 @@ test('verification evidence records subprocess exits, tool failures, and still-r
   for (const prompt of prompts) {
     assert.match(prompt, /Candidate cand456/)
     assert.match(prompt, /\[status: failed \(exit 1\)\]/)
-    assert.match(prompt, /\[status: running\]/)
+    assert.match(prompt, /\[status: unknown \(background job job-1\)\]/)
   }
 })
 

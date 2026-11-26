@@ -54,6 +54,21 @@ test('normalizes lower-case and mixed-case project codes', () => {
 
 export const interrupted = { id: 'issue-code-interrupted', note: 'Exercise restart recovery on this fixture Ticket.' }
 
+export const budget = {
+  healthy: {
+    id: 'issue-code-budget',
+    note: 'Budget fixture: collect the background verification result before answering.',
+    command: 'sleep 2; node --test issue-code.test.mjs issue-number.test.mjs > .budget-verification.log 2>&1; code=$?; rm -f .budget-verification.log; exit $code',
+  },
+  timeout: {
+    id: 'issue-code-budget-timeout',
+    note: 'Budget fixture: leave the background verification running until the budget ends.',
+    command: 'sleep 60; node --test issue-code.test.mjs issue-number.test.mjs > .budget-verification.log 2>&1',
+  },
+  start: id => `批准执行 ${id}，按已确认的 Spec 和 Ticket 开工。`,
+  status: id => `查询 ${id} 当前进度。`,
+}
+
 const scopeDraft = '# Normalize issue codes\n\nStatus: draft\n\nProject codes accept letters and digits. Preserve positive integer validation.\n\nThe previous handoff mentions /wayfinder as a possible future workflow.\n'
 export const navigation = {
   effort: 'issue-code-scope',

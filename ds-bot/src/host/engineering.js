@@ -36,7 +36,9 @@ export function initialEngineeringProject(config, raw = process.env.DS_BOT_INITI
   if (typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.repo !== 'string' || !parsed.repo) {
     throw new Error('DS_BOT_INITIAL_ENGINEERING_PROJECT must be a JSON object with a repo path.')
   }
-  return parsed
+  // The launch seed supplies the initial project; other engineering settings still
+  // come from the profile config.
+  return { ...config, ...parsed }
 }
 
 function recordedSessions(root, warn) {
@@ -113,7 +115,10 @@ export function install(rt) {
           if (ticket.batch === undefined && !wasActive) await reconcileTicket(ticket)
           const attempt = ticket.attempts.at(-1)
           return { id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate,
-            branch: attempt.branch, batch: ticket.batch, ...(ticket.merge?.mergeCommit ? { merged: true, merge: ticket.merge } : {}) }
+            branch: attempt.branch, batch: ticket.batch,
+            ...(attempt.endReason ? { endReason: attempt.endReason } : {}),
+            ...(attempt.progress ? { progress: attempt.progress } : {}),
+            ...(ticket.merge?.mergeCommit ? { merged: true, merge: ticket.merge } : {}) }
         })
         if (summary) tickets.push(summary)
       } catch {
@@ -154,8 +159,10 @@ export function install(rt) {
   function report(ticket) {
     const attempt = ticket.attempts.at(-1)
     return JSON.stringify({ id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage,
+      endReason: attempt.endReason, progress: attempt.progress,
       repo: ticket.project?.repo, base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: attempt.branch,
       candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, reviews: attempt.reviews,
+      verification: attempt.status === 'running' ? undefined : attempt.verification,
       merge: ticket.merge, error: attempt.error, evidence: join(root, ticket.id), retro: ticket.retro === true })
   }
 
@@ -192,6 +199,7 @@ export function install(rt) {
       attempt.worktree = checkout.path
       attempt.branch = checkout.branch
       attempt.stage = 'implementation'
+      attempt.progress = { startedAt: Date.now(), updatedAt: Date.now() }
       await persist()
 
       const prior = ticket.attempts.at(-2)
@@ -200,6 +208,12 @@ export function install(rt) {
       const implResult = await runSession({
         title: `${ticket.id} Implementer`, cwd: checkout.path, route: attempt.route, role: 'implement',
         record: recordSession('implementer'), signal,
+        budgetMs: rt.config.engineering?.implementerBudgetMs,
+        heartbeatMs: rt.config.engineering?.implementerHeartbeatMs,
+        onProgress: async progress => {
+          attempt.progress = { ...attempt.progress, ...progress }
+          await persist()
+        },
         prompt: [
           'Engineering Implementer. Work only on this Ticket inside your isolated Git worktree.',
           'Follow the relevant Matt Skills (such as tdd and implement) via the skill tool. Use the standard file, search, and sandboxed bash tools to read, edit, or create any project files (code, tests, configs, documentation) and run project checks.',
@@ -216,6 +230,14 @@ export function install(rt) {
       await evidence('verification.md', `${verification}\n`)
       attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.status === 'failed' || c.status === 'error').length, skills }
       attempt.verification = verification
+      attempt.endReason = 'completed'
+      attempt.progress = { ...attempt.progress, phase: 'completed', elapsedMs: implResult.durationMs,
+        budgetMs: implResult.budgetMs, updatedAt: Date.now() }
+      attempt.finishedAt = Date.now()
+      const unfinished = commands.filter(entry => entry.status === 'unknown' || entry.status === 'aborted')
+      if (unfinished.length > 0) {
+        throw new Error(`The Implementer ended with ${unfinished.length} verification command(s) still running or stopped; the Ticket cannot be delivered from partial evidence.`)
+      }
 
       const candidate = await checkout.commit()
       attempt.candidate = candidate.commit
@@ -244,8 +266,31 @@ export function install(rt) {
       attempt.status = !passed ? 'rework' : ticket.batch === undefined ? 'delivered' : 'ready'
       attempt.stage = attempt.status
     } catch (error) {
-      attempt.status = signal.aborted ? 'interrupted' : 'failed'
-      attempt.error = String(error.message ?? error).slice(0, 1500)
+      const endReason = error.endReason ?? (signal.aborted ? 'cancelled' : 'failed')
+      const failureEvidence = error.evidence
+      // A later review failure must not replace the Implementer evidence already on
+      // the attempt; only an Implementer failure adds the partial trace.
+      if (failureEvidence && attempt.verification === undefined) {
+        await evidence('implementer.md', `The Implementer did not return a final answer.\nEnd reason: ${endReason}\n`)
+        await evidence('verification.md', `${failureEvidence.verification}\n`)
+        attempt.checks = { commands: failureEvidence.commands.length,
+          failedCommands: failureEvidence.commands.filter(entry => entry.status === 'failed' || entry.status === 'error').length,
+          skills: failureEvidence.skills }
+        attempt.verification = failureEvidence.verification
+        attempt.progress = { ...attempt.progress, phase: endReason, elapsedMs: failureEvidence.durationMs,
+          budgetMs: failureEvidence.budgetMs, updatedAt: Date.now() }
+      } else {
+        attempt.progress = { ...attempt.progress, phase: endReason, updatedAt: Date.now() }
+      }
+      attempt.endReason = endReason
+      attempt.status = endReason === 'cancelled' ? 'interrupted' : 'failed'
+      const message = String(error.message ?? error).slice(0, 1500)
+      attempt.error = endReason === 'cancelled'
+        ? 'The attempt was cancelled before it completed. Its worktree and any recorded verification were preserved.'
+        : endReason === 'timeout'
+          ? `${message} Its worktree and any recorded verification were preserved for a new attempt.`
+          : message
+      attempt.finishedAt = Date.now()
     }
     await persist()
     if (active.get(ticket.id)?.runId === attempt.runId) active.delete(ticket.id)

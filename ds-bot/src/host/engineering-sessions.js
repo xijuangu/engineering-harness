@@ -8,6 +8,10 @@ const CLOSED_TOOLS = new Set()
 const UNAVAILABLE = 'This tool is unavailable in the engineering task Session.'
 const IMPLEMENTER_TOOLS = ['read', 'write', 'edit', 'str_replace_editor', 'apply_patch', 'glob', 'grep', 'bash', 'job_output', 'job_kill', 'job_list', 'todo_write', 'skill']
 const REVIEWER_TOOLS = ['read', 'glob', 'grep', 'skill']
+const DEFAULT_IMPLEMENTER_BUDGET_MS = 1_800_000
+const DEFAULT_REVIEW_BUDGET_MS = 300_000
+const DEFAULT_HEARTBEAT_MS = 30_000
+const MIN_HEARTBEAT_MS = 50
 
 const SMELL_BASELINE = [
   'Code-smell baseline (Fowler, judgement calls only; skip anything tooling enforces; repository standards override this baseline):',
@@ -32,7 +36,10 @@ function parseArguments(raw) {
 }
 
 const EXIT_CODE = /\[exit code: (\d+)\]$/
-const STILL_RUNNING = /\[still running after \d+ms; moved to background job [^\]]+\]$/
+const MOVED_TO_BACKGROUND = /\[still running after \d+ms; moved to background job ([^\]]+)\]$/
+const STARTED_BACKGROUND = /^started background job (\S+)$/
+const JOB_STATUS = /\[status: (completed|failed|killed|running)(?:, ([^\]]+))?\]$/
+const JOB_EXIT = /exit code: (\d+)/
 const STOPPED = /\[(?:timed out after \d+ms|killed by signal: [^\]]+|stopped: [^\]]+)\]$/
 
 // The bash tool reports a subprocess exit as a public marker; a non-zero exit is a
@@ -40,29 +47,84 @@ const STOPPED = /\[(?:timed out after \d+ms|killed by signal: [^\]]+|stopped: [^
 function commandOutcome(output, isError) {
   if (isError) return { status: 'error' }
   const tail = String(output ?? '').trimEnd()
-  if (STILL_RUNNING.test(tail)) return { status: 'running' }
+  const started = STARTED_BACKGROUND.exec(tail)
+  if (started) return { status: 'running', jobId: started[1] }
+  const moved = MOVED_TO_BACKGROUND.exec(tail)
+  if (moved) return { status: 'running', jobId: moved[1] }
   const exit = EXIT_CODE.exec(tail)
   if (exit) {
     const exitCode = Number(exit[1])
     return exitCode === 0 ? { status: 'ok', exitCode } : { status: 'failed', exitCode }
   }
-  if (STOPPED.test(tail)) return { status: 'failed' }
+  if (STOPPED.test(tail)) return { status: 'aborted' }
   return { status: 'ok' }
 }
 
-function formatVerificationTrace(commands, skills) {
+// A background job settles with the job runtime's public status line. Its terminal
+// result is only known when the Implementer reads it back.
+function jobOutcome(output) {
+  const tail = String(output ?? '').trimEnd()
+  const match = JOB_STATUS.exec(tail)
+  if (!match) return undefined
+  if (match[1] === 'completed') {
+    const exit = JOB_EXIT.exec(match[2] ?? '')
+    if (!exit) return { status: 'ok' }
+    const exitCode = Number(exit[1])
+    return exitCode === 0 ? { status: 'ok', exitCode } : { status: 'failed', exitCode }
+  }
+  if (match[1] === 'killed') return { status: 'aborted' }
+  if (match[1] === 'failed') return { status: 'error' }
+  return { status: 'running' }
+}
+
+function verificationChecks(commands, skills) {
+  return {
+    commands: commands.length,
+    failedCommands: commands.filter(entry => entry.status === 'failed' || entry.status === 'error').length,
+    skills: [...skills],
+  }
+}
+
+// A command still running when the Session ends has no observed result. A cancelled
+// Session stops it, so that one is aborted; anything else is unknown, never passed.
+function finalizeCommands(commands, endReason) {
+  const counts = { ok: 0, failed: 0, aborted: 0, unknown: 0 }
+  for (const entry of commands) {
+    if (entry.status === 'running') entry.status = endReason === 'cancelled' ? 'aborted' : 'unknown'
+    if (entry.status === 'ok') counts.ok += 1
+    else if (entry.status === 'failed' || entry.status === 'error') counts.failed += 1
+    else if (entry.status === 'aborted') counts.aborted += 1
+    else counts.unknown += 1
+  }
+  return counts
+}
+
+function formatVerificationTrace(commands, skills, counts) {
   const lines = []
   if (skills.length > 0) lines.push(`Loaded Skills: ${skills.join(', ')}`)
   if (commands.length === 0) {
     lines.push('No shell verification commands were executed in the Implementer session.')
   } else {
+    lines.push(`Verification evidence: ${counts.ok} completed, ${counts.failed} failed, ${counts.aborted} aborted, ${counts.unknown} unknown`)
     for (const entry of commands) {
       const detail = entry.status === 'failed' && entry.exitCode !== undefined ? ` (exit ${entry.exitCode})` : ''
-      lines.push(`$ ${entry.command} [status: ${entry.status}${detail}]`)
+      const job = entry.jobId ? ` (background job ${entry.jobId})` : ''
+      lines.push(`$ ${entry.command} [status: ${entry.status}${detail}${job}]`)
       if (entry.output) lines.push(entry.output)
+      if (entry.status === 'unknown') lines.push('Its result was not collected before the attempt ended.')
     }
   }
   return lines.join('\n\n').slice(0, 12_000)
+}
+
+function positive(value, fallback) {
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback
+}
+
+function sessionFailure(message, endReason, cause) {
+  const error = cause ? new Error(message, { cause }) : new Error(message)
+  error.endReason = endReason
+  return error
 }
 
 export function reviewResult(text) {
@@ -123,7 +185,8 @@ export function sessionRunner(rt, recorded = new Set()) {
       ...(options.toolChoice?.type === 'tool' && !allowed.has(options.toolChoice.name) ? { toolChoice: undefined } : {}) })
   })
 
-  return async function run({ cwd, title, route, prompt, role = 'implement', tools = [], allowedTools, skill, record, signal }) {
+  return async function run({ cwd, title, route, prompt, role = 'implement', tools = [], allowedTools, skill, record, signal,
+    budgetMs, heartbeatMs, onProgress }) {
     signal.throwIfAborted()
     const requested = `${TASK_SESSION_PREFIX}${randomUUID()}`
     await record(requested)
@@ -134,6 +197,10 @@ export function sessionRunner(rt, recorded = new Set()) {
     let answer = ''
     const commands = []
     const skills = []
+    const startedAt = Date.now()
+    let lastEventAt = startedAt
+    const budget = positive(budgetMs, role === 'implement' ? DEFAULT_IMPLEMENTER_BUDGET_MS : DEFAULT_REVIEW_BUDGET_MS)
+    const heartbeat = Math.max(MIN_HEARTBEAT_MS, Math.min(positive(heartbeatMs, DEFAULT_HEARTBEAT_MS), budget))
     let failure
     try {
       if (sessionId !== requested) {
@@ -183,28 +250,48 @@ export function sessionRunner(rt, recorded = new Set()) {
 
       let reason
       const pendingCalls = new Map()
+      const jobs = new Map()
+      const rawTextOf = event => {
+        const content = event.data?.message?.content ?? event.data?.content
+        return typeof content === 'string' ? content : textOf(content)
+      }
       stopObserving = ctx.on('session/event', (session, event) => {
         if (session.id !== sessionId) return
+        lastEventAt = Date.now()
         if (event.type === 'turn/end') {
           reason = event.data?.reason
         } else if (event.type === 'tool/call') {
           const callId = event.data?.callId
           const name = String(event.data?.name ?? '')
           const args = parseArguments(event.data?.arguments)
-          if (callId) pendingCalls.set(callId, { name, args })
+          const call = { name, args }
+          if (name === 'bash' || name === 'pwsh') {
+            const command = typeof args.command === 'string' ? args.command : JSON.stringify(args)
+            call.entry = { command: command.slice(0, 500), status: 'running', startedAt: Date.now() }
+            commands.push(call.entry)
+          }
+          if (callId) pendingCalls.set(callId, call)
           if (name === 'skill' && typeof args.name === 'string' && !skills.includes(args.name)) skills.push(args.name)
         } else if (event.type === 'tool/result') {
           const callId = event.data?.callId ?? event.data?.message?.toolCallId
           const call = callId ? pendingCalls.get(callId) : undefined
           if (!call) return
           pendingCalls.delete(callId)
-          if (call.name === 'bash' || call.name === 'pwsh') {
-            const rawContent = event.data?.message?.content ?? event.data?.content
-            const rawText = typeof rawContent === 'string' ? rawContent : textOf(rawContent)
+          const rawText = rawTextOf(event)
+          if (call.entry) {
             const isError = Boolean(event.data?.message?.isError ?? event.data?.isError ?? event.data?.error !== undefined)
-            const command = typeof call.args.command === 'string' ? call.args.command : JSON.stringify(call.args)
-            const outcome = commandOutcome(rawText, isError)
-            commands.push({ command: command.slice(0, 500), ...outcome, output: rawText.slice(-1500) })
+            Object.assign(call.entry, commandOutcome(rawText, isError))
+            call.entry.output = rawText.slice(-1500)
+            if (call.entry.jobId) jobs.set(call.entry.jobId, call.entry)
+          } else if ((call.name === 'job_output' || call.name === 'job_kill') && typeof call.args.job_id === 'string') {
+            const entry = jobs.get(call.args.job_id)
+            if (!entry) return
+            const outcome = jobOutcome(rawText)
+            if (outcome) Object.assign(entry, outcome)
+            else if (call.name === 'job_kill' && rawText.trim().startsWith('requested cancellation of job')) entry.status = 'aborted'
+            const body = rawText.replace(JOB_STATUS, '').trimEnd()
+            if (body) entry.output = `${entry.output ? `${entry.output}\n` : ''}${body}`.slice(-1500)
+            if (entry.status !== 'running') entry.finishedAt = Date.now()
           }
         }
       })
@@ -212,14 +299,40 @@ export function sessionRunner(rt, recorded = new Set()) {
       allowedBySession.set(sessionId, allowed)
       await ctx.sessionController.prompt({ requestId: randomUUID(), sessionId, mode: 'queue',
         content: [{ type: 'text', text: prompt }] }, signal)
-      const result = await ctx.sessionController.wait({ sessionId, timeoutMs: 300_000, maxMessages: 48 }, signal)
+      let result
+      let runOutcome = 'timeout'
+      for (;;) {
+        signal.throwIfAborted()
+        const remaining = budget - (Date.now() - startedAt)
+        if (remaining <= 0) break
+        result = await ctx.sessionController.wait({ sessionId, timeoutMs: Math.min(heartbeat, remaining), maxMessages: 48 }, signal)
+        if (result.reason !== 'timeout') {
+          runOutcome = 'completed'
+          break
+        }
+        await onProgress?.({ phase: 'running', budgetMs: budget, elapsedMs: Date.now() - startedAt,
+          updatedAt: Date.now(), lastEventAt, ...verificationChecks(commands, skills) })
+      }
+      if (runOutcome === 'timeout') {
+        throw sessionFailure(`${title} reached its ${budget}ms run budget before completing.`, 'timeout')
+      }
       if (result.reason !== 'idle' || reason?.kind !== 'completed') {
-        throw new Error(`${title} did not complete (${reason?.kind ?? result.reason}).`)
+        throw sessionFailure(`${title} did not complete (${reason?.kind ?? result.reason}).`, 'failed')
       }
       await ctx.sessions?.flush?.(agent.session)
-      answer = result.output.records.map(entry => textOf(entry.event?.data?.message?.content)).find(Boolean) ?? ''
+      answer = (result.output?.records ?? []).map(entry => textOf(entry.event?.data?.message?.content)).find(Boolean) ?? ''
     } catch (error) {
       failure = error
+    }
+    const endReason = failure ? (failure.endReason ?? (signal.aborted ? 'cancelled' : 'failed')) : 'completed'
+    const counts = finalizeCommands(commands, endReason)
+    const verification = formatVerificationTrace(commands, skills, counts)
+    if (failure) {
+      if (!failure.endReason) {
+        failure = sessionFailure(endReason === 'cancelled' ? 'The attempt was cancelled before it completed.' : failure.message,
+          endReason, failure)
+      }
+      failure.evidence = { commands, skills, verification, durationMs: Date.now() - startedAt, budgetMs: budget }
     }
     // A failed archive leaves a live Session, so revoke tools before attempting it.
     allowedBySession.delete(sessionId)
@@ -228,11 +341,16 @@ export function sessionRunner(rt, recorded = new Set()) {
       await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true })
     } catch (error) {
       await ctx.sessionController.cancel({ sessionId }).catch(() => {})
-      if (failure) throw new AggregateError([failure, error], `${failure.message} Archiving also failed: ${error.message}`)
+      if (failure) {
+        const aggregate = new AggregateError([failure, error], `${failure.message} Archiving also failed: ${error.message}`)
+        aggregate.endReason = failure.endReason
+        aggregate.evidence = failure.evidence
+        throw aggregate
+      }
       throw error
     }
     for (const dispose of disposers.reverse()) dispose?.()
     if (failure) throw failure
-    return { text: answer, commands, skills, verification: formatVerificationTrace(commands, skills) }
+    return { text: answer, commands, skills, verification, endReason, durationMs: Date.now() - startedAt, budgetMs: budget }
   }
 }

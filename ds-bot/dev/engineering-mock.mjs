@@ -1,4 +1,4 @@
-import { afterTests, dialogue, example, firstSource, fixedSource, interrupted, navigation, navigationSkills, noStandardsCase, projectNavigation } from './engineering-fixture.mjs'
+import { afterTests, budget, dialogue, example, firstSource, fixedSource, interrupted, navigation, navigationSkills, noStandardsCase, projectNavigation } from './engineering-fixture.mjs'
 import { batchCommands, specReply } from './engineering-spec-fixture.mjs'
 import { continuity, continuityReply } from './engineering-continuity.mjs'
 
@@ -11,6 +11,7 @@ const navigationMessages = [navigation.ask, navigation.correct, navigation.confi
 const projectMessages = [projectNavigation.ask, projectNavigation.confirm]
 const mainMessages = [...navigationMessages, ...projectMessages, noStandardsStart, ...Object.values(batchCommands),
   ...Object.values(continuity.messages),
+  budget.start(budget.healthy.id), budget.start(budget.timeout.id), budget.status(budget.healthy.id), budget.status(budget.timeout.id),
   ...Object.values(dialogue).flatMap(message => [message, message.replace(example.id, interrupted.id)])]
 
 export function engineeringReply(messages, tools, system) {
@@ -99,6 +100,7 @@ export function engineeringReply(messages, tools, system) {
     if ([...tools].some(name => ['ticket_file', 'ticket_test', 'subagent', 'workflow', 'ralph'].includes(name))) {
       return say('Unexpected delegation or PoC tool exposed to Implementer.')
     }
+    const budgetFixture = [budget.healthy, budget.timeout].find(fixture => request.includes(fixture.note))
     if (!previousTool) {
       const response = use('skill', { name: 'tdd' })
       if (request.includes(interrupted.note) && !request.includes('Previous attempt to address')) response.delay = 12000
@@ -129,14 +131,26 @@ export function engineeringReply(messages, tools, system) {
       return use('bash', { description: 'Verify failing TDD red test case', command: 'node --test issue-code.test.mjs issue-number.test.mjs' })
     }
     if (previousTool.name === 'bash' && /ERR_ASSERTION|AssertionError|fail 1/.test(response)) {
-      const implementation = request.includes('Previous attempt to address') || request.includes(continuity.formatNote) ? fixedSource : firstSource
+      const implementation = budgetFixture || request.includes('Previous attempt to address') || request.includes(continuity.formatNote)
+        ? fixedSource : firstSource
       return use('write', { file_path: example.source, content: implementation })
     }
     if (previousTool.name === 'write' && previousTool.input.file_path === example.source) {
       return use('write', { file_path: example.docFile, content: example.docContent })
     }
     if (previousTool.name === 'write' && previousTool.input.file_path === example.docFile) {
+      if (budgetFixture) {
+        return use('bash', { description: 'Run the verification in the background', command: budgetFixture.command, run_in_background: true })
+      }
       return use('bash', { description: 'Verify implementation and companion tests pass', command: 'node --test issue-code.test.mjs issue-number.test.mjs' })
+    }
+    if (budgetFixture && previousTool.name === 'bash') {
+      const job = /started background job (\S+)/.exec(response)?.[1] ?? /moved to background job (\S+)/.exec(response)?.[1]
+      if (job) return use('job_output', { job_id: job, wait: true })
+    }
+    if (budgetFixture && previousTool.name === 'job_output') {
+      if (/\[status: running/.test(response)) return use('job_output', { job_id: previousTool.input.job_id, wait: true })
+      return say('The background verification settled. The Host can verify the candidate.')
     }
     return say('The public tests are green. The Host can verify the candidate.')
   }
@@ -179,6 +193,12 @@ export function engineeringReply(messages, tools, system) {
     return use('engineering_ticket', { action: 'start', id, spec: example.spec, ticket })
   }
   if (request.includes(dialogue.status.replace(example.id, id))) return use('engineering_ticket', { action: 'status', id })
+  for (const fixture of [budget.healthy, budget.timeout]) {
+    if (request.includes(budget.start(fixture.id))) {
+      return use('engineering_ticket', { action: 'start', id: fixture.id, spec: example.spec, ticket: `${example.ticket}\n\n${fixture.note}` })
+    }
+    if (request.includes(budget.status(fixture.id))) return use('engineering_ticket', { action: 'status', id: fixture.id })
+  }
   if (request.includes(noStandardsStart)) {
     return use('engineering_ticket', { action: 'start', id: noStandardsCase.id, spec: noStandardsCase.spec, ticket: noStandardsCase.ticket })
   }
