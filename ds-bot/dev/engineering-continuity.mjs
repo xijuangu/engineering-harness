@@ -253,10 +253,10 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   const delivered = await probe('first delivery', 'deepseek-flash', /整理解析器的依赖工单/)
   assert.equal(delivered.ticket.candidate, format.candidate)
   assert.deepEqual(delivered.ticket.checks, { commands: 2, failedCommands: 1 })
-  assert.deepEqual(delivered.ticket.skills.map(({ role, name, result }) => [role, name, result]), [
+  assert.deepEqual(delivered.ticket.skills.map(({ role, name, result }) => [role, name, result]).sort(), [
     ['implementer', 'tdd', 'loaded'],
-    ['standards', 'code-review', 'loaded'],
     ['spec', 'code-review', 'loaded'],
+    ['standards', 'code-review', 'loaded'],
   ])
   for (const load of delivered.ticket.skills) assert.equal(load.session, format.sessions[load.role])
   assert.equal((await chat()).items.filter(item => item.kind === 'bot' && item.text.startsWith(receipt)).length, 1)
