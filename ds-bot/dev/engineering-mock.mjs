@@ -1,4 +1,4 @@
-import { afterTests, budget, dialogue, example, firstSource, fixedSource, interrupted, navigation, navigationSkills, noStandardsCase, projectNavigation } from './engineering-fixture.mjs'
+import { adopted, afterTests, budget, dialogue, example, firstSource, fixedSource, interrupted, navigation, navigationSkills, noStandardsCase, projectNavigation, recovered } from './engineering-fixture.mjs'
 import { batchCommands, specReply } from './engineering-spec-fixture.mjs'
 import { continuity, continuityReply } from './engineering-continuity.mjs'
 
@@ -12,7 +12,8 @@ const projectMessages = [projectNavigation.ask, projectNavigation.confirm]
 const mainMessages = [...navigationMessages, ...projectMessages, noStandardsStart, ...Object.values(batchCommands),
   ...Object.values(continuity.messages),
   budget.start(budget.healthy.id), budget.start(budget.timeout.id), budget.status(budget.healthy.id), budget.status(budget.timeout.id),
-  ...Object.values(dialogue).flatMap(message => [message, message.replace(example.id, interrupted.id)])]
+  ...Object.values(dialogue).flatMap(message => [message, message.replace(example.id, interrupted.id),
+    message.replace(example.id, recovered.id), message.replace(example.id, adopted.id)])]
 
 export function engineeringReply(messages, tools, system) {
   const last = messages.at(-1)
@@ -100,6 +101,12 @@ export function engineeringReply(messages, tools, system) {
     if ([...tools].some(name => ['ticket_file', 'ticket_test', 'subagent', 'workflow', 'ralph'].includes(name))) {
       return say('Unexpected delegation or PoC tool exposed to Implementer.')
     }
+    if (request.includes(recovered.note) && !request.includes('Continuing attempt')) {
+      if (!previousTool) return use('skill', { name: 'tdd' })
+      if (previousTool.name === 'skill') return use('write', { file_path: recovered.retainedFile, content: recovered.retainedContent })
+      return Object.assign(say('Still working on the retained Ticket.'), { delay: 30_000 })
+    }
+    if (request.includes(adopted.note)) return say('The Implementer stopped before committing.')
     const budgetFixture = [budget.healthy, budget.timeout].find(fixture => request.includes(fixture.note))
     if (!previousTool) {
       const response = use('skill', { name: 'tdd' })
@@ -131,7 +138,8 @@ export function engineeringReply(messages, tools, system) {
       return use('bash', { description: 'Verify failing TDD red test case', command: 'node --test issue-code.test.mjs issue-number.test.mjs' })
     }
     if (previousTool.name === 'bash' && /ERR_ASSERTION|AssertionError|fail 1/.test(response)) {
-      const implementation = budgetFixture || request.includes('Previous attempt to address') || request.includes(continuity.formatNote)
+      const implementation = budgetFixture || request.includes('Previous attempt to address')
+        || request.includes(continuity.formatNote) || request.includes('Continuing attempt')
         ? fixedSource : firstSource
       return use('write', { file_path: example.source, content: implementation })
     }
@@ -155,14 +163,40 @@ export function engineeringReply(messages, tools, system) {
     return say('The public tests are green. The Host can verify the candidate.')
   }
 
+  if (request.startsWith('Engineering Verifier.')) {
+    const allowedVerifier = new Set(['read', 'glob', 'grep', 'bash', 'job_output', 'job_kill', 'job_list', 'skill'])
+    if ([...tools].some(name => !allowedVerifier.has(name))) return say('The verifier has an unexpected capability.')
+    if (!previousTool) return use('bash', { description: 'Run the project verification', command: 'node --test issue-code.test.mjs issue-number.test.mjs' })
+    if (result.is_error) return say(`The verifier command failed. ${response.slice(0, 350)}`)
+    return say('The project checks pass.')
+  }
+
   const reviewer = /^Engineering (standards|spec) Reviewer\./.exec(request)?.[1]
   if (reviewer) {
     const allowedReviewer = new Set(['read', 'glob', 'grep', 'skill'])
     if ([...tools].some(name => !allowedReviewer.has(name))) return say('The reviewer has an unexpected capability.')
-    if (!previousTool) return use('skill', { name: 'code-review' })
-    if (result.is_error || !response.includes('Two-axis review')) return say(`The pinned code-review skill was not loaded. ${response.slice(0, 350)}`)
+    const recoveredReview = request.includes(recovered.marker)
+    const adoptedReview = request.includes(adopted.marker)
+    const reviewFile = recoveredReview ? recovered.retainedFile : adoptedReview ? adopted.file : undefined
+    const gate = recoveredReview ? `${recovered.id}-review` : adoptedReview ? `${adopted.id}-review` : undefined
+    if (!previousTool) {
+      const load = use('skill', { name: 'code-review' })
+      return gate ? Object.assign(load, { gate }) : load
+    }
+    if (previousTool.name === 'skill' && (result.is_error || !response.includes('Two-axis review'))) {
+      return say(`The pinned code-review skill was not loaded. ${response.slice(0, 350)}`)
+    }
     if (reviewer === 'standards' && !request.includes('Code-smell baseline')) {
       return say('The standards reviewer missed the code-smell baseline.')
+    }
+    if (reviewFile) {
+      if (previousTool.name === 'skill') return use('read', { file_path: reviewFile })
+      if (previousTool.name === 'read') {
+        const marker = recoveredReview ? recovered.marker : adopted.marker
+        return response.includes(marker)
+          ? say(JSON.stringify({ verdict: 'pass', findings: [] }))
+          : say(JSON.stringify({ verdict: 'rework', findings: [`The reviewer could not read ${reviewFile} from the pinned candidate.`] }))
+      }
     }
     if (reviewer === 'standards' && /^\+\s+let prefix/m.test(request)) {
       return say(JSON.stringify({
@@ -187,12 +221,24 @@ export function engineeringReply(messages, tools, system) {
     if (result.is_error) return say(`Engineering request failed: ${response}`)
     return say(`Engineering ticket receipt: ${response}`)
   }
-  const id = request.includes(interrupted.id) ? interrupted.id : example.id
+  const id = request.includes(interrupted.id) ? interrupted.id
+    : request.includes(recovered.id) ? recovered.id
+      : request.includes(adopted.id) ? adopted.id : example.id
   if (request.includes(dialogue.start.replace(example.id, id))) {
-    const ticket = id === interrupted.id ? `${example.ticket}\n\n${interrupted.note}` : example.ticket
+    const note = id === interrupted.id ? interrupted.note
+      : id === recovered.id ? recovered.note
+        : id === adopted.id ? adopted.note : undefined
+    const ticket = note === undefined ? example.ticket : `${example.ticket}\n\n${note}`
     return use('engineering_ticket', { action: 'start', id, spec: example.spec, ticket })
   }
   if (request.includes(dialogue.status.replace(example.id, id))) return use('engineering_ticket', { action: 'status', id })
+  if (request.includes(dialogue.resume)) {
+    return use('engineering_ticket', { action: 'resume', id: recovered.id, attempt: 1, confirm: true })
+  }
+  if (request.startsWith(dialogue.adopt) || lastText.startsWith(dialogue.adopt)) {
+    const commit = /([a-f0-9]{40})/.exec(lastText)?.[1] ?? /([a-f0-9]{40})/.exec(request)?.[1]
+    if (commit) return use('engineering_ticket', { action: 'adopt', id: adopted.id, commit, sourceBranch: adopted.branch, confirm: true })
+  }
   for (const fixture of [budget.healthy, budget.timeout]) {
     if (request.includes(budget.start(fixture.id))) {
       return use('engineering_ticket', { action: 'start', id: fixture.id, spec: example.spec, ticket: `${example.ticket}\n\n${fixture.note}` })

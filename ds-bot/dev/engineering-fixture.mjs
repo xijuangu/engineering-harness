@@ -54,6 +54,23 @@ test('normalizes lower-case and mixed-case project codes', () => {
 
 export const interrupted = { id: 'issue-code-interrupted', note: 'Exercise restart recovery on this fixture Ticket.' }
 
+export const recovered = {
+  id: 'issue-code-recovered',
+  note: 'Exercise a retained worktree on this fixture Ticket.',
+  retainedFile: 'recovery-retained.md',
+  retainedContent: '# Retained recovery work\n\nrecovery-retained-marker\n',
+  marker: 'recovery-retained-marker',
+}
+
+export const adopted = {
+  id: 'issue-code-adopted',
+  note: 'Exercise a manual completion on this fixture Ticket.',
+  branch: 'manual-issue-code',
+  file: 'docs/issue-code-manual.md',
+  content: '# Manual Issue Code Notes\n\nmanual-adoption-marker\n',
+  marker: 'manual-adoption-marker',
+}
+
 export const budget = {
   healthy: {
     id: 'issue-code-budget',
@@ -101,6 +118,8 @@ export const dialogue = {
   start: '批准执行 issue-code，按已确认的 Spec 和 Ticket 开工。',
   status: '查询 issue-code 当前进度。',
   rework: '批准 issue-code 按两轴审查意见返工第一轮。',
+  resume: '批准接续 issue-code-recovered 第一次尝试。',
+  adopt: '采纳手工收尾提交 ',
   merge: '确认将已交付的 issue-code 分支合并回当前目标分支。',
   retro: '为已交付的 issue-code 写 Retro。',
 }

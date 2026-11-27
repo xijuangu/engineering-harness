@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { modelsFor } from '../src/client/agent-routes.js'
 import { runContinuity } from './engineering-continuity.mjs'
-import { beforeSource, beforeTests, dialogue, example, fixedSource, interrupted, navigation, navigationSkills, noStandardsCase, projectNavigation, sampleStandards } from './engineering-fixture.mjs'
+import { adopted, beforeSource, beforeTests, dialogue, example, fixedSource, interrupted, navigation, navigationSkills, noStandardsCase, projectNavigation, recovered, sampleStandards } from './engineering-fixture.mjs'
 import { noStandardsStart } from './engineering-mock.mjs'
 import { batchCommands, finalReviewFinding, specFiles } from './engineering-spec-fixture.mjs'
 
@@ -30,6 +30,8 @@ const gates = join(sandbox, 'continuity-gates')
 const mockLog = join(home, 'model.jsonl')
 const evidence = join(home, 'bot', 'engineering', example.id)
 const interruptionEvidence = join(home, 'bot', 'engineering', interrupted.id)
+const recoveredEvidence = join(home, 'bot', 'engineering', recovered.id)
+const adoptedEvidence = join(home, 'bot', 'engineering', adopted.id)
 const batchEvidence = id => join(home, 'bot', 'engineering', '.specs', id)
 const memberState = id => loadJson(join(home, 'bot', 'engineering', id, 'state.json'))
 const children = []
@@ -155,6 +157,7 @@ test('supports valid issue numbers', () => {
   git(repo, 'add', '.')
   git(repo, '-c', 'user.name=Demo Fixture', '-c', 'user.email=fixture@local.invalid', 'commit', '-qm', 'Add the demo issue code formatter')
   const base = git(repo, 'rev-parse', 'HEAD')
+  const targetBranch = git(repo, 'symbolic-ref', '--short', 'HEAD')
 
   if (!launcher) {
     const skillRoot = join(home, 'skills')
@@ -185,14 +188,12 @@ test('supports valid issue numbers', () => {
       { id: 'deepseek-v4-pro', contextWindow: 128_000, maxTokens: 8000 },
     ] } },
   ] : []
-  if (continuity) {
-    await mkdir(gates)
-    await writeFile(overlay, JSON.stringify(patches))
-  }
+  await mkdir(gates)
+  if (continuity) await writeFile(overlay, JSON.stringify(patches))
   const mock = await start(process.execPath, [join(plugin, 'dev/mock-llm.mjs')], {
     MOCK_PORT: '0', MOCK_DELAY_MS: '170', MOCK_LOG: mockLog, MOCK_ENGINEERING: '1',
     MOCK_LOG_TOOLS: '1', MOCK_LOG_CHARS: '14000', MOCK_WATCH: example.privateContext,
-    ...(continuity && { MOCK_ENGINEERING_GATES: gates }),
+    MOCK_ENGINEERING_GATES: gates,
   }, /ds-bot mock on (http:\/\/127\.0\.0\.1:\d+\/v1)\s/)
   const webArgs = [
     ...(patches.length ? ['--patch', overlay] : []), '--no-open', '--host', '127.0.0.1', '--port', '0',
@@ -446,11 +447,106 @@ test('supports valid issue numbers', () => {
   await reply(/Engineering ticket receipt:.*"id":"issue-code-interrupted","attempt":1,"status":"interrupted"/)
   assert.equal((await attempts(interruptionEvidence))[0].status, 'interrupted')
   await send(recoveryMessage('rework'))
-  const recovered = await outcome(2, 'delivered', interruptionEvidence)
+  const restarted = await outcome(2, 'delivered', interruptionEvidence)
   await reply(/Engineering ticket issue-code-interrupted delivered/)
-  assert.notEqual(recovered.worktree, abandoned.worktree)
-  assert.notEqual(recovered.sessions.implementer, abandoned.sessions.implementer)
+  assert.notEqual(restarted.worktree, abandoned.worktree)
+  assert.notEqual(restarted.sessions.implementer, abandoned.sessions.implementer)
   console.log('PASS Main overview distinguished active and abandoned Ticket work around a hard stop')
+
+  // Resume a retained worktree. Both reviewers are held at a gate, the project's
+  // daily checkout moves, and each reviewer must still read the pinned candidate.
+  await send(dialogue.start.replace(example.id, recovered.id))
+  await reply(/Engineering ticket receipt:.*"id":"issue-code-recovered","attempt":1,"status":"running"/)
+  const retained = await eventually('retained work in the recovered Ticket', async () => {
+    const [attempt] = await attempts(recoveredEvidence)
+    if (attempt?.status !== 'running' || !attempt.worktree) return undefined
+    const content = await readFile(join(attempt.worktree, recovered.retainedFile), 'utf8').catch(() => '')
+    return content.includes(recovered.marker) ? attempt : undefined
+  }, 60_000)
+  signalProcess(web.child, 'SIGKILL')
+  await eventually('hard stop while the recovered Implementer runs', () => exited(web.child))
+  web = await boot()
+  api = await connect(web.url)
+  await api('state')
+  await send(batchCommands.overview)
+  await reply(/工单 issue-code-recovered 已中断，下一步确认返工。/)
+  assert.equal((await attempts(recoveredEvidence))[0].status, 'interrupted')
+  await send(dialogue.resume)
+  await reply(/Engineering ticket receipt:.*"id":"issue-code-recovered","attempt":2,"status":"running"/)
+  const recoveredReview = await eventually('recovered candidate review', async () => {
+    const attempt = (await attempts(recoveredEvidence))[1]
+    return attempt?.stage === 'review' && attempt.sessions?.standards && attempt.sessions?.spec ? attempt : undefined
+  }, 60_000)
+  assert.equal(recoveredReview.worktree, retained.worktree)
+  assert.equal(recoveredReview.continuation.sourceAttempt, 1)
+  git(repo, 'switch', '-qc', 'recovered-daily')
+  await writeFile(join(gates, `${recovered.id}-review`), 'go\n')
+  const resumed = await outcome(2, 'delivered', recoveredEvidence)
+  await reply(/Engineering ticket issue-code-recovered delivered/)
+  assert.equal(resumed.candidate, recoveredReview.candidate)
+  assert.match(git(repo, 'show', `${resumed.candidate}:${recovered.retainedFile}`), new RegExp(recovered.marker))
+  assert.equal(new Set(Object.values(resumed.sessions)).size, 3)
+  git(repo, 'switch', '-q', targetBranch)
+  console.log('PASS Main resumed the retained worktree and both reviewers saw the pinned candidate after the daily checkout moved')
+
+  // A manually finished local commit is adopted by its full SHA and reviewed.
+  await send(dialogue.start.replace(example.id, adopted.id))
+  await reply(/Engineering ticket receipt:.*"id":"issue-code-adopted","attempt":1,"status":"running"/)
+  const stopped = await eventually('the adopted Ticket first attempt to settle', async () => {
+    const [attempt] = await attempts(adoptedEvidence)
+    return attempt && attempt.status !== 'running' ? attempt : undefined
+  }, 60_000)
+  assert.equal(stopped.status, 'failed')
+  git(repo, 'switch', '-qc', adopted.branch, base)
+  await mkdir(join(repo, 'docs'), { recursive: true })
+  await writeFile(join(repo, adopted.file), adopted.content)
+  git(repo, 'add', adopted.file)
+  git(repo, '-c', 'user.name=Chief', '-c', 'user.email=chief@local.invalid', 'commit', '-qm', 'Finish the issue code Ticket by hand')
+  const manual = git(repo, 'rev-parse', 'HEAD')
+  git(repo, 'switch', '-q', targetBranch)
+  await send(`${dialogue.adopt}${manual} 到 ${adopted.id}。`)
+  await reply(/Engineering ticket receipt:.*"id":"issue-code-adopted","attempt":2,"status":"running"/)
+  const adoptedReview = await eventually('adopted candidate review', async () => {
+    const attempt = (await attempts(adoptedEvidence))[1]
+    return attempt?.stage === 'review' && attempt.sessions?.standards && attempt.sessions?.spec ? attempt : undefined
+  }, 60_000)
+  assert.equal(adoptedReview.candidate, manual)
+  git(repo, 'switch', '-qc', 'adopted-daily')
+  await writeFile(join(gates, `${adopted.id}-review`), 'go\n')
+  const adoptedSettled = await eventually('adopted Ticket to deliver', async () => {
+    const attempt = (await attempts(adoptedEvidence))[1]
+    return attempt?.status === 'delivered' ? attempt : undefined
+  }, 120_000)
+  await reply(/Engineering ticket issue-code-adopted delivered/)
+  assert.equal(adoptedSettled.candidate, manual)
+  assert.equal(adoptedSettled.adopt.commit, manual)
+  assert.equal(adoptedSettled.checks.commands, 1)
+  assert.equal(adoptedSettled.checks.failedCommands, 0)
+  assert.deepEqual(adoptedSettled.checks.skills, [])
+  assert.match(git(repo, 'show', `${manual}:${adopted.file}`), new RegExp(adopted.marker))
+  assert.equal(new Set(Object.values(adoptedSettled.sessions)).size, 3)
+  git(repo, 'switch', '-q', targetBranch)
+  console.log('PASS Main adopted the manual SHA and both reviewers read the pinned candidate after the daily checkout moved')
+
+  const recoveryCalls = (await modelCalls()).filter(call => /Engineering (standards|spec) Reviewer\./.test(call.last))
+  for (const [work, marker] of [[resumed, recovered.marker], [adoptedSettled, adopted.marker]]) {
+    const pair = recoveryCalls.filter(call => call.last.includes(`Candidate ${work.candidate}`))
+    assert.equal(pair.length, 2)
+    assert.ok(pair.every(call => {
+      const set = new Set(call.toolNames)
+      return set.has('read') && [...set].every(name => ['read', 'glob', 'grep', 'skill'].includes(name))
+    }))
+    assert.ok(pair.every(call => call.last.includes(marker)))
+    assert.ok(pair.every(call => call.last.includes('Pinned Verification Evidence')))
+    assert.ok(pair.every(call => call.last.includes('$ node --test issue-code.test.mjs issue-number.test.mjs [status: ok]')))
+    const standards = pair.find(call => call.last.includes('Engineering standards Reviewer.')).last
+    const spec = pair.find(call => call.last.includes('Engineering spec Reviewer.')).last
+    assert.ok(standards.includes(sampleStandards.trim()) && standards.includes('Code-smell baseline') && !standards.includes(example.spec))
+    assert.ok(spec.includes(example.spec) && !spec.includes(sampleStandards.trim()))
+    assert.ok(pair.every(call => !call.watchHit))
+  }
+  assert.equal(new Set([main, ...Object.values(resumed.sessions), ...Object.values(adoptedSettled.sessions)]).size, 7)
+  console.log('PASS resumed and adopted candidates got two fresh read-only reviewers with their own axis evidence')
 
   const batchPath = id => join(batchEvidence(id), 'state.json')
   const settled = async (id, status) => {
@@ -612,6 +708,32 @@ test('supports valid issue numbers', () => {
     const refs = [git(repo, 'symbolic-ref', 'HEAD'), ...[first, second].map(attempt => `refs/heads/${attempt.branch}`)]
     git(repo, 'bundle', 'create', join(output, 'candidates.bundle'), ...refs)
     git(repo, 'bundle', 'verify', join(output, 'candidates.bundle'))
+    const recoveryOutput = join(output, 'recovery')
+    await mkdir(recoveryOutput)
+    const summarize = work => ({ number: work.number, status: work.status, candidate: work.candidate, worktree: work.worktree,
+      branch: work.branch, sessions: work.sessions, reviews: work.reviews, checks: work.checks,
+      continuation: work.continuation, adopt: work.adopt })
+    for (const [id, directory, work] of [[recovered.id, recoveredEvidence, resumed], [adopted.id, adoptedEvidence, adoptedSettled]]) {
+      const folder = join(recoveryOutput, id)
+      await mkdir(folder)
+      for (const name of ['state.json', 'spec.md', 'ticket.md']) await copyFile(join(directory, name), join(folder, name))
+      for (const name of ['implementer.md', 'verifier.md', 'verification.md', 'verification.json', 'candidate.diff', 'standards.md', 'spec.md', 'source.md']) {
+        await copyFile(join(directory, `attempt-${work.number}`, name), join(folder, name)).catch(error => {
+          if (error.code !== 'ENOENT') throw error
+        })
+      }
+    }
+    await writeFile(join(recoveryOutput, 'verification.json'), `${JSON.stringify({
+      recovered: summarize(resumed), adopted: summarize(adoptedSettled), manual,
+      reviewers: [resumed, adoptedSettled].map(work => ({
+        candidate: work.candidate,
+        standards: work.sessions.standards, spec: work.sessions.spec,
+        verdicts: Object.fromEntries(Object.entries(work.reviews).map(([axis, review]) => [axis, review.verdict])),
+      })),
+    }, null, 2)}\n`)
+    const recoveryRefs = [git(repo, 'symbolic-ref', 'HEAD'), `refs/heads/${resumed.branch}`, `refs/heads/${adopted.branch}`]
+    git(repo, 'bundle', 'create', join(recoveryOutput, 'candidates.bundle'), ...recoveryRefs)
+    git(repo, 'bundle', 'verify', join(recoveryOutput, 'candidates.bundle'))
     const batchOutput = join(output, 'batches')
     await mkdir(batchOutput)
     for (const batch of [healthy, repaired]) {
