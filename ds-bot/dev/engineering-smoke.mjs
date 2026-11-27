@@ -927,6 +927,24 @@ test('supports valid issue numbers', () => {
   assert.equal(retro.history.length, 3)
   assert.match(await readFile(join(evidence, 'retro.md'), 'utf8'), /prefer-const/)
   console.log('PASS final-SHA merge, duplicate request and Retro all refer to the same delivery')
+  if (output) {
+    const finalOutput = join(output, 'final')
+    await mkdir(finalOutput)
+    for (const name of ['candidate.diff', 'verifier.md', 'verification.md', 'source.md', 'standards.md', 'spec.md']) {
+      await copyFile(join(evidence, `attempt-${adoptedFinal.number}`, name), join(finalOutput, name))
+    }
+    await writeFile(join(output, 'final-delivery.json'), `${JSON.stringify({
+      ticket: example.id,
+      earlier: { attempt: second.number, candidate: second.candidate, sessions: second.sessions, reviews: second.reviews },
+      final: { attempt: adoptedFinal.number, candidate: moved, branch: second.branch, adopt: adoptedFinal.adopt,
+        checks: adoptedFinal.checks, sessions: adoptedFinal.sessions, reviews: adoptedFinal.reviews,
+        verification: adoptedFinal.verification },
+      merged: merged.merge,
+      history: merged.history,
+      replay: { mergeCommit: replayed.merge.mergeCommit, head: beforeReplay },
+      retro: { candidate: retro.candidate, mergeCommit: retro.merge.mergeCommit, history: retro.history.length },
+    }, null, 2)}\n`)
+  }
 
   const mergedBatch = await api('engineering-spec-merge', { owner: main, id: 'parser', confirm: true })
   assert.ok(mergedBatch.merge?.mergeCommit)
