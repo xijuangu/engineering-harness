@@ -253,7 +253,8 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       for (const attempt of ticket.attempts) {
         try {
           if (attempt.status === 'ready' && await includes(batch)(attempt.candidate, tip)) {
-            await removeTicketCheckout(ticket.project, attempt.base ?? ticket.base, `${ticket.id}-${attempt.runId}`, attempt.candidate)
+            await removeTicketCheckout(ticket.project, attempt.base ?? ticket.base,
+              attempt.checkout ?? `${ticket.id}-${attempt.runId}`, attempt.candidate)
           }
         } catch (error) {
           rt.warn('engineering: could not clean delivered Ticket %s: %s', ticket.id, error)

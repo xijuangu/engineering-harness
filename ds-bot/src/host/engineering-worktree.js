@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { within } from './folders.js'
 
@@ -142,19 +142,21 @@ async function verifyRegularCommitEntries(repo, baseCommit, targetCommit, signal
   }
 }
 
-export async function openCheckout(config, base, name, signal) {
-  validate(config)
-  const path = await checkoutPath(config, base, name)
-  const branch = `engineering/${name}`
-  await git(base.repo, ['worktree', 'add', '--quiet', '-b', branch, path, base.commit], signal)
+async function regularMarker(path, message = 'Git worktree marker changed during the Ticket.') {
   const marker = join(path, '.git')
-  const expectedMarker = await readFile(marker, 'utf8')
+  const stat = await lstat(marker).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (!stat?.isFile() || stat.nlink !== 1) throw new Error(message)
+  return marker
+}
+
+function checkoutHandle(path, branch, name, base, signal, expectedMarker) {
+  const marker = join(path, '.git')
 
   async function verifyWorktree() {
-    const stat = await lstat(marker).catch(error => {
-      if (error.code !== 'ENOENT') throw error
-    })
-    if (!stat?.isFile() || stat.nlink !== 1 || await realpath(path) !== path || await readFile(marker, 'utf8') !== expectedMarker) {
+    await regularMarker(path)
+    if (await realpath(path) !== path || await readFile(marker, 'utf8') !== expectedMarker) {
       throw new Error('Git worktree marker changed during the Ticket.')
     }
   }
@@ -215,7 +217,152 @@ export async function openCheckout(config, base, name, signal) {
     await verifyCheckout(path, candidate, signal)
   }
 
-  return { path, branch, read, write, changes, commit, verifyCandidate }
+  return { path, branch, name, read, write, changes, commit, verifyCandidate }
+}
+
+export async function openCheckout(config, base, name, signal) {
+  validate(config)
+  const path = await checkoutPath(config, base, name)
+  const branch = `engineering/${name}`
+  await git(base.repo, ['worktree', 'add', '--quiet', '-b', branch, path, base.commit], signal)
+  return checkoutHandle(path, branch, name, base, signal, await readFile(join(path, '.git'), 'utf8'))
+}
+
+// A failed or interrupted attempt keeps its worktree. Continue in that same
+// worktree only when Git still registers it under the configured worktrees root,
+// its marker is intact, and its history still descends from the pinned base.
+export async function openRetainedCheckout(config, base, { path: retained, branch }, signal) {
+  validate(config)
+  if (typeof retained !== 'string' || !isAbsolute(retained)) throw new Error('A retained Ticket worktree path must be absolute.')
+  let root
+  try {
+    root = await realpath(resolve(config.worktrees))
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    throw new Error('The retained Ticket worktree root is missing.')
+  }
+  let path
+  try {
+    path = await realpath(retained)
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    throw new Error('The retained Ticket worktree is missing.')
+  }
+  if (path !== retained) throw new Error('The retained Ticket worktree was relocated.')
+  if (!within(path, root) || within(path, base.repo)) {
+    throw new Error('A retained Ticket worktree must stay outside the project checkout.')
+  }
+  const name = basename(path)
+  if (!CHECKOUT_NAME.test(name) || await checkoutPath(config, base, name) !== path) {
+    throw new Error('The retained Ticket worktree is outside the configured worktrees root.')
+  }
+  const registered = (await git(base.repo, ['worktree', 'list', '--porcelain', '-z'], signal)).split('\0')
+  if (!registered.includes(`worktree ${path}`)) throw new Error('The retained Ticket worktree is not registered with the project.')
+  const marker = await regularMarker(path, 'The retained Ticket worktree marker is missing or changed.')
+  const expectedMarker = await readFile(marker, 'utf8')
+  const pointer = /^gitdir: (.+)\n?$/.exec(expectedMarker)
+  if (!pointer) throw new Error('The retained Ticket worktree marker is malformed.')
+  const gitDir = await realpath(resolve(path, pointer[1]))
+    .catch(() => { throw new Error('The retained Ticket worktree marker points to a missing Git directory.') })
+  const repoGitDir = await realpath((await git(base.repo, ['rev-parse', '--absolute-git-dir'], signal)).trim())
+  if (!within(gitDir, join(repoGitDir, 'worktrees'))) {
+    throw new Error('The retained Ticket worktree marker points outside this project.')
+  }
+  const backPointer = await readFile(join(gitDir, 'gitdir'), 'utf8').catch(() => '')
+  if (backPointer.trim() !== marker.trim()) throw new Error('The retained Ticket worktree marker does not match its Git record.')
+  let currentBranch
+  try {
+    currentBranch = (await git(path, ['symbolic-ref', '--quiet', '--short', 'HEAD'], signal)).trim()
+  } catch (error) {
+    if (error.code !== 1) throw error
+  }
+  if (!currentBranch) throw new Error('The retained Ticket worktree must stay on its Ticket branch.')
+  if (branch !== undefined && branch !== currentBranch) {
+    throw new Error(`The retained Ticket worktree is on ${currentBranch}, not ${branch}.`)
+  }
+  const head = (await git(path, ['rev-parse', 'HEAD'], signal)).trim()
+  if (!await isAncestor(base.repo, base.commit, head, signal)) {
+    throw new Error('The retained Ticket worktree no longer descends from its pinned base.')
+  }
+  return checkoutHandle(path, currentBranch, name, base, signal, expectedMarker)
+}
+
+// A manually finished commit is only adopted when it belongs to this project,
+// descends from the Ticket base, and its source can be named.
+export async function manualCandidate(repoPath, baseCommit, commit, source = {}, signal) {
+  requireCommit(baseCommit)
+  requireCommit(commit)
+  const repo = await realpath(repoPath)
+  if ((await git(repo, ['rev-parse', '--show-toplevel'], signal)).trim() !== repo) {
+    throw new Error('A manual completion must belong to the Git project root.')
+  }
+  const verified = await git(repo, ['rev-parse', '--verify', `${commit}^{commit}`], signal).catch(() => '')
+  if (verified.trim() !== commit) throw new Error('The manual completion commit was not found in this project repository.')
+  if (commit === baseCommit) throw new Error('The manual completion must add at least one committed change.')
+  if (!await isAncestor(repo, baseCommit, commit, signal)) {
+    throw new Error('The manual completion must descend from the Ticket base.')
+  }
+  const branches = (await git(repo, ['for-each-ref', '--format=%(refname:short)', '--points-at', commit, 'refs/heads'], signal))
+    .split('\n').filter(Boolean)
+  let branch
+  let branchTip
+  if (source.branch !== undefined) {
+    if (typeof source.branch !== 'string' || !source.branch) throw new Error('The source branch must be a local branch name.')
+    await git(repo, ['check-ref-format', '--branch', source.branch], signal)
+      .catch(() => { throw new Error('The source branch must be a local branch name.') })
+    branch = source.branch
+    branchTip = (await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], signal).catch(() => '')).trim()
+    if (!branchTip) throw new Error(`The source branch ${branch} does not exist in this project.`)
+    if (!await isAncestor(repo, commit, branchTip, signal)) {
+      throw new Error(`The manual completion is not on the source branch ${branch}.`)
+    }
+  }
+  let worktree
+  if (source.worktree !== undefined) {
+    if (typeof source.worktree !== 'string' || !isAbsolute(source.worktree)) throw new Error('The source worktree path must be absolute.')
+    worktree = await realpath(source.worktree).catch(() => { throw new Error('The source worktree is missing.') })
+    const registered = (await git(repo, ['worktree', 'list', '--porcelain', '-z'], signal)).split('\0')
+    if (!registered.includes(`worktree ${worktree}`)) throw new Error('The source worktree is not registered with this project.')
+    if ((await git(worktree, ['rev-parse', 'HEAD'], signal)).trim() !== commit) {
+      throw new Error('The source worktree is not at the manual completion commit.')
+    }
+  }
+  if (!branch && !worktree && branches.length === 0) {
+    throw new Error('Supply the local branch or worktree that proves where the manual completion came from.')
+  }
+  await verifyRegularCommitEntries(repo, baseCommit, commit, signal)
+  const diff = await git(repo, ['diff', '--no-ext-diff', '--no-textconv', baseCommit, commit], signal)
+  if (!diff) throw new Error('A manual completion requires a non-empty diff from the Ticket base.')
+  if (diff.length > MAX_DIFF) throw new Error('The manual completion diff exceeds the review budget.')
+  return { commit, diff, branch, branchTip, worktree, branches }
+}
+
+export async function openAdoptedCheckout(config, base, name, commit, signal) {
+  validate(config)
+  requireCommit(commit)
+  const path = await checkoutPath(config, base, name)
+  await git(base.repo, ['worktree', 'add', '--detach', '--quiet', path, commit], signal)
+  const marker = join(path, '.git')
+  const expectedMarker = await readFile(marker, 'utf8')
+
+  async function verifyWorktree() {
+    await regularMarker(path)
+    if (await realpath(path) !== path || await readFile(marker, 'utf8') !== expectedMarker) {
+      throw new Error('Git worktree marker changed during the Ticket.')
+    }
+  }
+
+  return {
+    path, name, commit,
+    async verifyUnchanged() {
+      await verifyWorktree()
+      if ((await git(path, ['rev-parse', 'HEAD'], signal)).trim() !== commit) {
+        throw new Error('The verification worktree no longer holds the manual completion.')
+      }
+      const status = await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=no'], signal)
+      if (status !== '') throw new Error('Verification changed tracked files in the manual completion.')
+    },
+  }
 }
 
 function integrationRef(branch) {

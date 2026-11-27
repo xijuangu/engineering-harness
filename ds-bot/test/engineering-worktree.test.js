@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -96,6 +96,57 @@ test('a ticket refuses symlinks, .git edits, path traversal, and symlinked commi
   git(checkout.path, 'add', 'sneaky-link.txt')
   git(checkout.path, '-c', 'user.name=Worker', '-c', 'user.email=worker@local.invalid', 'commit', '-qm', 'Commit symlink')
   await assert.rejects(checkout.commit(), /regular/)
+})
+
+test('a retained worktree must keep its marker, branch, and registered path', async t => {
+  const { config, base, home } = await project(t)
+  const checkout = await openCheckout(config, base, 'retained-1')
+  await checkout.write('docs/kept.md', '# Kept\n')
+  const reopened = await worktree.openRetainedCheckout(config, base, { path: checkout.path, branch: checkout.branch })
+  assert.deepEqual(await reopened.changes(), ['docs/kept.md'])
+  assert.equal(reopened.name, 'retained-1')
+
+  await assert.rejects(worktree.openRetainedCheckout(config, base, { path: checkout.path, branch: 'engineering/other' }),
+    /is on engineering\/retained-1/)
+  const markerFile = join(checkout.path, '.git')
+  const marker = await readFile(markerFile, 'utf8')
+  await writeFile(markerFile, `${marker}\n`)
+  await assert.rejects(worktree.openRetainedCheckout(config, base, { path: checkout.path, branch: checkout.branch }),
+    /marker/)
+  await writeFile(markerFile, marker)
+
+  const moved = join(home, 'moved-retained-1')
+  await execFileSync('git', ['-C', config.repo, 'worktree', 'move', checkout.path, moved])
+  await assert.rejects(worktree.openRetainedCheckout(config, base, { path: moved, branch: checkout.branch }),
+    /relocated|outside the configured worktrees root/)
+})
+
+test('a manual candidate must belong to the project, descend from the base, and name a source', async t => {
+  const { config, base } = await project(t)
+  const target = git(config.repo, 'symbolic-ref', '--short', 'HEAD')
+  git(config.repo, 'switch', '-qc', 'manual-finish')
+  await writeFile(join(config.repo, 'manual.mjs'), 'export const manual = true\n')
+  git(config.repo, 'add', 'manual.mjs')
+  git(config.repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Manual finish')
+  const commit = git(config.repo, 'rev-parse', 'HEAD')
+
+  await assert.rejects(worktree.manualCandidate(config.repo, base.commit, commit, { branch: 'missing-branch' }),
+    /does not exist/)
+  const byBranch = await worktree.manualCandidate(config.repo, base.commit, commit, { branch: 'manual-finish' })
+  assert.equal(byBranch.commit, commit)
+  assert.equal(byBranch.branchTip, commit)
+  assert.deepEqual(byBranch.branches, ['manual-finish'])
+  assert.match(byBranch.diff, /manual\.mjs/)
+  const byWorktree = await worktree.manualCandidate(config.repo, base.commit, commit, { worktree: config.repo })
+  assert.equal(byWorktree.worktree, await realpath(config.repo))
+
+  const adopted = await worktree.openAdoptedCheckout(config, base, 'adopted-manual', commit)
+  await adopted.verifyUnchanged()
+  await writeFile(join(adopted.path, 'manual.mjs'), 'export const manual = false\n')
+  await assert.rejects(adopted.verifyUnchanged(), /changed tracked files/)
+  await writeFile(join(adopted.path, 'manual.mjs'), 'export const manual = true\n')
+  await adopted.verifyUnchanged()
+  git(config.repo, 'switch', '-q', target)
 })
 
 test('a ticket refuses a changed Git worktree marker before staging', async t => {

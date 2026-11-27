@@ -7,11 +7,19 @@ const TASK_SESSION_PREFIX = 'session-engineering-'
 const CLOSED_TOOLS = new Set()
 const UNAVAILABLE = 'This tool is unavailable in the engineering task Session.'
 const IMPLEMENTER_TOOLS = ['read', 'write', 'edit', 'str_replace_editor', 'apply_patch', 'glob', 'grep', 'bash', 'job_output', 'job_kill', 'job_list', 'todo_write', 'skill']
+const VERIFIER_TOOLS = ['read', 'glob', 'grep', 'bash', 'job_output', 'job_kill', 'job_list', 'skill']
 const REVIEWER_TOOLS = ['read', 'glob', 'grep', 'skill']
 const DEFAULT_IMPLEMENTER_BUDGET_MS = 1_800_000
+const DEFAULT_VERIFIER_BUDGET_MS = 900_000
 const DEFAULT_REVIEW_BUDGET_MS = 300_000
 const DEFAULT_HEARTBEAT_MS = 30_000
 const MIN_HEARTBEAT_MS = 50
+const ROLE_TOOLS = { implement: IMPLEMENTER_TOOLS, verify: VERIFIER_TOOLS, review: REVIEWER_TOOLS }
+const ROLE_BUDGETS = {
+  implement: DEFAULT_IMPLEMENTER_BUDGET_MS,
+  verify: DEFAULT_VERIFIER_BUDGET_MS,
+  review: DEFAULT_REVIEW_BUDGET_MS,
+}
 
 const SMELL_BASELINE = [
   'Code-smell baseline (Fowler, judgement calls only; skip anything tooling enforces; repository standards override this baseline):',
@@ -255,7 +263,7 @@ export function sessionRunner(rt, recorded = new Set()) {
     const skills = []
     const startedAt = Date.now()
     let lastEventAt = startedAt
-    const budget = positive(budgetMs, role === 'implement' ? DEFAULT_IMPLEMENTER_BUDGET_MS : DEFAULT_REVIEW_BUDGET_MS)
+    const budget = positive(budgetMs, ROLE_BUDGETS[role] ?? DEFAULT_REVIEW_BUDGET_MS)
     const heartbeat = Math.max(MIN_HEARTBEAT_MS, Math.min(positive(heartbeatMs, DEFAULT_HEARTBEAT_MS), budget))
     let failure
     try {
@@ -286,7 +294,7 @@ export function sessionRunner(rt, recorded = new Set()) {
       const effectiveApproval = approval.overrideOf(agent.session) ?? approval.config?.policy
       if (effectiveApproval !== 'never') throw new Error('The task Session did not apply the never approval policy.')
 
-      const requestedTools = allowedTools ?? (role === 'review' ? REVIEWER_TOOLS : IMPLEMENTER_TOOLS)
+      const requestedTools = allowedTools ?? ROLE_TOOLS[role] ?? IMPLEMENTER_TOOLS
       const registeredTools = requestedTools.filter(name => ctx.tools.get(name, agent) !== undefined)
       const allowed = new Set([...registeredTools, ...tools.map(tool => tool.name)])
       try {

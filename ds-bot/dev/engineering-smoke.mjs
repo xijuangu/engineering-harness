@@ -209,7 +209,11 @@ test('supports valid issue numbers', () => {
       return null
     })
     assert.equal(installed, join(skills, 'skills', 'engineering', 'codebase-design'), 'The launcher must install codebase-design before Web starts')
-    console.log('PASS direct launcher installed Matt Skills and started an isolated Web profile')
+    const loadedPlugin = await realpath(join(home, 'profiles', 'web', 'node_modules', 'ds-bot'))
+    assert.equal(loadedPlugin, await realpath(plugin), 'The launcher must load this worktree’s ds-bot')
+    const loadedFork = git(loadedPlugin, 'rev-parse', 'HEAD')
+    assert.equal(loadedFork, git(plugin, 'rev-parse', 'HEAD'), 'The loaded Fork must be the pinned candidate')
+    console.log(`PASS direct launcher loaded the Fork candidate ${loadedFork}`)
   }
   let api = await connect(web.url)
   const initial = await api('state')

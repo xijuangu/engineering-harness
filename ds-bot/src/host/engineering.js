@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
+import { access, mkdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createProjectRegistry } from './engineering-projects.js'
-import { mergeDelivered, openCheckout, projectBase, removeTicketCheckout } from './engineering-worktree.js'
+import { manualCandidate, mergeDelivered, openAdoptedCheckout, openCheckout, openRetainedCheckout, projectBase, removeTicketCheckout } from './engineering-worktree.js'
 import { reviewPair, reviewResult, sessionRunner, verificationRecord } from './engineering-sessions.js'
 import { installSpec } from './engineering-spec.js'
 import { atomicWrite, inOrder, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
@@ -19,7 +19,10 @@ const MAIN_GUIDANCE = [
   'Before engineering_ticket start, present the short Spec and Ticket with explicit acceptance criteria and wait for the user to confirm them. You can keep talking while a run is active. Report delivery when engineering_ticket status or a verified completion receipt confirms it.',
   'For an approved Spec with multiple dependent Tickets, use engineering_spec to start the batch and read its integrated status. A verified individual candidate can still be waiting for integration. Report a batch delivered when its integrated SHA has passing dual-axis review verdicts.',
   'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
+  'When an attempt failed or the Host stopped it, keep its worktree: report what was retained and, only after the user confirms continuing that attempt, use engineering_ticket resume with the current attempt number and confirm: true. When the user finished the work by hand and identifies its commit, use engineering_ticket adopt with the full local commit SHA, its source branch or worktree, and confirm: true. The Host then runs the project verification and the usual independent review on the resulting candidate.',
 ].join('\n')
+
+const COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 
 // The launcher passes its explicit initial project as JSON; an empty value keeps the
 // static engineering config. A malformed explicit value is a startup error.
@@ -88,6 +91,10 @@ export function install(rt) {
   const projects = createProjectRegistry({ root, configured, rt, checkWrite })
   const resolveProject = async (owner, signal) => (await projects.listState(owner, signal)).active
   const find = id => readState(join(root, id))
+
+  async function exists(path) {
+    try { await access(path); return true } catch { return false }
+  }
 
   function routeOf(exec) {
     const { provider, model, reasoningEffort } = exec.agent.session.requestHeader()?.config ?? {}
@@ -161,9 +168,14 @@ export function install(rt) {
     return JSON.stringify({ id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage,
       endReason: attempt.endReason, progress: attempt.progress,
       repo: ticket.project?.repo, base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: attempt.branch,
+      checkout: attempt.checkout, continuation: attempt.continuation, adopt: attempt.adopt,
       candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, reviews: attempt.reviews,
       verification: attempt.status === 'running' ? undefined : attempt.verification,
       attemptEvidence: join(root, ticket.id, `attempt-${attempt.number}`),
+      history: ticket.attempts.map(entry => ({ number: entry.number, status: entry.status, stage: entry.stage,
+        base: (entry.base ?? ticket.base).commit, worktree: entry.worktree, branch: entry.branch, checkout: entry.checkout,
+        candidate: entry.candidate, continuation: entry.continuation?.sourceAttempt, adopt: entry.adopt?.commit,
+        error: entry.error, evidence: join(root, ticket.id, `attempt-${entry.number}`) })),
       merge: ticket.merge, error: attempt.error, evidence: join(root, ticket.id), retro: ticket.retro === true })
   }
 
@@ -249,66 +261,146 @@ export function install(rt) {
       await persist()
     }
     const evidence = (name, content) => atomicWrite(join(directory, name), content)
-    const base = attempt.base ?? ticket.base
-    try {
-      await mkdir(directory, { recursive: true, mode: 0o700 })
-      signal.throwIfAborted()
-      const checkout = await openCheckout(ticket.project, base, `${ticket.id}-${attempt.runId}`, signal)
-      attempt.worktree = checkout.path
-      attempt.branch = checkout.branch
-      attempt.stage = 'implementation'
-      attempt.progress = { startedAt: Date.now(), updatedAt: Date.now() }
-      await persist()
-
-      const prior = ticket.attempts.at(-2)
-      const priorFindings = prior === undefined ? '' : `\nPrevious attempt to address\n${JSON.stringify({ reviews: prior.reviews, error: prior.error, integration: attempt.retryReason })}`
-      const standardsText = base.standards ? `Pinned repository standards\n${base.standards}` : 'No repository standards file was present in the pinned commit.'
-      const implResult = await runSession({
-        title: `${ticket.id} Implementer`, cwd: checkout.path, route: attempt.route, role: 'implement',
-        record: recordSession('implementer'), signal,
-        budgetMs: rt.config.engineering?.implementerBudgetMs,
-        heartbeatMs: rt.config.engineering?.implementerHeartbeatMs,
-        onProgress: async progress => {
-          attempt.progress = { ...attempt.progress, ...progress }
-          await persist()
-        },
-        prompt: [
-          'Engineering Implementer. Work only on this Ticket inside your isolated Git worktree.',
-          'Follow the relevant Matt Skills (such as tdd and implement) via the skill tool. Use the standard file, search, and sandboxed bash tools to read, edit, or create any project files (code, tests, configs, documentation) and run project checks.',
-          'Leave clean changes in the worktree (or commit on this branch). The Host will verify worktree safety, create the candidate commit if needed, and pass your verification command log and Git diff to independent Standards and Spec reviewers.',
-          standardsText,
-          `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`, priorFindings,
-        ].join('\n\n'),
-      })
-      const implText = typeof implResult === 'string' ? implResult : implResult?.text ?? ''
-      const verification = typeof implResult === 'string' ? '' : implResult?.verification ?? ''
-      const commands = typeof implResult === 'string' ? [] : implResult?.commands ?? []
-      const skills = typeof implResult === 'string' ? [] : implResult?.skills ?? []
-      await evidence('implementer.md', `${implText}\n`)
+    const recordSessionResult = async (file, result) => {
+      const text = typeof result === 'string' ? result : result?.text ?? ''
+      const commands = typeof result === 'string' ? [] : result?.commands ?? []
+      const skills = typeof result === 'string' ? [] : result?.skills ?? []
+      const verification = typeof result === 'string' ? '' : result?.verification ?? ''
+      await evidence(file, `${text}\n`)
       await evidence('verification.md', `${verification}\n`)
       await evidence('verification.json', `${JSON.stringify(verificationRecord(commands, skills), null, 2)}\n`)
       attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.status === 'failed' || c.status === 'error').length, skills }
       attempt.verification = verification
       attempt.endReason = 'completed'
-      attempt.progress = { ...attempt.progress, phase: 'completed', elapsedMs: implResult.durationMs,
-        budgetMs: implResult.budgetMs, updatedAt: Date.now() }
+      attempt.progress = { ...attempt.progress, phase: 'completed', elapsedMs: result.durationMs,
+        budgetMs: result.budgetMs, updatedAt: Date.now() }
       attempt.finishedAt = Date.now()
-      const unfinished = commands.filter(entry => entry.status === 'unknown' || entry.status === 'aborted')
-      if (unfinished.length > 0) {
-        throw new Error(`The Implementer ended with ${unfinished.length} verification command(s) still running or stopped; the Ticket cannot be delivered from partial evidence.`)
+      return { commands, verification }
+    }
+    const base = attempt.base ?? ticket.base
+    const continuation = attempt.continuation
+    const adoption = attempt.adopt
+    try {
+      await mkdir(directory, { recursive: true, mode: 0o700 })
+      signal.throwIfAborted()
+      const standardsText = base.standards ? `Pinned repository standards\n${base.standards}` : 'No repository standards file was present in the pinned commit.'
+      const prior = ticket.attempts.at(-2)
+      const priorFindings = prior === undefined ? '' : `\nPrevious attempt to address\n${JSON.stringify({ reviews: prior.reviews, error: prior.error, integration: attempt.retryReason })}`
+      let verification = ''
+      let candidate
+      let reviewerCwd
+      let verifyCandidate
+      if (adoption !== undefined) {
+        const source = await manualCandidate(ticket.project.repo, base.commit, adoption.commit,
+          { branch: adoption.branch, worktree: adoption.worktree }, signal)
+        const adopted = await openAdoptedCheckout(ticket.project, base, attempt.checkout, adoption.commit, signal)
+        reviewerCwd = adopted.path
+        attempt.worktree = adopted.path
+        attempt.stage = 'verification'
+        attempt.progress = { startedAt: Date.now(), updatedAt: Date.now() }
+        await persist()
+        await evidence('source.md', [
+          `Manual completion ${source.commit}`,
+          `Base ${base.commit}`,
+          `Source branch ${source.branch ?? 'not supplied'}`,
+          `Source branch tip ${source.branchTip ?? 'not recorded'}`,
+          `Source worktree ${source.worktree ?? 'not supplied'}`,
+          `Local branches at the completion: ${source.branches.join(', ') || 'none'}`,
+          `Diff bytes ${source.diff.length}`,
+        ].join('\n') + '\n')
+        const verifier = await runSession({
+          title: `${ticket.id} Verifier`, cwd: adopted.path, route: attempt.route, role: 'verify',
+          record: recordSession('verifier'), signal,
+          budgetMs: rt.config.engineering?.verifierBudgetMs ?? rt.config.engineering?.implementerBudgetMs,
+          heartbeatMs: rt.config.engineering?.verifierHeartbeatMs ?? rt.config.engineering?.implementerHeartbeatMs,
+          onProgress: async progress => {
+            attempt.progress = { ...attempt.progress, ...progress }
+            await persist()
+          },
+          prompt: [
+            'Engineering Verifier. Check a manually finished candidate inside its isolated Git worktree.',
+            'Do not edit tracked files, commit, or move the branch. Run the project’s own verification commands (read README, CONTRIBUTING, AGENTS or package.json for the documented check command) and report their real results. The Host refuses delivery unless every recorded command passed.',
+            `Approved base ${base.commit}\nManual candidate ${source.commit}`,
+            `Source provenance\n${JSON.stringify({ branch: source.branch, branchTip: source.branchTip, worktree: source.worktree, branches: source.branches })}`,
+            standardsText,
+            `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`,
+          ].join('\n\n'),
+        })
+        const result = await recordSessionResult('verifier.md', verifier)
+        verification = result.verification
+        await adopted.verifyUnchanged()
+        const notOk = result.commands.filter(entry => entry.status !== 'ok')
+        if (result.commands.length === 0) {
+          await evidence('candidate.diff', source.diff)
+          throw new Error('The manual completion has no project verification command; delivery needs completed evidence.')
+        }
+        if (notOk.length > 0) {
+          await evidence('candidate.diff', source.diff)
+          throw new Error(`The manual completion did not pass the project verification: ${notOk.length} of ${result.commands.length} command(s) were not ok. See attempt-${attempt.number}/verification.md.`)
+        }
+        candidate = { commit: source.commit, diff: source.diff }
+        verifyCandidate = () => adopted.verifyUnchanged()
+      } else {
+        const checkout = continuation === undefined
+          ? await openCheckout(ticket.project, base, `${ticket.id}-${attempt.runId}`, signal)
+          : await openRetainedCheckout(ticket.project, base, { path: attempt.worktree, branch: attempt.branch }, signal)
+        reviewerCwd = checkout.path
+        attempt.worktree = checkout.path
+        attempt.branch = checkout.branch
+        attempt.checkout = checkout.name
+        attempt.stage = 'implementation'
+        attempt.progress = { startedAt: Date.now(), updatedAt: Date.now() }
+        await persist()
+
+        const retainedText = continuation === undefined ? '' : [
+          `Continuing attempt ${continuation.sourceAttempt} (${continuation.sourceStatus ?? 'unknown'}) in its retained worktree.`,
+          `The retained worktree had ${continuation.retainedFileCount} changed file(s) when this continuation started.`,
+          continuation.rerunVerification
+            ? 'The retained attempt has no recorded verification. Re-run the project verification commands before finishing.'
+            : 'Re-run the project verification commands for this attempt before finishing.',
+        ].join('\n')
+        const implResult = await runSession({
+          title: `${ticket.id} Implementer`, cwd: checkout.path, route: attempt.route, role: 'implement',
+          record: recordSession('implementer'), signal,
+          budgetMs: rt.config.engineering?.implementerBudgetMs,
+          heartbeatMs: rt.config.engineering?.implementerHeartbeatMs,
+          onProgress: async progress => {
+            attempt.progress = { ...attempt.progress, ...progress }
+            await persist()
+          },
+          prompt: [
+            'Engineering Implementer. Work only on this Ticket inside your isolated Git worktree.',
+            'Follow the relevant Matt Skills (such as tdd and implement) via the skill tool. Use the standard file, search, and sandboxed bash tools to read, edit, or create any project files (code, tests, configs, documentation) and run project checks.',
+            'Leave clean changes in the worktree (or commit on this branch). The Host will verify worktree safety, create the candidate commit if needed, and pass your verification command log and Git diff to independent Standards and Spec reviewers.',
+            retainedText,
+            standardsText,
+            `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`, priorFindings,
+          ].filter(Boolean).join('\n\n'),
+        })
+        const result = await recordSessionResult('implementer.md', implResult)
+        verification = result.verification
+        if (continuation !== undefined && result.commands.length === 0) {
+          throw new Error('A resumed attempt needs project verification evidence; the Implementer recorded no verification command.')
+        }
+        const unfinished = result.commands.filter(entry => entry.status === 'unknown' || entry.status === 'aborted')
+        if (unfinished.length > 0) {
+          throw new Error(`The Implementer ended with ${unfinished.length} verification command(s) still running or stopped; the Ticket cannot be delivered from partial evidence.`)
+        }
+
+        candidate = await checkout.commit()
+        verifyCandidate = () => checkout.verifyCandidate(candidate.commit)
       }
 
-      const candidate = await checkout.commit()
       attempt.candidate = candidate.commit
       attempt.stage = 'verification'
       await evidence('candidate.diff', candidate.diff)
       await persist()
-      await checkout.verifyCandidate(candidate.commit)
+      await verifyCandidate()
 
       if (ticket.batch === undefined || ticket.review === true) {
         attempt.stage = 'review'
         await persist()
-        await reviewPair(runSession, { title: ticket.id, cwd: checkout.path, route: attempt.route, signal,
+        await reviewPair(runSession, { title: ticket.id, cwd: reviewerCwd, route: attempt.route, signal,
           base, commit: candidate.commit, diff: candidate.diff, verification,
           scope: `Approved Spec\n${ticket.spec}\n\nApproved Ticket\n${ticket.body}`,
           record: (role, id) => recordSession(role)(id),
@@ -318,7 +410,7 @@ export function install(rt) {
             await persist()
           },
         })
-        await checkout.verifyCandidate(candidate.commit)
+        await verifyCandidate()
       }
       signal.throwIfAborted()
       const passed = Object.values(attempt.reviews).every(review => review.verdict === 'pass')
@@ -330,7 +422,8 @@ export function install(rt) {
       // A later review failure must not replace the Implementer evidence already on
       // the attempt; only an Implementer failure adds the partial trace.
       if (failureEvidence && attempt.verification === undefined) {
-        await evidence('implementer.md', `The Implementer did not return a final answer.\nEnd reason: ${endReason}\n`)
+        await evidence(adoption === undefined ? 'implementer.md' : 'verifier.md',
+          `The ${adoption === undefined ? 'Implementer' : 'Verifier'} did not return a final answer.\nEnd reason: ${endReason}\n`)
         await evidence('verification.md', `${failureEvidence.verification}\n`)
         await evidence('verification.json', `${JSON.stringify(verificationRecord(failureEvidence.commands, failureEvidence.skills), null, 2)}\n`)
         attempt.checks = { commands: failureEvidence.commands.length,
@@ -437,7 +530,7 @@ export function install(rt) {
     // original base; merge, clean up, and report from that same attempt base.
     const base = last.base ?? current.base
     const result = await mergeDelivered(current.project.repo, { branch: last.branch, commit: last.candidate, base, targetBranch }, signal)
-    await removeTicketCheckout(current.project, base, `${current.id}-${last.runId}`, last.candidate)
+    await removeTicketCheckout(current.project, base, last.checkout ?? `${current.id}-${last.runId}`, last.candidate)
       .catch(error => rt.warn('engineering: could not clean merged Ticket %s: %s', current.id, error))
     current.merge = { ...result, ...(base?.commit ? { base: base.commit } : {}), mergedAt: Date.now() }
     await save(current)
@@ -475,6 +568,72 @@ export function install(rt) {
       if (previous.status === 'running') throw new Error(`Attempt ${previous.number} is still running. Rework was not started.`)
       if (previous.status === 'delivered') throw new Error('The Ticket already has a delivered candidate.')
     }
+    if (args.action === 'resume') {
+      if (!current) throw new Error('No engineering Ticket with that id.')
+      if (!Number.isSafeInteger(args.attempt) || args.attempt < 1) throw new Error('Resume requires the attempt number from status.')
+      const existing = current.attempts.findLast(entry => entry.continuation?.sourceAttempt === args.attempt)
+      if (existing) {
+        if (existing === previous) return report(current)
+        throw new Error(`Attempt ${existing.number} continued attempt ${args.attempt}; attempt ${previous.number} is current.`)
+      }
+      if (args.confirm !== true) throw new Error('Continuing a retained attempt requires explicit confirmation (confirm: true).')
+      if (!previous) throw new Error('No engineering attempt to resume.')
+      if (args.attempt !== previous.number) throw new Error(`Attempt ${previous.number} is current. Resume was not started.`)
+      if (previous.status === 'running') throw new Error(`Attempt ${previous.number} is still running. Resume was not started.`)
+      if (previous.status === 'delivered') throw new Error('The Ticket already has a delivered candidate.')
+      if (previous.status === 'rework') throw new Error(`Attempt ${previous.number} ended with review findings. Use rework to start from the base.`)
+      if (!previous.worktree) throw new Error(`Attempt ${previous.number} has no retained worktree to continue.`)
+      const sourceBase = previous.base ?? current.base
+      const retained = await openRetainedCheckout(current.project, sourceBase,
+        { path: previous.worktree, branch: previous.branch }, exec.signal)
+      const changed = await retained.changes()
+      const evidence = {}
+      for (const name of ['implementer.md', 'verification.md', 'verification.json', 'candidate.diff']) {
+        evidence[name] = await exists(join(root, current.id, `attempt-${previous.number}`, name))
+      }
+      await begin(current, routeOf(exec), exec.signal, {
+        base: sourceBase,
+        worktree: retained.path,
+        branch: retained.branch,
+        checkout: retained.name,
+        continuation: {
+          sourceAttempt: previous.number,
+          sourceRunId: previous.runId ?? null,
+          sourceStatus: previous.status,
+          sourceError: previous.error,
+          worktree: retained.path,
+          branch: retained.branch,
+          retainedFileCount: changed.length,
+          retainedFiles: changed.slice(0, 50),
+          evidence,
+          rerunVerification: evidence['verification.md'] !== true,
+        },
+      })
+      return report(current)
+    }
+    if (args.action === 'adopt') {
+      if (!current) throw new Error('No engineering Ticket with that id.')
+      const commit = typeof args.commit === 'string' ? args.commit.trim() : ''
+      if (!COMMIT_SHA.test(commit)) throw new Error('Adopt requires the full local commit SHA of the manual completion.')
+      const existing = current.attempts.findLast(entry => entry.adopt?.commit === commit)
+      if (existing) {
+        if (existing === previous) return report(current)
+        throw new Error(`That manual completion is already attempt ${existing.number}; attempt ${previous.number} is current.`)
+      }
+      if (args.confirm !== true) throw new Error('Adopting a manual completion requires explicit confirmation (confirm: true).')
+      if (previous?.status === 'running') throw new Error(`Attempt ${previous.number} is still running. Adopt was not started.`)
+      if (previous?.status === 'delivered') throw new Error('The Ticket already has a delivered candidate.')
+      const source = await manualCandidate(current.project.repo, current.base.commit, commit,
+        { branch: args.sourceBranch || undefined, worktree: args.sourceWorktree || undefined }, exec.signal)
+      await begin(current, routeOf(exec), exec.signal, {
+        base: current.base,
+        stage: 'verification',
+        checkout: `adopt-${randomUUID()}`,
+        adopt: { commit, base: current.base.commit, branch: source.branch, branchTip: source.branchTip,
+          worktree: source.worktree, branches: source.branches },
+      })
+      return report(current)
+    }
     const route = routeOf(exec)
     let ticket = current
     if (!ticket) {
@@ -511,14 +670,17 @@ export function install(rt) {
   }), { when: async ({ agent }) => { await rt.load(); return ownerOf(agent) !== undefined } })
 
   ctx.tools.register(defineTool({
-    name: 'engineering_ticket', description: 'Read the active project overview, start an approved Ticket, check one Ticket, rework a specific attempt, merge a delivered Ticket, or save a delivery retrospective.',
+    name: 'engineering_ticket', description: 'Read the active project overview, start an approved Ticket, check one Ticket, resume a failed or interrupted attempt in its retained worktree, adopt a manually finished local commit, rework a specific attempt, merge a delivered Ticket, or save a delivery retrospective.',
     parameters: {
-      action: { type: 'string', enum: ['overview', 'start', 'status', 'rework', 'retro', 'merge'], required: true },
+      action: { type: 'string', enum: ['overview', 'start', 'status', 'resume', 'adopt', 'rework', 'retro', 'merge'], required: true },
       id: { type: 'string', description: 'Stable lowercase Ticket slug, required for actions other than overview' },
       spec: textParam('Approved Spec Markdown for start'), ticket: textParam('Approved Ticket Markdown for start'),
-      attempt: { type: 'integer', description: 'Current attempt number for rework' },
+      attempt: { type: 'integer', description: 'Attempt number for resume or rework' },
+      commit: textParam('Full local commit SHA of the manually finished work for adopt'),
+      sourceBranch: textParam('Local branch that proves where the manual completion came from'),
+      sourceWorktree: textParam('Registered worktree path that proves where the manual completion came from'),
       text: textParam('Evidence-based retrospective Markdown for retro'),
-      confirm: { type: 'boolean', description: 'Explicit user confirmation for merge' },
+      confirm: { type: 'boolean', description: 'Explicit user confirmation for merge, resume, or adopt' },
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },
     }, output,
     async execute(args, exec) {
