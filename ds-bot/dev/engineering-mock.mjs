@@ -247,8 +247,8 @@ export function engineeringReply(messages, tools, system) {
   }
   if (request.startsWith(dialogue.adoptFinal)) {
     const commit = /([a-f0-9]{40})/.exec(lastText)?.[1]
-    const branch = /\bbranch (\S+)/.exec(lastText)?.[1]
-    const worktree = /\bworktree (\S+)/.exec(lastText)?.[1]
+    const branch = /\bbranch ([^\s，]+)/.exec(lastText)?.[1]
+    const worktree = /\bworktree ([^\s，]+)/.exec(lastText)?.[1]
     if (commit && branch && worktree) {
       return use('engineering_ticket', { action: 'adopt', id: example.id, commit, sourceBranch: branch, sourceWorktree: worktree, confirm: true })
     }
