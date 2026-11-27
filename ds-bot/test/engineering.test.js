@@ -753,8 +753,16 @@ test('delivery waits for the final SHA to match the reviewed candidate, then mer
 
   const countCommits = () => Number(execFileSync('git', ['-C', repo, 'rev-list', '--count', 'HEAD'], { encoding: 'utf8' }))
   const count = countCommits()
+  // The merged record belongs to the merge, not to a branch that moved later.
+  execFileSync('git', ['-C', repo, 'update-ref', `refs/heads/${checkout.branch}`, moved])
+  const afterMove = JSON.parse(await call('engineering_ticket', { action: 'status', id: 'final-sha' }))
+  assert.equal(afterMove.delivery.state, 'merged')
+  assert.equal(afterMove.delivery.final, reviewed)
+  assert.equal(afterMove.delivery.reviewed, reviewed)
   const replay = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'final-sha', confirm: true }))
   assert.equal(replay.merge.mergeCommit, merged.merge.mergeCommit)
+  assert.equal(replay.delivery.state, 'merged')
+  assert.equal(replay.delivery.final, reviewed)
   assert.equal(countCommits(), count)
 
   const retro = JSON.parse(await call('engineering_ticket', {
@@ -847,6 +855,19 @@ test('delivery names the missing verification or review axis for the final candi
   assert.equal(reworkAxis.delivery.axes.spec, 'rework')
   assert.deepEqual(reworkAxis.delivery.missing, ['spec'])
   assert.equal(execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), base)
+})
+
+test('a persisted merge stays the delivery record when its evidence metadata is incomplete', async t => {
+  const { open, put } = await storedTicket(t, 'delivered')
+  const candidate = 'a'.repeat(40)
+  const mergeCommit = 'b'.repeat(40)
+  await put({ id: 'case', merge: { branch: 'main', merged: candidate, mergeCommit, alreadyMerged: false, mergedAt: 1 },
+    attempts: [{ number: 1, runId: 'run-1', status: 'delivered', stage: 'delivered', candidate }] })
+  const receipt = JSON.parse(await open().call('status'))
+  assert.equal(receipt.delivery.state, 'merged')
+  assert.equal(receipt.delivery.final, candidate)
+  assert.equal(receipt.merge.mergeCommit, mergeCommit)
+  assert.deepEqual(receipt.delivery.missing, ['verification', 'standards', 'spec'])
 })
 
 test('each review must give a structured, unambiguous verdict', () => {

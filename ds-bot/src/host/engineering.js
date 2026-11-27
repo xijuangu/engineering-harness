@@ -192,39 +192,53 @@ export function install(rt) {
       && (checks.failedCommands ?? 0) < commands
   }
 
-  function deliveryReason({ reviewed, final, missing }) {
+  function evidenceNames(missing) {
     const names = missing.map(name => name === 'standards' ? 'Standards review' : name === 'spec' ? 'Spec review' : 'project verification')
-    const listed = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]
+    return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]
+  }
+
+  function deliveryReason({ reviewed, final, missing }) {
+    const listed = evidenceNames(missing)
     return final === reviewed
       ? `The final SHA ${final} is missing ${listed}; the Ticket cannot be delivered until this evidence is recorded for the final candidate.`
       : `The Ticket branch moved from the reviewed candidate ${reviewed} to ${final}. The final SHA ${final} has no ${listed}; the recorded evidence applies only to ${reviewed}. A fresh verification and dual-axis review of the final SHA are required before delivery.`
   }
 
-  // Verification and both review verdicts belong to one attempt candidate. The
-  // final SHA is the Ticket branch tip, so a later commit leaves that evidence
-  // behind instead of letting it release the new commit.
+  // A stored merge is the delivery record: a branch that moves later cannot
+  // rewrite it. Only an unmerged Ticket follows its active branch tip.
   async function deliveryOf(ticket, signal) {
     const attempt = ticket.attempts.at(-1)
     if (!attempt) return undefined
+    const missing = [
+      ...(recordedVerification(attempt) ? [] : ['verification']),
+      ...REVIEW_AXES.filter(axis => attempt.reviews?.[axis]?.verdict !== 'pass'),
+    ]
+    const axes = Object.fromEntries(REVIEW_AXES.map(axis => [axis, attempt.reviews?.[axis]?.verdict ?? 'missing']))
+    const verification = missing.includes('verification') ? 'missing' : 'recorded'
+    const merge = ticket.merge
+    if (typeof merge?.mergeCommit === 'string') {
+      const final = typeof merge.merged === 'string' ? merge.merged : attempt.candidate
+      const reviewed = typeof attempt.candidate === 'string' ? attempt.candidate : final
+      return {
+        state: 'merged', reviewed, final, moved: false, merged: true, mergeCommit: merge.mergeCommit,
+        verification, axes, missing,
+        ...(missing.length ? { reason: `The Ticket was already merged as ${merge.mergeCommit}; the recorded evidence for the merged final SHA ${final} is missing ${evidenceNames(missing)}.` } : {}),
+      }
+    }
     const reviewed = typeof attempt.candidate === 'string' ? attempt.candidate : undefined
     if (attempt.status !== 'delivered' || reviewed === undefined) return { state: 'pending' }
     const tip = await branchTip(ticket.project?.repo, attempt.branch, signal)
     const final = tip ?? reviewed
     const moved = tip !== undefined && tip !== reviewed
-    const missing = moved
-      ? ['verification', ...REVIEW_AXES]
-      : [
-          ...(recordedVerification(attempt) ? [] : ['verification']),
-          ...REVIEW_AXES.filter(axis => attempt.reviews?.[axis]?.verdict !== 'pass'),
-        ]
+    const activeMissing = moved ? ['verification', ...REVIEW_AXES] : missing
     return {
-      state: missing.length ? 'blocked' : ticket.merge?.mergeCommit ? 'merged' : 'ready',
+      state: activeMissing.length ? 'blocked' : 'ready',
       reviewed, final, moved,
-      verification: missing.includes('verification') ? 'missing' : 'recorded',
+      verification: activeMissing.includes('verification') ? 'missing' : 'recorded',
       axes: Object.fromEntries(REVIEW_AXES.map(axis => [axis,
         moved || attempt.reviews?.[axis]?.verdict === undefined ? 'missing' : attempt.reviews[axis].verdict])),
-      missing,
-      ...(missing.length ? { reason: deliveryReason({ reviewed, final, missing }) } : {}),
+      missing: activeMissing,
+      ...(activeMissing.length ? { reason: deliveryReason({ reviewed, final, missing: activeMissing }) } : {}),
     }
   }
 
@@ -729,6 +743,12 @@ export function install(rt) {
         const delivery = await deliveryOf(current, exec.signal)
         if (current.merge?.mergeCommit || delivery.moved !== true) {
           throw new Error('The Ticket already has a delivered candidate. Adopt is only for an unmerged Ticket whose branch moved after review.')
+        }
+        if (commit !== delivery.final) {
+          throw new Error('Adopt must name the current final branch tip of this Ticket after a post-review commit.')
+        }
+        if (args.sourceBranch !== undefined && args.sourceBranch !== previous.branch) {
+          throw new Error('The adopt source branch must be the Ticket branch that moved after review.')
         }
         drifted = true
       }

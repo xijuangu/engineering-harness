@@ -442,6 +442,21 @@ test('a delivered Ticket takes a post-review branch tip through adopt, re-verifi
       && /Standards review/.test(error.message) && /Spec review/.test(error.message))
   assert.equal((await testHarness.state('drift-ticket')).attempts.length, 1)
 
+  // Another branch can point at the earlier reviewed A, but the drift gate only
+  // accepts the Ticket branch's current final tip.
+  git(first.worktree, 'branch', 'older-reviewed-alias', first.candidate)
+  await assert.rejects(testHarness.call({
+    action: 'adopt', id: 'drift-ticket', commit: first.candidate, sourceBranch: 'older-reviewed-alias', confirm: true,
+  }), /branch tip|final SHA|source branch/)
+  assert.equal((await testHarness.state('drift-ticket')).attempts.length, 1)
+
+  // Naming the final tip from a different source branch is not the Ticket branch.
+  git(first.worktree, 'branch', 'copied-final', final)
+  await assert.rejects(testHarness.call({
+    action: 'adopt', id: 'drift-ticket', commit: final, sourceBranch: 'copied-final', confirm: true,
+  }), /Ticket branch|source branch/)
+  assert.equal((await testHarness.state('drift-ticket')).attempts.length, 1)
+
   const receipt = JSON.parse(await testHarness.call({
     action: 'adopt', id: 'drift-ticket', commit: final, sourceBranch: first.branch, sourceWorktree: first.worktree, confirm: true,
   }))
