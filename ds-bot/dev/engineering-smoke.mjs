@@ -487,6 +487,15 @@ test('supports valid issue numbers', () => {
   assert.match(git(repo, 'show', `${resumed.candidate}:${recovered.retainedFile}`), new RegExp(recovered.marker))
   assert.equal(new Set(Object.values(resumed.sessions)).size, 3)
   git(repo, 'switch', '-q', targetBranch)
+  await send(dialogue.status.replace(example.id, recovered.id))
+  await reply(new RegExp(`Engineering ticket receipt:.*"id":"issue-code-recovered".*"status":"delivered"`))
+  const recoveredReceiptItem = (await chat()).items.filter(item => item.kind === 'bot'
+    && item.text.includes('Engineering ticket receipt:') && item.text.includes('"id":"issue-code-recovered"')).at(-1)
+  const recoveredReceipt = JSON.parse(recoveredReceiptItem.text.slice(recoveredReceiptItem.text.indexOf('{')))
+  assert.equal(recoveredReceipt.candidate, resumed.candidate)
+  assert.deepEqual(recoveredReceipt.sessions, resumed.sessions)
+  assert.deepEqual(recoveredReceipt.history[1].sessions, resumed.sessions)
+  assert.deepEqual(recoveredReceipt.history[0].sessions, retained.sessions)
   console.log('PASS Main resumed the retained worktree and both reviewers saw the pinned candidate after the daily checkout moved')
 
   // A manually finished local commit is adopted by its full SHA and reviewed.
@@ -526,6 +535,16 @@ test('supports valid issue numbers', () => {
   assert.match(git(repo, 'show', `${manual}:${adopted.file}`), new RegExp(adopted.marker))
   assert.equal(new Set(Object.values(adoptedSettled.sessions)).size, 3)
   git(repo, 'switch', '-q', targetBranch)
+  await send(dialogue.status.replace(example.id, adopted.id))
+  await reply(new RegExp(`Engineering ticket receipt:.*"id":"issue-code-adopted".*"status":"delivered"`))
+  const adoptedReceiptItem = (await chat()).items.filter(item => item.kind === 'bot'
+    && item.text.includes('Engineering ticket receipt:') && item.text.includes('"id":"issue-code-adopted"')).at(-1)
+  const adoptedReceipt = JSON.parse(adoptedReceiptItem.text.slice(adoptedReceiptItem.text.indexOf('{')))
+  assert.equal(adoptedReceipt.candidate, manual)
+  assert.equal(adoptedReceipt.adopt.commit, manual)
+  assert.deepEqual(adoptedReceipt.sessions, adoptedSettled.sessions)
+  assert.deepEqual(adoptedReceipt.history[1].sessions, adoptedSettled.sessions)
+  assert.deepEqual(adoptedReceipt.history[0].reviews, {})
   console.log('PASS Main adopted the manual SHA and both reviewers read the pinned candidate after the daily checkout moved')
 
   const recoveryCalls = (await modelCalls()).filter(call => /Engineering (standards|spec) Reviewer\./.test(call.last))
