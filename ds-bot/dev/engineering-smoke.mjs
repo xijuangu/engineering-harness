@@ -850,11 +850,13 @@ test('supports valid issue numbers', () => {
 
   // Keep B. The user picks the full final branch tip and the existing adopt
   // entry re-runs verification and opens fresh Standards/Spec Sessions on B.
+  const adoptErrors = (await chat()).items.filter(item => item.kind === 'bot' && typeof item.text === 'string'
+    && item.text.startsWith('Engineering request failed:')).length
   await send(`${dialogue.adoptFinal}${moved} branch ${second.branch} worktree ${second.worktree}，确认采纳。`)
   await eventually('the adopt request to be accepted', async () => {
-    const error = (await chat()).items.find(item => item.kind === 'bot' && typeof item.text === 'string'
+    const failures = (await chat()).items.filter(item => item.kind === 'bot' && typeof item.text === 'string'
       && item.text.startsWith('Engineering request failed:'))
-    if (error) throw new Error(error.text)
+    if (failures.length > adoptErrors) throw new Error(failures.at(-1).text)
     return (await attempts()).length >= 3
   })
   const adoptedFinal = await eventually('the adopted final branch tip to settle', async () => {
