@@ -177,6 +177,7 @@ export function install(rt) {
       history: ticket.attempts.map(entry => ({ number: entry.number, status: entry.status, stage: entry.stage,
         base: (entry.base ?? ticket.base).commit, worktree: entry.worktree, branch: entry.branch, checkout: entry.checkout,
         candidate: entry.candidate, continuation: entry.continuation?.sourceAttempt, adopt: entry.adopt?.commit,
+        sessions: entry.sessions, reviews: entry.reviews,
         error: entry.error, evidence: join(root, ticket.id, `attempt-${entry.number}`) })),
       merge: ticket.merge, error: attempt.error, evidence: join(root, ticket.id), retro: ticket.retro === true })
   }
