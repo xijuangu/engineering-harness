@@ -94,7 +94,9 @@ test('api/bot engineering endpoints manage projects and require confirmation for
   writeFileSync(join(ticketDir, 'state.json'), JSON.stringify({
     id: 'ui-t1', owner: mainId, project: { repo: repoB, worktrees }, base: { repo: repoB, commit: baseCommit },
     spec: 'Spec', body: 'Ticket',
-    attempts: [{ number: 1, runId: 'r1', status: 'delivered', stage: 'delivered', worktree: checkout.path, branch: checkout.branch, candidate: commit }],
+    attempts: [{ number: 1, runId: 'r1', status: 'delivered', stage: 'delivered', worktree: checkout.path, branch: checkout.branch, candidate: commit,
+      verification: '$ npm test [status: ok]', checks: { commands: 1, failedCommands: 0 },
+      reviews: { standards: { verdict: 'pass', findings: [] }, spec: { verdict: 'pass', findings: [] } } }],
   }))
 
   const unconfirmed = await call('engineering-ticket-merge', { id: 'ui-t1' })

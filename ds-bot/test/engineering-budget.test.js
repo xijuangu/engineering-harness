@@ -230,7 +230,7 @@ test('a completed Implementer with an uncollected background check is not delive
   assert.equal(attempt.endReason, 'failed')
   assert.equal(attempt.candidate, undefined)
   assert.deepEqual(attempt.reviews, {})
-  assert.deepEqual(attempt.checks, { commands: 1, failedCommands: 0 })
+  assert.deepEqual(attempt.checks, { commands: 1, failedCommands: 0, unknownCommands: 1 })
   assert.deepEqual(attempt.skills, [])
   assert.match(attempt.verification, /\$ npm run verify \[status: unknown \(background job job-1\)\]/)
   assert.match(attempt.error, /partial evidence/)
@@ -296,7 +296,7 @@ test('a Ticket that reaches its budget keeps partial verification evidence, reas
   const { attempt } = await settle(app.state, 30_000)
   assert.equal(attempt.status, 'failed')
   assert.equal(attempt.endReason, 'timeout')
-  assert.deepEqual(attempt.checks, { commands: 3, failedCommands: 0 })
+  assert.deepEqual(attempt.checks, { commands: 3, failedCommands: 0, unknownCommands: 1 })
   assert.deepEqual(attempt.skills, [
     { role: 'implementer', name: 'tdd', result: 'loaded', session: attempt.sessions.implementer },
   ])

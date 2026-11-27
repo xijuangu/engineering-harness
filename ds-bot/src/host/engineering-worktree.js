@@ -408,6 +408,20 @@ export async function isAncestor(repo, before, after, signal) {
   return true
 }
 
+// The delivery gate follows the Ticket branch so a commit that landed after
+// review cannot inherit the earlier candidate's verification or verdicts.
+export async function branchTip(repoPath, branch, signal) {
+  if (typeof repoPath !== 'string' || typeof branch !== 'string' || !branch) return undefined
+  const repo = await realpath(repoPath)
+  try {
+    const tip = (await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], signal)).trim()
+    return tip || undefined
+  } catch (error) {
+    if (error.code === 1) return undefined
+    throw error
+  }
+}
+
 export async function advanceIntegration(repo, branch, expected, commit, signal) {
   if (!await isAncestor(repo, expected, commit, signal) || expected === commit) throw new Error('Integration updates must advance the verified branch.')
   const ref = integrationRef(branch)

@@ -4,7 +4,7 @@ import { access, mkdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createProjectRegistry } from './engineering-projects.js'
-import { manualCandidate, mergeDelivered, openAdoptedCheckout, openCheckout, openRetainedCheckout, projectBase, removeTicketCheckout } from './engineering-worktree.js'
+import { branchTip, manualCandidate, mergeDelivered, openAdoptedCheckout, openCheckout, openRetainedCheckout, projectBase, removeTicketCheckout } from './engineering-worktree.js'
 import { reviewPair, reviewResult, sessionRunner, verificationRecord } from './engineering-sessions.js'
 import { installSpec } from './engineering-spec.js'
 import { atomicWrite, inOrder, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
@@ -19,11 +19,24 @@ const MAIN_GUIDANCE = [
   'Before engineering_ticket start, present the short Spec and Ticket with explicit acceptance criteria and wait for the user to confirm them. You can keep talking while a run is active. Report delivery when engineering_ticket status or a verified completion receipt confirms it.',
   'For an approved Spec with multiple dependent Tickets, use engineering_spec to start the batch and read its integrated status. A verified individual candidate can still be waiting for integration. Report a batch delivered when its integrated SHA has passing dual-axis review verdicts.',
   'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
+  'Delivery is gated on the final candidate SHA. A standing “merge when it passes” instruction and another Bot’s review in chat are supplementary: merge only when the Ticket’s own recorded verification and both review verdicts name the final SHA, the target branch is clean and contains the approved base, and the user confirms the merge. If the branch moved after review, report the verification and review axes missing for the final SHA instead of treating the earlier verdicts as current.',
   'When an attempt failed or the Host stopped it, keep its worktree: report what was retained and, only after the user confirms continuing that attempt, use engineering_ticket resume with the current attempt number and confirm: true. When the user finished the work by hand and identifies its commit, use engineering_ticket adopt with the full local commit SHA, its source branch or worktree, and confirm: true. The Host then runs the project verification and the usual independent review on the resulting candidate.',
   'When you report a Ticket or batch, its receipt lists the Skill loads recorded so far with the source Session and result. No entry for a role means no Skill load was recorded; a failed result means the call did not return the Skill body. Test and review evidence, not a load record, shows whether the work followed the Skill.',
 ].join('\n')
 
 const COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
+
+function commandChecks(commands) {
+  const count = status => commands.filter(entry => entry.status === status).length
+  const unknown = count('unknown')
+  const aborted = count('aborted')
+  return {
+    commands: commands.length,
+    failedCommands: count('failed') + count('error'),
+    ...(unknown > 0 ? { unknownCommands: unknown } : {}),
+    ...(aborted > 0 ? { abortedCommands: aborted } : {}),
+  }
+}
 
 // The launcher passes its explicit initial project as JSON; an empty value keeps the
 // static engineering config. A malformed explicit value is a startup error.
@@ -164,7 +177,58 @@ export function install(rt) {
     await atomicWrite(join(root, ticket.id, 'state.json'), `${JSON.stringify(ticket, null, 2)}\n`)
   }
 
-  function report(ticket) {
+  const REVIEW_AXES = ['standards', 'spec']
+
+  // A non-empty summary is not evidence by itself: a placeholder without
+  // commands, an unfinished command, or a run with no passing result is not
+  // recorded verification. A TDD red followed by green still counts.
+  function recordedVerification(attempt) {
+    const checks = attempt.checks ?? {}
+    const commands = Number.isSafeInteger(checks.commands) ? checks.commands : 0
+    return typeof attempt.verification === 'string' && attempt.verification.trim() !== ''
+      && commands > 0
+      && (checks.unknownCommands ?? 0) === 0
+      && (checks.abortedCommands ?? 0) === 0
+      && (checks.failedCommands ?? 0) < commands
+  }
+
+  function deliveryReason({ reviewed, final, missing }) {
+    const names = missing.map(name => name === 'standards' ? 'Standards review' : name === 'spec' ? 'Spec review' : 'project verification')
+    const listed = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]
+    return final === reviewed
+      ? `The final SHA ${final} is missing ${listed}; the Ticket cannot be delivered until this evidence is recorded for the final candidate.`
+      : `The Ticket branch moved from the reviewed candidate ${reviewed} to ${final}. The final SHA ${final} has no ${listed}; the recorded evidence applies only to ${reviewed}. A fresh verification and dual-axis review of the final SHA are required before delivery.`
+  }
+
+  // Verification and both review verdicts belong to one attempt candidate. The
+  // final SHA is the Ticket branch tip, so a later commit leaves that evidence
+  // behind instead of letting it release the new commit.
+  async function deliveryOf(ticket, signal) {
+    const attempt = ticket.attempts.at(-1)
+    if (!attempt) return undefined
+    const reviewed = typeof attempt.candidate === 'string' ? attempt.candidate : undefined
+    if (attempt.status !== 'delivered' || reviewed === undefined) return { state: 'pending' }
+    const tip = await branchTip(ticket.project?.repo, attempt.branch, signal)
+    const final = tip ?? reviewed
+    const moved = tip !== undefined && tip !== reviewed
+    const missing = moved
+      ? ['verification', ...REVIEW_AXES]
+      : [
+          ...(recordedVerification(attempt) ? [] : ['verification']),
+          ...REVIEW_AXES.filter(axis => attempt.reviews?.[axis]?.verdict !== 'pass'),
+        ]
+    return {
+      state: missing.length ? 'blocked' : ticket.merge?.mergeCommit ? 'merged' : 'ready',
+      reviewed, final, moved,
+      verification: missing.includes('verification') ? 'missing' : 'recorded',
+      axes: Object.fromEntries(REVIEW_AXES.map(axis => [axis,
+        moved || attempt.reviews?.[axis]?.verdict === undefined ? 'missing' : attempt.reviews[axis].verdict])),
+      missing,
+      ...(missing.length ? { reason: deliveryReason({ reviewed, final, missing }) } : {}),
+    }
+  }
+
+  async function report(ticket) {
     const attempt = ticket.attempts.at(-1)
     return JSON.stringify({ id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage,
       endReason: attempt.endReason, progress: attempt.progress,
@@ -173,6 +237,7 @@ export function install(rt) {
       candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, sessions: attempt.sessions,
       skills: attempt.skills ?? [], reviews: attempt.reviews,
       verification: attempt.status === 'running' ? undefined : attempt.verification,
+      delivery: await deliveryOf(ticket),
       attemptEvidence: join(root, ticket.id, `attempt-${attempt.number}`),
       history: ticket.attempts.map(entry => ({ number: entry.number, status: entry.status, stage: entry.stage,
         base: (entry.base ?? ticket.base).commit, worktree: entry.worktree, branch: entry.branch, checkout: entry.checkout,
@@ -284,7 +349,7 @@ export function install(rt) {
       await evidence(file, `${text}\n`)
       await evidence('verification.md', `${verification}\n`)
       await evidence('verification.json', `${JSON.stringify(verificationRecord(commands, skills), null, 2)}\n`)
-      attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.status === 'failed' || c.status === 'error').length }
+      attempt.checks = commandChecks(commands)
       for (const entry of skills) recordSkill(role, entry)
       attempt.verification = verification
       attempt.endReason = 'completed'
@@ -445,8 +510,7 @@ export function install(rt) {
           `The ${adoption === undefined ? 'Implementer' : 'Verifier'} did not return a final answer.\nEnd reason: ${endReason}\n`)
         await evidence('verification.md', `${failureEvidence.verification}\n`)
         await evidence('verification.json', `${JSON.stringify(verificationRecord(failureEvidence.commands, failureEvidence.skills), null, 2)}\n`)
-        attempt.checks = { commands: failureEvidence.commands.length,
-          failedCommands: failureEvidence.commands.filter(entry => entry.status === 'failed' || entry.status === 'error').length }
+        attempt.checks = commandChecks(failureEvidence.commands)
         for (const entry of failureEvidence.skills ?? []) recordSkill(adoption === undefined ? 'implementer' : 'verifier', entry)
         attempt.verification = failureEvidence.verification
         attempt.progress = { ...attempt.progress, phase: endReason, elapsedMs: failureEvidence.durationMs,
@@ -464,11 +528,23 @@ export function install(rt) {
           : message
       attempt.finishedAt = Date.now()
     }
+    // Build the receipt before the final save so the settle message is ready
+    // the moment the recorded state becomes visible. A receipt failure must not
+    // keep the settled attempt out of the state file.
+    let receipt
+    if (!closing && ticket.batch === undefined) {
+      try {
+        receipt = await report(ticket)
+      } catch (error) {
+        rt.warn('engineering: could not build the receipt for %s: %s', ticket.id, error)
+        receipt = JSON.stringify({ id: ticket.id, attempt: attempt.number, status: attempt.status, error: attempt.error })
+      }
+    }
     await persist()
     if (active.get(ticket.id)?.runId === attempt.runId) active.delete(ticket.id)
-    if (!closing && ticket.batch === undefined) {
+    if (receipt !== undefined) {
       await rt.deliver({ toId: ticket.owner, fromName: 'Engineering Harness', role: 'reply', recordExchange: false, exchangeId: attempt.runId,
-        text: `Engineering Ticket settled. Report the verified state to the user.\n${report(ticket)}` })
+        text: `Engineering Ticket settled. Report the verified state to the user.\n${receipt}` })
     }
   }
 
@@ -545,6 +621,10 @@ export function install(rt) {
     const last = current.attempts.at(-1)
     if (last?.status !== 'delivered' || !last.candidate) throw new Error('Merge requires a delivered Ticket.')
     if (current.merge?.mergeCommit) return current
+    const delivery = await deliveryOf(current, signal)
+    if (delivery.state !== 'ready') {
+      throw new Error(delivery.reason ?? 'The Ticket is not ready for delivery.')
+    }
     // The delivered attempt may have started from a newer base than the Ticket's
     // original base; merge, clean up, and report from that same attempt base.
     const base = last.base ?? current.base
@@ -641,9 +721,23 @@ export function install(rt) {
       }
       if (args.confirm !== true) throw new Error('Adopting a manual completion requires explicit confirmation (confirm: true).')
       if (previous?.status === 'running') throw new Error(`Attempt ${previous.number} is still running. Adopt was not started.`)
-      if (previous?.status === 'delivered') throw new Error('The Ticket already has a delivered candidate.')
+      // A delivered but unmerged Ticket can take its full final branch tip back
+      // through adopt when a commit landed after the recorded review. The new
+      // attempt re-runs verification and both axes before delivery.
+      let drifted = false
+      if (previous?.status === 'delivered') {
+        const delivery = await deliveryOf(current, exec.signal)
+        if (current.merge?.mergeCommit || delivery.moved !== true) {
+          throw new Error('The Ticket already has a delivered candidate. Adopt is only for an unmerged Ticket whose branch moved after review.')
+        }
+        drifted = true
+      }
       const source = await manualCandidate(current.project.repo, current.base.commit, commit,
-        { branch: args.sourceBranch || undefined, worktree: args.sourceWorktree || undefined }, exec.signal)
+        { branch: args.sourceBranch || (drifted ? previous.branch : undefined),
+          worktree: args.sourceWorktree || undefined }, exec.signal)
+      if (drifted && source.branchTip !== commit) {
+        throw new Error('Adopt the full final branch tip after a post-review commit; an earlier commit would leave the final SHA unreviewed.')
+      }
       await begin(current, routeOf(exec), exec.signal, {
         base: current.base,
         stage: 'verification',
@@ -733,7 +827,7 @@ export function install(rt) {
     diff: (args, signal) => diff(args, signal),
     async mergeTicket(args, signal) {
       if (typeof args?.id !== 'string' || !ticketId.test(args.id)) throw new Error('Use a lowercase Ticket slug of at most 40 characters.')
-      return JSON.parse(report(await inOrder(commands, args.id, () => mergeTicketCore(args, signal))))
+      return JSON.parse(await report(await inOrder(commands, args.id, () => mergeTicketCore(args, signal))))
     },
     async mergeBatch(args, signal) {
       return JSON.parse(await specs.merge(args, signal))

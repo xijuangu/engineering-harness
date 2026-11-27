@@ -579,7 +579,7 @@ test('delivered standalone Ticket merges via --no-ff only after explicit confirm
   await writeFile(join(ticketDir, 'state.json'), JSON.stringify({
     id: 'feat-1', owner: 'main', project: { repo, worktrees }, base: { repo, commit: baseCommit, branch: targetBranch },
     spec: 'Spec', body: 'Ticket',
-    attempts: [{ number: 1, runId: 'run-1', status: 'delivered', stage: 'delivered', worktree: checkout.path, branch: checkout.branch, candidate: commit, reviews: { standards: { verdict: 'pass', findings: [] }, spec: { verdict: 'pass', findings: [] } } }],
+    attempts: [{ number: 1, runId: 'run-1', status: 'delivered', stage: 'delivered', worktree: checkout.path, branch: checkout.branch, candidate: commit, verification: '$ npm test [status: ok]', checks: { commands: 1, failedCommands: 0 }, reviews: { standards: { verdict: 'pass', findings: [] }, spec: { verdict: 'pass', findings: [] } } }],
   }))
 
   await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'feat-1' }), /explicit confirmation/i)
@@ -658,7 +658,8 @@ test('a delivered Ticket merges, cleans, and reports from its attempt base when 
     base: { repo, commit: staleBase, branch: targetBranch }, spec: 'Spec', body: 'Ticket',
     attempts: [{
       number: 1, runId: 'run-1', status: 'delivered', stage: 'delivered', worktree: checkout.path,
-      branch: checkout.branch, candidate: commit, base: { repo, commit: attemptBase, branch: targetBranch },
+      branch: checkout.branch, candidate: commit, verification: '$ npm test [status: ok]', checks: { commands: 1, failedCommands: 0 },
+      base: { repo, commit: attemptBase, branch: targetBranch },
       reviews: { standards: { verdict: 'pass', findings: [] }, spec: { verdict: 'pass', findings: [] } },
     }],
   }))
@@ -669,6 +670,183 @@ test('a delivered Ticket merges, cleans, and reports from its attempt base when 
   assert.equal(execFileSync('git', ['-C', repo, 'show', '-s', '--format=%P', merged.merge.mergeCommit], { encoding: 'utf8' }).trim(), `${attemptBase} ${commit}`)
   assert.equal(await readFile(join(repo, 'docs/attempt.md'), 'utf8'), '# Attempt base\n')
   assert.doesNotMatch(execFileSync('git', ['-C', repo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' }), /feat-attempt-run-1/)
+})
+
+test('delivery waits for the final SHA to match the reviewed candidate, then merges and replays safely', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-final-sha-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const repoRaw = join(home, 'repo')
+  await mkdir(repoRaw)
+  await writeFile(join(repoRaw, 'app.mjs'), 'export const v = 1\n')
+  execFileSync('git', ['-C', repoRaw, 'init', '-q'])
+  execFileSync('git', ['-C', repoRaw, 'add', '.'])
+  execFileSync('git', ['-C', repoRaw, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'init'])
+  const repo = await realpath(repoRaw)
+  const targetBranch = execFileSync('git', ['-C', repo, 'symbolic-ref', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
+
+  const tools = new Map()
+  const runtime = {
+    ctx: { tools: { register(d) { tools.set(d.name, d) }, guard() {} }, on() {}, effect() {}, workspaceRegistry: { async archiveSession() {} } },
+    config: {}, home, chatOwners: new Map([['main-chat', 'main']]), isMain: id => id === 'main',
+    botOf: () => ({ name: 'Main' }), cleanWorkDir: realpath, sessionsOfBot: () => ['main-chat'], approveFolder: async () => {},
+    updateBot: async () => {},
+    load: async () => {}, refresh: async () => {}, readOnly: () => undefined, ownsHomeLock: () => true, warn() {},
+  }
+  install(runtime)
+  const call = (name, args, id = 'main-chat') => tools.get(name).execute(args, { agent: { id }, signal: new AbortController().signal })
+  await call('engineering_project', { action: 'register', repo })
+  const worktrees = JSON.parse(await call('engineering_project', { action: 'list' })).projects[0].worktrees
+  const baseCommit = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const checkout = await (await import('../src/host/engineering-worktree.js')).openCheckout(
+    { repo, worktrees }, { repo, commit: baseCommit, standards: '', standardsFiles: [] }, 'final-sha-run-1',
+  )
+  await checkout.write('docs/gate.md', '# Gate\n')
+  const { commit: reviewed } = await checkout.commit()
+
+  const ticketDir = join(home, 'engineering', 'final-sha')
+  await mkdir(ticketDir, { recursive: true })
+  await writeFile(join(ticketDir, 'state.json'), JSON.stringify({
+    id: 'final-sha', owner: 'main', project: { repo, worktrees }, base: { repo, commit: baseCommit, branch: targetBranch },
+    spec: 'Spec', body: 'Ticket',
+    attempts: [{ number: 1, runId: 'run-1', status: 'delivered', stage: 'delivered', worktree: checkout.path,
+      branch: checkout.branch, candidate: reviewed, verification: '$ npm test [status: ok]',
+      checks: { commands: 1, failedCommands: 0 },
+      reviews: { standards: { verdict: 'pass', findings: [] }, spec: { verdict: 'pass', findings: [] } } }],
+  }))
+
+  const ready = JSON.parse(await call('engineering_ticket', { action: 'status', id: 'final-sha' }))
+  assert.equal(ready.delivery.state, 'ready')
+  assert.equal(ready.delivery.final, reviewed)
+  assert.equal(ready.delivery.reviewed, reviewed)
+  assert.deepEqual(ready.delivery.missing, [])
+
+  // A commit lands on the Ticket branch after both axes passed. Its final SHA has
+  // no verification or review of its own.
+  await checkout.write('docs/follow-up.md', '# Follow-up\n')
+  const { commit: moved } = await checkout.commit()
+  assert.notEqual(moved, reviewed)
+
+  const blocked = JSON.parse(await call('engineering_ticket', { action: 'status', id: 'final-sha' }))
+  assert.equal(blocked.delivery.state, 'blocked')
+  assert.equal(blocked.delivery.final, moved)
+  assert.equal(blocked.delivery.reviewed, reviewed)
+  assert.deepEqual(blocked.delivery.missing, ['verification', 'standards', 'spec'])
+  assert.match(blocked.delivery.reason, new RegExp(`final SHA ${moved}`))
+  assert.match(blocked.delivery.reason, new RegExp(`reviewed candidate ${reviewed}`))
+
+  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'final-sha', confirm: true }), error =>
+    error.message.includes(`final SHA ${moved}`) && /project verification/.test(error.message)
+      && /Standards review/.test(error.message) && /Spec review/.test(error.message))
+  assert.equal(execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), baseCommit)
+
+  // Back on the reviewed commit, the same recorded evidence names the final SHA again.
+  execFileSync('git', ['-C', checkout.path, 'reset', '--hard', reviewed])
+  assert.equal(JSON.parse(await call('engineering_ticket', { action: 'status', id: 'final-sha' })).delivery.state, 'ready')
+
+  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'final-sha', confirm: true }))
+  assert.equal(merged.merge.merged, reviewed)
+  assert.equal(merged.delivery.state, 'merged')
+  assert.equal(merged.attempt, 1)
+  assert.equal(merged.candidate, reviewed)
+  assert.equal(merged.history.length, 1)
+  assert.equal(execFileSync('git', ['-C', repo, 'show', '-s', '--format=%P', merged.merge.mergeCommit], { encoding: 'utf8' }).trim(), `${baseCommit} ${reviewed}`)
+
+  const countCommits = () => Number(execFileSync('git', ['-C', repo, 'rev-list', '--count', 'HEAD'], { encoding: 'utf8' }))
+  const count = countCommits()
+  const replay = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'final-sha', confirm: true }))
+  assert.equal(replay.merge.mergeCommit, merged.merge.mergeCommit)
+  assert.equal(countCommits(), count)
+
+  const retro = JSON.parse(await call('engineering_ticket', {
+    action: 'retro', id: 'final-sha', text: '# Retro\n\nKeep the reviewed SHA as the delivery target.',
+  }))
+  assert.equal(retro.retro, true)
+  assert.equal(retro.merge.mergeCommit, merged.merge.mergeCommit)
+})
+
+test('delivery names the missing verification or review axis for the final candidate', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-delivery-evidence-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const repoRaw = join(home, 'repo')
+  await mkdir(repoRaw)
+  await writeFile(join(repoRaw, 'app.mjs'), 'export const v = 1\n')
+  execFileSync('git', ['-C', repoRaw, 'init', '-q'])
+  execFileSync('git', ['-C', repoRaw, 'add', '.'])
+  execFileSync('git', ['-C', repoRaw, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'init'])
+  const repo = await realpath(repoRaw)
+  const targetBranch = execFileSync('git', ['-C', repo, 'symbolic-ref', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
+
+  const tools = new Map()
+  install({
+    ctx: { tools: { register(d) { tools.set(d.name, d) }, guard() {} }, on() {}, effect() {}, workspaceRegistry: { async archiveSession() {} } },
+    config: {}, home, chatOwners: new Map([['main-chat', 'main']]), isMain: id => id === 'main',
+    botOf: () => ({ name: 'Main' }), cleanWorkDir: realpath, sessionsOfBot: () => ['main-chat'], approveFolder: async () => {},
+    updateBot: async () => {}, load: async () => {}, refresh: async () => {}, readOnly: () => undefined, ownsHomeLock: () => true, warn() {},
+  })
+  const call = (name, args) => tools.get(name).execute(args, { agent: { id: 'main-chat' }, signal: new AbortController().signal })
+  await call('engineering_project', { action: 'register', repo })
+  const worktrees = JSON.parse(await call('engineering_project', { action: 'list' })).projects[0].worktrees
+  const base = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const checkout = await (await import('../src/host/engineering-worktree.js')).openCheckout(
+    { repo, worktrees }, { repo, commit: base, standards: '', standardsFiles: [] }, 'evidence-run-1',
+  )
+  await checkout.write('docs/evidence.md', '# Evidence\n')
+  const { commit: candidate } = await checkout.commit()
+  const ticketDir = join(home, 'engineering', 'evidence')
+  await mkdir(ticketDir, { recursive: true })
+  const pass = { verdict: 'pass', findings: [] }
+  const put = attempt => writeFile(join(ticketDir, 'state.json'), JSON.stringify({
+    id: 'evidence', owner: 'main', project: { repo, worktrees }, base: { repo, commit: base, branch: targetBranch },
+    spec: 'Spec', body: 'Ticket',
+    attempts: [{ number: 1, runId: 'run-1', status: 'delivered', stage: 'delivered', worktree: checkout.path,
+      branch: checkout.branch, candidate, ...attempt }],
+  }))
+
+  await put({ verification: 'No shell verification commands were executed in the Implementer session.', checks: { commands: 0, failedCommands: 0 },
+    reviews: { standards: pass, spec: pass } })
+  const noVerification = JSON.parse(await call('engineering_ticket', { action: 'status', id: 'evidence' }))
+  assert.equal(noVerification.delivery.state, 'blocked')
+  assert.deepEqual(noVerification.delivery.missing, ['verification'])
+  assert.equal(noVerification.delivery.axes.standards, 'pass')
+  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'evidence', confirm: true }),
+    /final SHA .* missing project verification/)
+
+  await put({ verification: '$ npm test [status: ok]\n$ npm run build [status: unknown]',
+    checks: { commands: 2, failedCommands: 0, unknownCommands: 1 },
+    reviews: { standards: pass, spec: pass } })
+  const unfinished = JSON.parse(await call('engineering_ticket', { action: 'status', id: 'evidence' }))
+  assert.deepEqual(unfinished.delivery.missing, ['verification'])
+  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'evidence', confirm: true }),
+    /missing project verification/)
+
+  await put({ verification: '$ npm test [status: ok]\n$ npm test -- suite [status: failed (exit 1)]',
+    checks: { commands: 2, failedCommands: 1 },
+    reviews: { standards: pass, spec: pass } })
+  const tdd = JSON.parse(await call('engineering_ticket', { action: 'status', id: 'evidence' }))
+  assert.equal(tdd.delivery.state, 'ready')
+  assert.equal(tdd.delivery.verification, 'recorded')
+  assert.deepEqual(tdd.delivery.missing, [])
+
+  await put({ verification: '$ npm test [status: failed (exit 1)]', checks: { commands: 1, failedCommands: 1 },
+    reviews: { standards: pass, spec: pass } })
+  const allFailed = JSON.parse(await call('engineering_ticket', { action: 'status', id: 'evidence' }))
+  assert.deepEqual(allFailed.delivery.missing, ['verification'])
+
+  await put({ verification: '$ npm test [status: ok]', checks: { commands: 1, failedCommands: 0 },
+    reviews: { standards: pass } })
+  const singleAxis = JSON.parse(await call('engineering_ticket', { action: 'status', id: 'evidence' }))
+  assert.equal(singleAxis.delivery.state, 'blocked')
+  assert.deepEqual(singleAxis.delivery.missing, ['spec'])
+  assert.equal(singleAxis.delivery.verification, 'recorded')
+  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'evidence', confirm: true }), error =>
+    /Spec review/.test(error.message) && !/Standards review/.test(error.message))
+
+  await put({ verification: '$ npm test [status: ok]', checks: { commands: 1, failedCommands: 0 },
+    reviews: { standards: pass, spec: { verdict: 'rework', findings: ['docs/evidence.md:1 misses the approved scope.'] } } })
+  const reworkAxis = JSON.parse(await call('engineering_ticket', { action: 'status', id: 'evidence' }))
+  assert.equal(reworkAxis.delivery.axes.spec, 'rework')
+  assert.deepEqual(reworkAxis.delivery.missing, ['spec'])
+  assert.equal(execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), base)
 })
 
 test('each review must give a structured, unambiguous verdict', () => {
