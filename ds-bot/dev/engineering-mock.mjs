@@ -102,10 +102,14 @@ export function engineeringReply(messages, tools, system) {
     }
     const budgetFixture = [budget.healthy, budget.timeout].find(fixture => request.includes(fixture.note))
     if (!previousTool) {
-      const response = use('skill', { name: 'tdd' })
+      const response = use('skill', { name: request.includes(noStandardsCase.ticket) ? 'tdd-not-installed' : 'tdd' })
       if (request.includes(interrupted.note) && !request.includes('Previous attempt to address')) response.delay = 12000
       if (request.includes(continuity.formatNote)) response.gate = 'formatter'
       return response
+    }
+    if (previousTool.name === 'skill' && previousTool.input.name === 'tdd-not-installed') {
+      if (!result?.is_error) return say('The missing Skill call unexpectedly returned content.')
+      return use('skill', { name: 'tdd' })
     }
     if (result?.is_error) return say(`Implementer tool failed: ${response}`)
     if (previousTool.name === 'skill') {

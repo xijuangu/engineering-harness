@@ -144,7 +144,8 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     const current = await records(batch)
     return JSON.stringify({ id: batch.id, repo: batch.project?.repo, status: batch.status, stage: batch.stage, branch: batch.branch, base: batch.base.commit,
       tip: await tipOf(batch), commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
-      merge: batch.merge, error: batch.error, reviews: batch.review?.reviews, evidence: join(directory, batch.id),
+      merge: batch.merge, error: batch.error, reviews: batch.review?.reviews,
+      sessions: batch.review?.sessions, skills: batch.review?.skills ?? [], evidence: join(directory, batch.id),
       tickets: batch.tickets.map(({ id, blockedBy }) => {
         const attempt = current.get(id)?.attempts.at(-1)
         const integrated = batch.integrated[id]
@@ -213,7 +214,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     const evidence = pathOf(batch.id, `review-${randomUUID()}`)
     await mkdir(evidence, { mode: 0o700 })
     batch.stage = 'review'
-    batch.review = { commit: tip, sessions: {}, reviews: {}, evidence }
+    batch.review = { commit: tip, sessions: {}, reviews: {}, skills: [], evidence }
     await save(batch)
     let writing = Promise.resolve()
     const persist = () => {
@@ -234,6 +235,14 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         base: batch.base, commit, diff: patch, verification: memberVerification,
         scope: `Approved Spec\n${batch.spec}\n\nApproved Tickets\n${batch.tickets.map(member => member.ticket).join('\n\n')}`,
         record: async (role, id) => { batch.review.sessions[role] = id; await persist() },
+        onSkill: async (role, entry) => {
+          if (typeof entry?.name !== 'string') return
+          batch.review.skills ??= []
+          if (batch.review.skills.some(item => item.role === role && item.name === entry.name
+            && item.result === entry.result && item.session === entry.session)) return
+          batch.review.skills.push({ role, name: entry.name, result: entry.result, session: entry.session })
+          await persist()
+        },
         store: async (role, text) => {
           await atomicWrite(join(evidence, `${role}.md`), `${text}\n`)
           batch.review.reviews[role] = reviewResult(text)

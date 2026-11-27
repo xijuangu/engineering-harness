@@ -120,7 +120,7 @@ export function continuityReply({ request, previousTool, response, error, histor
   return say(`Continuity status ${JSON.stringify({
     phase, anchor, approval: line.slice(line.indexOf('User: ') + 'User: '.length),
     scope: 'alphabetic-only', release: 'local-acceptance',
-    ticket: { id: ticket.id, status: ticket.status, attempt: ticket.attempt, candidate: ticket.candidate, checks: ticket.checks },
+    ticket: { id: ticket.id, status: ticket.status, attempt: ticket.attempt, candidate: ticket.candidate, checks: ticket.checks, skills: ticket.skills },
     batch: batch && { id: batch.id, status: batch.status, tip: batch.tip, commit: batch.commit,
       tickets: batch.tickets.map(({ id, attempt, candidate, commit, status, waitingFor }) => ({ id, attempt, candidate, commit, status, waitingFor })),
     },
@@ -247,13 +247,19 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   const format = await eventually('formatter receipt in the new Main part', async () => {
     const [attempt] = (await ticketState(continuity.format)).attempts
     const page = await chat()
-    return attempt.status === 'delivered' && page.items.some(item => item.kind === 'bot' && item.text.startsWith(receipt)) && attempt
+    const receipts = page.items.filter(item => item.kind === 'bot' && item.text.startsWith(receipt))
+    return attempt.status === 'delivered' && receipts.length === 1 && attempt
   }, 120_000)
   await settle()
   const delivered = await probe('first delivery', 'deepseek-flash', /整理解析器的依赖工单/)
   assert.equal(delivered.ticket.candidate, format.candidate)
-  assert.deepEqual(delivered.ticket.checks, { commands: 2, failedCommands: 1, skills: ['tdd'] })
-  assert.equal((await chat()).items.filter(item => item.kind === 'bot' && item.text.startsWith(receipt)).length, 1)
+  assert.deepEqual(delivered.ticket.checks, { commands: 2, failedCommands: 1 })
+  assert.deepEqual(delivered.ticket.skills.map(({ role, name, result }) => [role, name, result]).sort(), [
+    ['implementer', 'tdd', 'loaded'],
+    ['spec', 'code-review', 'loaded'],
+    ['standards', 'code-review', 'loaded'],
+  ])
+  for (const load of delivered.ticket.skills) assert.equal(load.session, format.sessions[load.role])
   assert.equal(git(repo, 'rev-parse', format.branch), format.candidate)
   console.log('PASS continuity kept decisions and accepted a background Ticket receipt across Checkpoint and Handoff')
 
@@ -321,15 +327,20 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   const reworkCall = (await modelCalls()).find(call => call.last?.includes('Engineering Implementer.')
     && call.last.includes(downstreamHoldNote) && call.last.includes('Previous attempt to address'))
   assert.equal(reworkCall?.model, retry.route.model)
-  assert.deepEqual(retry.checks, { commands: 2, failedCommands: 1, skills: ['tdd'] })
+  assert.deepEqual(retry.checks, { commands: 2, failedCommands: 1 })
+  assert.deepEqual(retry.skills.map(({ role, name, result }) => [role, name, result]), [['implementer', 'tdd', 'loaded']])
+  assert.equal(retry.skills[0].session, retry.sessions.implementer)
   assert.equal(final.batch.commit, batch.review.commit)
   assert.equal(final.ticket.candidate, format.candidate)
   assert.equal(git(repo, 'rev-parse', batch.branch), batch.review.commit)
   assert.ok(Object.values(batch.review.reviews).every(review => review.verdict === 'pass'))
   assert.equal(Object.values(batch.review.reviews).length, 2)
   const tests = await readFile(join(batch.review.evidence, 'integrated-verification.md'), 'utf8')
-  assert.equal([...tests.matchAll(/^(?:#|ℹ) pass (\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0), 10)
-  assert.equal([...tests.matchAll(/^(?:#|ℹ) fail 0$/gm)].length, 3)
+  assert.deepEqual([...tests.matchAll(/^(?:#|ℹ) pass (\d+)$/gm)].map(match => Number(match[1])), [2, 2, 3],
+    'each green run keeps its real test count')
+  assert.equal([...tests.matchAll(/^Verification evidence: 1 completed, 1 failed, 0 aborted, 0 unknown$/gm)].length, 3)
+  assert.equal([...tests.matchAll(/\[status: failed \(exit 1\)\]$/gm)].length, 3)
+  assert.equal([...tests.matchAll(/\[status: ok\]$/gm)].length, 3)
   console.log('PASS continuity reopened exact history, recovered the right attempt, and verified the new integrated SHA')
 
   return {

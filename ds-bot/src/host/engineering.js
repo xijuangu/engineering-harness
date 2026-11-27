@@ -20,6 +20,7 @@ const MAIN_GUIDANCE = [
   'For an approved Spec with multiple dependent Tickets, use engineering_spec to start the batch and read its integrated status. A verified individual candidate can still be waiting for integration. Report a batch delivered when its integrated SHA has passing dual-axis review verdicts.',
   'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
   'When an attempt failed or the Host stopped it, keep its worktree: report what was retained and, only after the user confirms continuing that attempt, use engineering_ticket resume with the current attempt number and confirm: true. When the user finished the work by hand and identifies its commit, use engineering_ticket adopt with the full local commit SHA, its source branch or worktree, and confirm: true. The Host then runs the project verification and the usual independent review on the resulting candidate.',
+  'When you report a Ticket or batch, its receipt lists the Skill loads recorded so far with the source Session and result. No entry for a role means no Skill load was recorded; a failed result means the call did not return the Skill body. Test and review evidence, not a load record, shows whether the work followed the Skill.',
 ].join('\n')
 
 const COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
@@ -169,7 +170,8 @@ export function install(rt) {
       endReason: attempt.endReason, progress: attempt.progress,
       repo: ticket.project?.repo, base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: attempt.branch,
       checkout: attempt.checkout, continuation: attempt.continuation, adopt: attempt.adopt,
-      candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, reviews: attempt.reviews,
+      candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, sessions: attempt.sessions,
+      skills: attempt.skills ?? [], reviews: attempt.reviews,
       verification: attempt.status === 'running' ? undefined : attempt.verification,
       attemptEvidence: join(root, ticket.id, `attempt-${attempt.number}`),
       history: ticket.attempts.map(entry => ({ number: entry.number, status: entry.status, stage: entry.stage,
@@ -260,8 +262,20 @@ export function install(rt) {
       attempt.sessions[role] = sessionId
       await persist()
     }
+    const recordSkill = (role, entry) => {
+      if (typeof entry?.name !== 'string') return false
+      attempt.skills ??= []
+      if (attempt.skills.some(item => item.role === role && item.name === entry.name
+        && item.result === entry.result && item.session === entry.session)) return false
+      attempt.skills.push({ role, name: entry.name, result: entry.result, session: entry.session })
+      return true
+    }
+    const saveSkill = (role, entry) => {
+      if (!recordSkill(role, entry)) return
+      void persist().catch(error => rt.warn('engineering: could not save a Skill load for %s: %s', ticket.id, error))
+    }
     const evidence = (name, content) => atomicWrite(join(directory, name), content)
-    const recordSessionResult = async (file, result) => {
+    const recordSessionResult = async (role, file, result) => {
       const text = typeof result === 'string' ? result : result?.text ?? ''
       const commands = typeof result === 'string' ? [] : result?.commands ?? []
       const skills = typeof result === 'string' ? [] : result?.skills ?? []
@@ -269,7 +283,8 @@ export function install(rt) {
       await evidence(file, `${text}\n`)
       await evidence('verification.md', `${verification}\n`)
       await evidence('verification.json', `${JSON.stringify(verificationRecord(commands, skills), null, 2)}\n`)
-      attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.status === 'failed' || c.status === 'error').length, skills }
+      attempt.checks = { commands: commands.length, failedCommands: commands.filter(c => c.status === 'failed' || c.status === 'error').length }
+      for (const entry of skills) recordSkill(role, entry)
       attempt.verification = verification
       attempt.endReason = 'completed'
       attempt.progress = { ...attempt.progress, phase: 'completed', elapsedMs: result.durationMs,
@@ -311,6 +326,7 @@ export function install(rt) {
         const verifier = await runSession({
           title: `${ticket.id} Verifier`, cwd: adopted.path, route: attempt.route, role: 'verify',
           record: recordSession('verifier'), signal,
+          onSkill: entry => saveSkill('verifier', entry),
           budgetMs: rt.config.engineering?.verifierBudgetMs ?? rt.config.engineering?.implementerBudgetMs,
           heartbeatMs: rt.config.engineering?.verifierHeartbeatMs ?? rt.config.engineering?.implementerHeartbeatMs,
           onProgress: async progress => {
@@ -326,7 +342,7 @@ export function install(rt) {
             `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`,
           ].join('\n\n'),
         })
-        const result = await recordSessionResult('verifier.md', verifier)
+        const result = await recordSessionResult('verifier', 'verifier.md', verifier)
         verification = result.verification
         await adopted.verifyUnchanged()
         const notOk = result.commands.filter(entry => entry.status !== 'ok')
@@ -362,6 +378,7 @@ export function install(rt) {
         const implResult = await runSession({
           title: `${ticket.id} Implementer`, cwd: checkout.path, route: attempt.route, role: 'implement',
           record: recordSession('implementer'), signal,
+          onSkill: entry => saveSkill('implementer', entry),
           budgetMs: rt.config.engineering?.implementerBudgetMs,
           heartbeatMs: rt.config.engineering?.implementerHeartbeatMs,
           onProgress: async progress => {
@@ -377,7 +394,7 @@ export function install(rt) {
             `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`, priorFindings,
           ].filter(Boolean).join('\n\n'),
         })
-        const result = await recordSessionResult('implementer.md', implResult)
+        const result = await recordSessionResult('implementer', 'implementer.md', implResult)
         verification = result.verification
         if (continuation !== undefined && result.commands.length === 0) {
           throw new Error('A resumed attempt needs project verification evidence; the Implementer recorded no verification command.')
@@ -404,6 +421,7 @@ export function install(rt) {
           base, commit: candidate.commit, diff: candidate.diff, verification,
           scope: `Approved Spec\n${ticket.spec}\n\nApproved Ticket\n${ticket.body}`,
           record: (role, id) => recordSession(role)(id),
+          onSkill: saveSkill,
           store: async (role, text) => {
             await evidence(`${role}.md`, `${text}\n`)
             attempt.reviews[role] = reviewResult(text)
@@ -427,8 +445,8 @@ export function install(rt) {
         await evidence('verification.md', `${failureEvidence.verification}\n`)
         await evidence('verification.json', `${JSON.stringify(verificationRecord(failureEvidence.commands, failureEvidence.skills), null, 2)}\n`)
         attempt.checks = { commands: failureEvidence.commands.length,
-          failedCommands: failureEvidence.commands.filter(entry => entry.status === 'failed' || entry.status === 'error').length,
-          skills: failureEvidence.skills }
+          failedCommands: failureEvidence.commands.filter(entry => entry.status === 'failed' || entry.status === 'error').length }
+        for (const entry of failureEvidence.skills ?? []) recordSkill(adoption === undefined ? 'implementer' : 'verifier', entry)
         attempt.verification = failureEvidence.verification
         attempt.progress = { ...attempt.progress, phase: endReason, elapsedMs: failureEvidence.durationMs,
           budgetMs: failureEvidence.budgetMs, updatedAt: Date.now() }
@@ -484,7 +502,7 @@ export function install(rt) {
   async function begin(ticket, route, signal, options = {}) {
     signal.throwIfAborted()
     const attempt = { number: ticket.attempts.length + 1, runId: randomUUID(), status: 'running', stage: 'implementation',
-      route, checks: {}, sessions: {}, reviews: {}, ...options }
+      route, checks: {}, sessions: {}, skills: [], reviews: {}, ...options }
     ticket.attempts.push(attempt)
     await save(ticket)
     return { finished: launch(ticket, attempt, ticket.batch === undefined ? undefined : signal) }

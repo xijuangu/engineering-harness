@@ -766,7 +766,7 @@ test('implement and review sessions apply role sandboxes, approval never, tool g
         }
         const emit = listeners.get('session/event')
         emit?.({ id: sessionId }, { type: 'tool/call', data: { callId: 'c1', name: 'skill', arguments: '{"name":"tdd"}' } })
-        emit?.({ id: sessionId }, { type: 'tool/result', data: { callId: 'c1', message: { toolCallId: 'c1', content: 'loaded' } } })
+        emit?.({ id: sessionId }, { type: 'tool/result', data: { callId: 'c1', message: { toolCallId: 'c1', content: '<skill_content name="tdd">red green</skill_content>' } } })
         emit?.({ id: sessionId }, { type: 'tool/call', data: { callId: 'c2', name: 'bash', arguments: '{"command":"npm test"}' } })
         emit?.({ id: sessionId }, { type: 'tool/result', data: { callId: 'c2', message: { toolCallId: 'c2', content: '2 passed\n[exit code: 0]', isError: false } } })
         emit?.({ id: sessionId }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
@@ -795,8 +795,9 @@ test('implement and review sessions apply role sandboxes, approval never, tool g
   }
   const run = sessionRunner({ ctx, resolveAgent: async () => agent, selectSessionModel: async () => {} })
 
+  let recorded
   const impl = await run({ title: 'Impl', cwd: '/ticket', route: {}, role: 'implement', prompt: 'Go',
-    record: async () => {}, signal: new AbortController().signal })
+    record: async id => { recorded = id }, signal: new AbortController().signal })
   assert.equal(knobs.mode, 'workspace-write')
   assert.equal(knobs.approval, 'never')
   assert.ok(restrictions.at(-1).allow.includes('bash') && restrictions.at(-1).allow.includes('write'))
@@ -804,7 +805,7 @@ test('implement and review sessions apply role sandboxes, approval never, tool g
   assert.equal(liveChecks[0].implSkill, undefined)
   assert.match(liveChecks[0].subagent ?? '', /unavailable/)
   assert.equal(impl.text, 'Done')
-  assert.deepEqual(impl.skills, ['tdd'])
+  assert.deepEqual(impl.skills, [{ name: 'tdd', result: 'loaded', session: recorded }])
   assert.equal(impl.commands.length, 1)
   assert.match(impl.verification, /npm test/)
   assert.match(impl.verification, /2 passed/)
@@ -829,6 +830,140 @@ test('implement and review sessions apply role sandboxes, approval never, tool g
   assert.match(liveChecks[2].write ?? '', /unavailable/)
   assert.equal(liveChecks[2].bash, undefined)
   assert.match(liveChecks[2].subagent ?? '', /unavailable/)
+})
+
+test('only a confirmed Skill body result is recorded as a loaded Skill', async () => {
+  const listeners = new Map()
+  let sessionId
+  const ctx = {
+    on(event, fn) {
+      listeners.set(event, fn)
+      return () => listeners.delete(event)
+    },
+    get(name) {
+      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'workspace-write' }) }
+      if (name === 'approval') return { overrideOf: () => 'never', config: { policy: 'ask' } }
+    },
+    tools: { get(name) { return ['read', 'bash', 'skill'].includes(name) ? { name } : undefined }, guard() {} },
+    sessionController: {
+      async create({ sessionId: id }) { sessionId = id; return { sessionId: id } },
+      async prompt({ sessionId: id }) {
+        const emit = data => listeners.get('session/event')?.({ id }, data)
+        const call = (callId, name, args) => emit({ type: 'tool/call', data: { callId, name, arguments: JSON.stringify(args) } })
+        const result = (callId, content, extra = {}) => emit({ type: 'tool/result', data: { callId, message: { toolCallId: callId, content, ...extra } } })
+        call('s1', 'skill', { name: 'tdd' })
+        result('s1', [{ type: 'text', text: '<skill_content name="tdd">\n<skill_instructions>red green</skill_instructions>\n</skill_content>' }])
+        call('s2', 'skill', { name: 'code-review' })
+        result('s2', 'skill "code-review" is unknown or no longer available', { isError: true })
+        call('s3', 'skill', { name: 'grilling' })
+        result('s3', 'skill "grilling" is not available for model invocation', { isError: true })
+        call('s4', 'skill', { name: 'implement' })
+        result('s4', 'skill "implement" is unknown or no longer available', { isError: true })
+        call('s5', 'skill', { name: 'implement' })
+        result('s5', '<skill_content name="implement">\n<skill_instructions>ship it</skill_instructions>\n</skill_content>')
+        emit({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+      },
+      async wait() {
+        return { reason: 'idle', output: { records: [{ event: { data: { message: { content: [{ type: 'text', text: 'Done' }] } } } }] } }
+      },
+    },
+    sessions: { async flush() {} },
+    sessionTitle: { async rename() {} },
+    workspaceRegistry: { async archiveSession() {} },
+  }
+  const agent = {
+    session: { id: 'sess', header: { cwd: '/ticket' }, append() {} },
+    ctx: { tools: { restrict() { return () => {} }, guard() { return () => {} }, register() { return () => {} } } },
+  }
+  const run = sessionRunner({ ctx, resolveAgent: async () => agent, selectSessionModel: async () => {} })
+  const impl = await run({ title: 'Impl', cwd: '/ticket', route: {}, role: 'implement',
+    prompt: 'Follow the tdd and implement Skills.', record: async () => {}, signal: new AbortController().signal })
+  assert.deepEqual(impl.skills, [
+    { name: 'tdd', result: 'loaded', session: sessionId },
+    { name: 'code-review', result: 'failed', session: sessionId },
+    { name: 'grilling', result: 'failed', session: sessionId },
+    { name: 'implement', result: 'failed', session: sessionId },
+    { name: 'implement', result: 'loaded', session: sessionId },
+  ])
+  assert.match(impl.verification, /^Loaded Skill bodies: tdd, implement$/m)
+  assert.doesNotMatch(impl.verification, /Loaded Skill bodies:.*(?:code-review|grilling)/)
+  assert.match(impl.verification, /^Skill calls without a loaded body: code-review, grilling$/m)
+})
+
+test('role instructions alone do not record a loaded Skill', async () => {
+  const listeners = new Map()
+  const ctx = {
+    on(event, fn) {
+      listeners.set(event, fn)
+      return () => listeners.delete(event)
+    },
+    get(name) {
+      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'read-only' }) }
+      if (name === 'approval') return { overrideOf: () => 'never', config: { policy: 'ask' } }
+    },
+    tools: { get(name) { return ['read', 'glob', 'grep', 'skill'].includes(name) ? { name } : undefined }, guard() {} },
+    sessionController: {
+      async create({ sessionId }) { return { sessionId } },
+      async prompt({ sessionId }) {
+        listeners.get('session/event')?.({ id: sessionId }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+      },
+      async wait() {
+        return { reason: 'idle', output: { records: [{ event: { data: { message: { content: [{ type: 'text', text: 'Reviewed from the diff.' }] } } } }] } }
+      },
+    },
+    sessions: { async flush() {} },
+    sessionTitle: { async rename() {} },
+    workspaceRegistry: { async archiveSession() {} },
+  }
+  const agent = {
+    session: { id: 'sess', header: { cwd: '/ticket' }, append() {} },
+    ctx: { tools: { restrict() { return () => {} }, guard() { return () => {} }, register() { return () => {} } } },
+  }
+  const run = sessionRunner({ ctx, resolveAgent: async () => agent, selectSessionModel: async () => {} })
+  const review = await run({ title: 'Standards', cwd: '/ticket', route: {}, role: 'review', skill: 'code-review',
+    prompt: 'You are one of the independent review sessions described by Matt code-review.', record: async () => {},
+    signal: new AbortController().signal })
+  assert.deepEqual(review.skills, [])
+  assert.doesNotMatch(review.verification, /Loaded Skill bodies|Skill calls without a loaded body/)
+  assert.match(review.verification, /^No Skill load was recorded in this session\.$/m)
+})
+
+test('reviewPair records an axis Skill load even when the other axis fails', async () => {
+  const recorded = {}
+  const seen = (role, entry) => (recorded[role] ??= []).push(entry)
+  await assert.rejects(reviewPair(async options => {
+    if (options.title.includes('standards')) {
+      options.onSkill({ name: 'code-review', result: 'loaded', session: 'session-standards' })
+      throw new Error('The standards reviewer Session failed.')
+    }
+    options.onSkill({ name: 'code-review', result: 'loaded', session: 'session-spec' })
+    return { text: '{"verdict":"pass","findings":[]}',
+      skills: [{ name: 'code-review', result: 'loaded', session: 'session-spec' }] }
+  }, {
+    title: 'doc-ticket', cwd: '/worktree', route: { provider: 'p', model: 'm' }, signal: new AbortController().signal,
+    base: { commit: 'base123', standards: '' }, commit: 'cand456', diff: 'diff --git a/a b/a',
+    scope: 'Approved Spec', record: async () => {}, store: async () => {}, onSkill: seen,
+  }), /standards reviewer Session failed/)
+  assert.deepEqual(recorded, {
+    standards: [{ name: 'code-review', result: 'loaded', session: 'session-standards' }],
+    spec: [{ name: 'code-review', result: 'loaded', session: 'session-spec' }],
+  })
+})
+
+test('the Ticket receipt lists each Skill load with its role, source Session, and result', async t => {
+  const { open, put } = await storedTicket(t, 'rework')
+  const attempt = {
+    number: 1, runId: 'run-1', status: 'rework', stage: 'review',
+    sessions: { implementer: 'session-impl', standards: 'session-standards', spec: 'session-spec' },
+    skills: [
+      { role: 'implementer', name: 'tdd', session: 'session-impl', result: 'loaded' },
+      { role: 'standards', name: 'code-review', session: 'session-standards', result: 'failed' },
+    ],
+  }
+  await put({ id: 'case', attempts: [attempt] })
+  const receipt = JSON.parse(await open({ readOnly: true }).call('status'))
+  assert.deepEqual(receipt.sessions, attempt.sessions)
+  assert.deepEqual(receipt.skills, attempt.skills)
 })
 
 test('verification evidence records subprocess exits, tool failures, and still-running commands', async () => {

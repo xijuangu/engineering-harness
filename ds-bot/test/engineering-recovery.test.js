@@ -291,7 +291,7 @@ test('adopt verifies a manually finished local commit and attaches it to the Tic
   assert.equal(adopted.adopt.commit, manual)
   assert.equal(adopted.adopt.branchTip, manual)
   assert.equal(adopted.checks.commands, 1)
-  assert.deepEqual(adopted.checks.skills, [])
+  assert.deepEqual(adopted.skills, [])
   assert.match(adopted.verification, /\$ npm test \[status: ok\]/)
   assert.deepEqual(Object.keys(adopted.reviews).sort(), ['spec', 'standards'])
   assert.equal(adopted.reviews.standards.verdict, 'pass')
