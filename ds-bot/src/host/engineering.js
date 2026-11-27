@@ -169,12 +169,14 @@ export function install(rt) {
       endReason: attempt.endReason, progress: attempt.progress,
       repo: ticket.project?.repo, base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: attempt.branch,
       checkout: attempt.checkout, continuation: attempt.continuation, adopt: attempt.adopt,
-      candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, reviews: attempt.reviews,
+      candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, sessions: attempt.sessions,
+      reviews: attempt.reviews,
       verification: attempt.status === 'running' ? undefined : attempt.verification,
       attemptEvidence: join(root, ticket.id, `attempt-${attempt.number}`),
       history: ticket.attempts.map(entry => ({ number: entry.number, status: entry.status, stage: entry.stage,
         base: (entry.base ?? ticket.base).commit, worktree: entry.worktree, branch: entry.branch, checkout: entry.checkout,
         candidate: entry.candidate, continuation: entry.continuation?.sourceAttempt, adopt: entry.adopt?.commit,
+        sessions: entry.sessions, reviews: entry.reviews,
         error: entry.error, evidence: join(root, ticket.id, `attempt-${entry.number}`) })),
       merge: ticket.merge, error: attempt.error, evidence: join(root, ticket.id), retro: ticket.retro === true })
   }

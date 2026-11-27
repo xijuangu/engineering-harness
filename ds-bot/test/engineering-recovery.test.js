@@ -30,6 +30,7 @@ async function harness(t, behavior) {
   const tools = new Map()
   const listeners = new Map()
   const sessions = new Map()
+  const prompts = new Map()
   const answers = new Map()
   const archived = []
   const deliveries = []
@@ -99,9 +100,11 @@ async function harness(t, behavior) {
         sessions.set(sessionId, agent)
         return { sessionId }
       },
-      async prompt({ sessionId }) {
+      async prompt({ sessionId, content }) {
         const agent = sessions.get(sessionId)
-        const result = await behavior({ title: agent.session.title, cwd: agent.session.header.cwd, sessionId })
+        const prompt = (content ?? []).map(block => block.text ?? '').join('\n')
+        prompts.set(sessionId, prompt)
+        const result = await behavior({ title: agent.session.title, cwd: agent.session.header.cwd, sessionId, prompt })
         const text = typeof result === 'string' ? result : result?.text ?? ''
         for (const [index, entry] of (result?.commandResults ?? []).entries()) {
           const callId = `bash-${index}`
@@ -178,7 +181,7 @@ async function harness(t, behavior) {
     for (const dispose of disposers.reverse()) await dispose()
     await rm(home, { recursive: true, force: true })
   })
-  return { home, repo, targetBranch, base, sessions, archived, deliveries, warnings, call, state, settle, workerAgent, runtime }
+  return { home, repo, targetBranch, base, sessions, prompts, archived, deliveries, warnings, call, state, settle, workerAgent, runtime }
 }
 
 test('resume continues a failed attempt in its retained worktree and keeps its evidence', async t => {
@@ -251,6 +254,66 @@ test('resume continues a failed attempt in its retained worktree and keeps its e
   assert.equal(receiptAfter.history[0].evidence, join(testHarness.home, 'engineering', 'recover-ticket', 'attempt-1'))
 })
 
+test('a resumed candidate is reviewed by two fresh read-only Sessions on the same pinned evidence', async t => {
+  let implementations = 0
+  const testHarness = await harness(t, async ({ title, cwd }) => {
+    if (title === 'review-resume Implementer') {
+      implementations += 1
+      if (implementations === 1) {
+        await writeFile(join(cwd, 'retained.mjs'), 'export const retained = true\n')
+        throw new Error('The Implementer stopped before committing.')
+      }
+      await writeFile(join(cwd, 'finished.mjs'), 'export const finished = true\n')
+      return { text: 'Finished the Ticket.', commandResults: [{ command: 'node --test', output: 'ok 1\n[exit code: 0]' }] }
+    }
+    if (title.endsWith('Reviewer')) return { text: pass }
+    throw new Error(`Unexpected Session ${title}`)
+  })
+
+  await testHarness.call({ action: 'start', id: 'review-resume', spec: 'Approved Spec', ticket: 'Approved Ticket' })
+  const first = await testHarness.settle('review-resume', 1)
+  assert.equal(first.status, 'failed')
+  await testHarness.call({ action: 'resume', id: 'review-resume', attempt: 1, confirm: true })
+  const second = await testHarness.settle('review-resume', 2)
+  assert.equal(second.status, 'delivered', second.error)
+
+  const ids = second.sessions
+  assert.equal(new Set([ids.implementer, ids.standards, ids.spec]).size, 3)
+  assert.ok(![ids.implementer, ids.standards, ids.spec].includes('main-chat'))
+  for (const role of ['standards', 'spec']) {
+    const reviewer = testHarness.sessions.get(ids[role])
+    assert.equal(reviewer.session.mode, 'read-only')
+    assert.equal(reviewer.session.approval, 'never')
+    assert.deepEqual(reviewer.session.restricted.allow.slice().sort(), ['glob', 'grep', 'read', 'skill'])
+    assert.equal(reviewer.session.header.cwd, second.worktree)
+  }
+
+  const standardsPrompt = testHarness.prompts.get(ids.standards)
+  const specPrompt = testHarness.prompts.get(ids.spec)
+  for (const prompt of [standardsPrompt, specPrompt]) {
+    assert.match(prompt, new RegExp(`Base ${testHarness.base}`))
+    assert.match(prompt, new RegExp(`Candidate ${second.candidate}`))
+    assert.match(prompt, /Pinned Verification Evidence/)
+    assert.match(prompt, /\$ node --test \[status: ok\]/)
+    assert.match(prompt, /retained\.mjs/)
+  }
+  assert.match(standardsPrompt, /Pinned repository standards/)
+  assert.match(standardsPrompt, /Use const for fixed values/)
+  assert.match(standardsPrompt, /Code-smell baseline/)
+  assert.doesNotMatch(standardsPrompt, /Approved Spec/)
+  assert.match(specPrompt, /Approved Spec/)
+  assert.match(specPrompt, /Approved Ticket/)
+  assert.doesNotMatch(specPrompt, /Use const for fixed values/)
+  assert.doesNotMatch(specPrompt, /Code-smell baseline/)
+  assert.ok(!standardsPrompt.includes(ids.spec) && !specPrompt.includes(ids.standards))
+
+  const receipt = JSON.parse(await testHarness.call({ action: 'status', id: 'review-resume' }))
+  assert.equal(receipt.candidate, second.candidate)
+  assert.deepEqual(receipt.sessions, second.sessions)
+  assert.equal(receipt.reviews.standards.verdict, 'pass')
+  assert.equal(receipt.reviews.spec.verdict, 'pass')
+})
+
 test('adopt verifies a manually finished local commit and attaches it to the Ticket', async t => {
   const testHarness = await harness(t, async ({ title }) => {
     if (title === 'manual-ticket Implementer') throw new Error('The Implementer stopped before committing.')
@@ -297,6 +360,29 @@ test('adopt verifies a manually finished local commit and attaches it to the Tic
   assert.equal(adopted.reviews.standards.verdict, 'pass')
   assert.equal(adopted.reviews.spec.verdict, 'pass')
   assert.ok(adopted.sessions.standards && adopted.sessions.spec)
+  assert.equal(new Set(Object.values(adopted.sessions)).size, 3)
+  for (const role of ['standards', 'spec']) {
+    const reviewer = testHarness.sessions.get(adopted.sessions[role])
+    assert.equal(reviewer.session.mode, 'read-only')
+    assert.equal(reviewer.session.approval, 'never')
+    assert.deepEqual(reviewer.session.restricted.allow.slice().sort(), ['glob', 'grep', 'read', 'skill'])
+    assert.equal(reviewer.session.header.cwd, adopted.worktree)
+  }
+  for (const role of ['standards', 'spec']) {
+    const prompt = testHarness.prompts.get(adopted.sessions[role])
+    assert.match(prompt, new RegExp(`Candidate ${manual}`))
+    assert.match(prompt, /Pinned Verification Evidence/)
+    assert.match(prompt, /\$ npm test \[status: ok\]/)
+    assert.match(prompt, /manual\.mjs/)
+  }
+  const adoptedStandards = testHarness.prompts.get(adopted.sessions.standards)
+  const adoptedSpec = testHarness.prompts.get(adopted.sessions.spec)
+  assert.match(adoptedStandards, /Code-smell baseline/)
+  assert.doesNotMatch(adoptedStandards, /Approved Spec/)
+  assert.match(adoptedSpec, /Approved Spec/)
+  assert.doesNotMatch(adoptedSpec, /Code-smell baseline/)
+  const adoptedReceipt = JSON.parse(await testHarness.call({ action: 'status', id: 'manual-ticket' }))
+  assert.deepEqual(adoptedReceipt.sessions, adopted.sessions)
 
   const evidence = join(testHarness.home, 'engineering', 'manual-ticket', 'attempt-2')
   assert.match(await readFile(join(evidence, 'verification.md'), 'utf8'), /\$ npm test \[status: ok\]/)
@@ -316,6 +402,95 @@ test('adopt verifies a manually finished local commit and attaches it to the Tic
   const diff = await testHarness.runtime.engineering.diff({ owner: 'main', kind: 'ticket', id: 'manual-ticket' })
   assert.equal(diff.sha, manual)
   assert.equal(diff.diff, `${git(testHarness.repo, 'diff', `${testHarness.base}...${manual}`)}\n`)
+})
+
+test('both review axes still check the pinned candidate after the daily checkout moves', async t => {
+  let moved
+  const switched = new Promise(resolve => { moved = resolve })
+  let moving = false
+  let testHarness
+  testHarness = await harness(t, async ({ title, cwd }) => {
+    if (title === 'switch-ticket Implementer') {
+      await writeFile(join(cwd, 'candidate.mjs'), 'export const candidate = true\n')
+      return { text: 'Finished.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
+    }
+    if (title.endsWith('Reviewer')) {
+      if (!moving) {
+        moving = true
+        git(testHarness.repo, 'switch', '-qc', 'daily-work')
+        moved()
+      }
+      await switched
+      const content = await readFile(join(cwd, 'candidate.mjs'), 'utf8')
+      return { text: content.includes('candidate = true')
+        ? pass
+        : JSON.stringify({ verdict: 'rework', findings: ['The review no longer saw the pinned candidate.'] }) }
+    }
+    throw new Error(`Unexpected Session ${title}`)
+  })
+
+  await testHarness.call({ action: 'start', id: 'switch-ticket', spec: 'Spec', ticket: 'Ticket' })
+  const attempt = await testHarness.settle('switch-ticket', 1)
+  assert.equal(attempt.status, 'delivered', attempt.error)
+  assert.equal(git(testHarness.repo, 'symbolic-ref', '--short', 'HEAD'), 'daily-work')
+  assert.match(git(testHarness.repo, 'show', `${attempt.candidate}:candidate.mjs`), /candidate = true/)
+  await assert.rejects(readFile(join(testHarness.repo, 'candidate.mjs'), 'utf8'), { code: 'ENOENT' })
+  for (const role of ['standards', 'spec']) {
+    assert.match(testHarness.prompts.get(attempt.sessions[role]), /candidate\.mjs/)
+  }
+})
+
+test('a review rework starts a new candidate SHA and a fresh reviewer pair', async t => {
+  let implementations = 0
+  let standardsReviews = 0
+  const finding = 'ROUND-ONE-FINDING: use const for the prefix.'
+  const testHarness = await harness(t, async ({ title, cwd }) => {
+    if (title === 'round-ticket Implementer') {
+      implementations += 1
+      const file = implementations === 1 ? 'round-one.mjs' : 'round-two.mjs'
+      await writeFile(join(cwd, file), `export const round = ${implementations}\n`)
+      return { text: `Round ${implementations} finished.`, commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
+    }
+    if (title === 'round-ticket standards Reviewer') {
+      standardsReviews += 1
+      return { text: standardsReviews === 1 ? JSON.stringify({ verdict: 'rework', findings: [finding] }) : pass }
+    }
+    if (title === 'round-ticket spec Reviewer') return { text: pass }
+    throw new Error(`Unexpected Session ${title}`)
+  })
+
+  await testHarness.call({ action: 'start', id: 'round-ticket', spec: 'Spec', ticket: 'Ticket' })
+  const first = await testHarness.settle('round-ticket', 1)
+  assert.equal(first.status, 'rework')
+  assert.equal(first.reviews.standards.verdict, 'rework')
+  assert.ok(first.candidate)
+  await testHarness.call({ action: 'rework', id: 'round-ticket', attempt: 1 })
+  const second = await testHarness.settle('round-ticket', 2)
+  assert.equal(second.status, 'delivered', second.error)
+  assert.notEqual(second.candidate, first.candidate)
+
+  const firstReviews = [first.sessions.standards, first.sessions.spec]
+  const secondReviews = [second.sessions.standards, second.sessions.spec]
+  assert.equal(new Set([...firstReviews, ...secondReviews]).size, 4)
+  assert.ok(firstReviews.every(id => !secondReviews.includes(id)))
+  assert.match(testHarness.prompts.get(second.sessions.implementer), /Previous attempt to address/)
+  assert.match(testHarness.prompts.get(second.sessions.implementer), /ROUND-ONE-FINDING/)
+  for (const id of secondReviews) {
+    const prompt = testHarness.prompts.get(id)
+    assert.match(prompt, new RegExp(`Candidate ${second.candidate}`))
+    assert.doesNotMatch(prompt, /ROUND-ONE-FINDING/)
+    assert.ok(!prompt.includes(first.candidate))
+  }
+
+  const receipt = JSON.parse(await testHarness.call({ action: 'status', id: 'round-ticket' }))
+  assert.deepEqual(receipt.sessions, second.sessions)
+  assert.equal(receipt.reviews.standards.verdict, 'pass')
+  assert.equal(receipt.reviews.spec.verdict, 'pass')
+  assert.equal(receipt.history[0].candidate, first.candidate)
+  assert.deepEqual(receipt.history[0].sessions, first.sessions)
+  assert.equal(receipt.history[0].reviews.standards.verdict, 'rework')
+  assert.deepEqual(receipt.history[1].sessions, second.sessions)
+  assert.equal(receipt.history[1].reviews.spec.verdict, 'pass')
 })
 
 test('resume accepts an old record that kept only its worktree and flags the missing verification', async t => {
