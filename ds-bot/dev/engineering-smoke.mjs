@@ -854,7 +854,10 @@ test('supports valid issue numbers', () => {
   const adoptedFinal = await eventually('the adopted final branch tip to settle', async () => {
     const attempt = (await attempts())[2]
     return attempt && attempt.status !== 'running' ? attempt : undefined
-  }, 120_000)
+  }, 120_000).catch(async error => {
+    const items = (await chat()).items.slice(-6).map(item => ({ kind: item.kind, text: String(item.text ?? '').slice(0, 500) }))
+    throw new Error(`${error.message}\n${JSON.stringify(items, null, 2)}`, { cause: error })
+  })
   assert.equal(adoptedFinal.status, 'delivered', adoptedFinal.error)
   assert.equal(adoptedFinal.candidate, moved)
   assert.equal(adoptedFinal.adopt.commit, moved)

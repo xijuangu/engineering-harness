@@ -246,9 +246,9 @@ export function engineeringReply(messages, tools, system) {
     return use('engineering_ticket', { action: 'resume', id: recovered.id, attempt: 1, confirm: true })
   }
   if (request.startsWith(dialogue.adoptFinal)) {
-    const commit = /([a-f0-9]{40})/.exec(request)?.[1]
-    const branch = /\bbranch (\S+)/.exec(request)?.[1]
-    const worktree = /\bworktree (\S+)/.exec(request)?.[1]
+    const commit = /([a-f0-9]{40})/.exec(lastText)?.[1]
+    const branch = /\bbranch (\S+)/.exec(lastText)?.[1]
+    const worktree = /\bworktree (\S+)/.exec(lastText)?.[1]
     if (commit && branch && worktree) {
       return use('engineering_ticket', { action: 'adopt', id: example.id, commit, sourceBranch: branch, sourceWorktree: worktree, confirm: true })
     }
