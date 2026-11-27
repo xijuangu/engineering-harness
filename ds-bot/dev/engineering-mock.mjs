@@ -221,6 +221,12 @@ export function engineeringReply(messages, tools, system) {
     return say('你希望只把字母项目代号统一成大写，并保留非法输入和正整数校验吗？验收可以从 formatIssueCode 公共函数观察。')
   }
   if (request.includes(dialogue.clarify)) return say(`${example.spec}\n\n${example.ticket}\n\n请确认这个 Spec 和 Ticket 后再派活。`)
+  if (request.includes(dialogue.conditional)) {
+    return say('收到条件式授权。交付仍以工单里与最终 SHA 匹配的验证和两轴结论为准。')
+  }
+  if (request.includes(dialogue.praise)) {
+    return say('收到聊天评审。它只能作为补充意见，不能替代工单记录的验收。')
+  }
   if (previousTool?.name === 'engineering_ticket') {
     if (result.is_error) return say(`Engineering request failed: ${response}`)
     return say(`Engineering ticket receipt: ${response}`)
@@ -238,6 +244,14 @@ export function engineeringReply(messages, tools, system) {
   if (request.includes(dialogue.status.replace(example.id, id))) return use('engineering_ticket', { action: 'status', id })
   if (request.includes(dialogue.resume)) {
     return use('engineering_ticket', { action: 'resume', id: recovered.id, attempt: 1, confirm: true })
+  }
+  if (request.startsWith(dialogue.adoptFinal)) {
+    const commit = /([a-f0-9]{40})/.exec(request)?.[1]
+    const branch = /\bbranch (\S+)/.exec(request)?.[1]
+    const worktree = /\bworktree (\S+)/.exec(request)?.[1]
+    if (commit && branch && worktree) {
+      return use('engineering_ticket', { action: 'adopt', id: example.id, commit, sourceBranch: branch, sourceWorktree: worktree, confirm: true })
+    }
   }
   if (request.startsWith(dialogue.adopt) || lastText.startsWith(dialogue.adopt)) {
     const commit = /([a-f0-9]{40})/.exec(lastText)?.[1] ?? /([a-f0-9]{40})/.exec(request)?.[1]

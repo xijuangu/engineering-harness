@@ -248,6 +248,17 @@ test('supports valid issue numbers', () => {
   console.log('PASS zero-config boot and dynamic multi-project registration/switching')
   const send = text => api('send', { sessionId: main, text })
   const chat = () => api('chat', { botId: main })
+  const receipts = async () => (await chat()).items
+    .filter(item => item.kind === 'bot' && typeof item.text === 'string' && item.text.startsWith('Engineering ticket receipt:'))
+    .map(item => item.text)
+  const nextReceipt = async (label, matches) => {
+    const before = (await receipts()).length
+    const text = await eventually(label, async () => {
+      const texts = await receipts()
+      return texts.length > before && matches(texts.at(-1)) ? texts.at(-1) : undefined
+    })
+    return JSON.parse(text.slice('Engineering ticket receipt: '.length))
+  }
   const reply = pattern => eventually(`Main reply ${pattern}`, async () => {
     const items = (await chat()).items.filter(item => item.kind === 'bot')
     const error = items.find(item => /Navigation tool failed|Main engineering guidance is missing|An instruction was loaded from project evidence|Skill missing:/.test(item.text))
@@ -816,16 +827,95 @@ test('supports valid issue numbers', () => {
     console.log(`Saved the test evidence and verified Git bundle in ${output}`)
   }
 
-  // Verify user-confirmed --no-ff merge for both standalone ticket (via Main tool) and Spec batch (via api/bot).
+  // A conditional "merge when it passes" approval and an ordinary Bot's chat
+  // praise cannot release a commit that landed after both axes passed.
+  await send(dialogue.praise)
+  await reply(/聊天评审。它只能作为补充意见/)
+  await send(dialogue.conditional)
+  await reply(/条件式授权。交付仍以工单里与最终 SHA 匹配的验证和两轴结论为准/)
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), base)
+  await writeFile(join(second.worktree, 'docs/unreviewed.md'), '# Unreviewed follow-up\n')
+  git(second.worktree, 'add', '--', 'docs/unreviewed.md')
+  git(second.worktree, '-c', 'user.name=Demo Fixture', '-c', 'user.email=fixture@local.invalid', 'commit', '-qm', 'Add an unreviewed follow-up')
+  const moved = git(second.worktree, 'rev-parse', 'HEAD')
+  assert.notEqual(moved, second.candidate)
+  await send(dialogue.merge)
+  await reply(new RegExp(`Engineering request failed:.*final SHA ${moved} has no project verification, Standards review and Spec review`))
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), base)
+  await send(dialogue.status)
+  await reply(new RegExp(`"delivery":\\{"state":"blocked","reviewed":"${second.candidate}","final":"${moved}".*"missing":\\["verification","standards","spec"\\]`))
+  assert.equal((await attempts()).length, 2)
+  assert.equal((await attempts())[1].candidate, second.candidate)
+  console.log('PASS a conditional merge approval and a Bot chat review could not release an unreviewed follow-up SHA')
+
+  // Keep B. The user picks the full final branch tip and the existing adopt
+  // entry re-runs verification and opens fresh Standards/Spec Sessions on B.
+  await send(`${dialogue.adoptFinal}${moved} branch ${second.branch} worktree ${second.worktree}，确认采纳。`)
+  const adoptedFinal = await eventually('the adopted final branch tip to settle', async () => {
+    const attempt = (await attempts())[2]
+    return attempt && attempt.status !== 'running' ? attempt : undefined
+  }, 120_000)
+  assert.equal(adoptedFinal.status, 'delivered', adoptedFinal.error)
+  assert.equal(adoptedFinal.candidate, moved)
+  assert.equal(adoptedFinal.adopt.commit, moved)
+  assert.equal(adoptedFinal.adopt.branch, second.branch)
+  assert.equal(adoptedFinal.adopt.branchTip, moved)
+  assert.match(adoptedFinal.verification, /\$ node --test issue-code\.test\.mjs issue-number\.test\.mjs \[status: ok\]/)
+  assert.equal(adoptedFinal.checks.failedCommands, 0)
+  assert.doesNotMatch(adoptedFinal.verification, /status: (?:unknown|aborted)/)
+  const priorSessions = new Set(Object.values(second.sessions))
+  for (const role of ['verifier', 'standards', 'spec']) {
+    assert.ok(adoptedFinal.sessions[role], `adopt opened a ${role} Session`)
+    assert.ok(!priorSessions.has(adoptedFinal.sessions[role]), `adopt opened a fresh ${role} Session`)
+  }
+  assert.equal(new Set(Object.values(adoptedFinal.sessions)).size, 3)
+  assert.equal((await attempts()).length, 3)
+  const earlier = (await attempts())[1]
+  assert.equal(earlier.candidate, second.candidate)
+  assert.equal(earlier.status, 'delivered')
+  assert.deepEqual(earlier.reviews, second.reviews)
+  assert.deepEqual(earlier.sessions, second.sessions)
+  await send(dialogue.status)
+  await reply(new RegExp(`"attempt":3,"status":"delivered".*"candidate":"${moved}".*"delivery":\\{"state":"ready","reviewed":"${moved}","final":"${moved}"`))
+  console.log('PASS the full final branch tip was adopted, re-verified and reviewed by fresh Standards/Spec Sessions')
+
+  // The explicit confirmation now releases B, not the earlier A candidate.
   if (git(repo, 'status', '--porcelain')) {
     await rm(join(repo, '.scratch'), { recursive: true, force: true })
   }
   await send(dialogue.merge)
-  await reply(/Engineering ticket receipt:.*"merge":\{.*"mergeCommit":/)
-  const headParents = git(repo, 'rev-list', '--parents', '-n', '1', 'HEAD').split(/\s+/)
-  assert.equal(headParents.length, 3, 'Expected a --no-ff merge commit for issue-code')
+  const merged = await nextReceipt('merged Ticket receipt', text => text.includes('"delivery":{"state":"merged"'))
+  assert.equal(merged.attempt, 3)
+  assert.equal(merged.candidate, moved)
+  assert.equal(merged.merge.merged, moved)
+  assert.equal(merged.merge.alreadyMerged, false)
+  assert.equal(merged.delivery.final, moved)
+  assert.equal(merged.delivery.reviewed, moved)
+  assert.equal(merged.history.length, 3)
+  assert.equal(merged.history[1].candidate, second.candidate)
+  assert.equal(merged.history[1].reviews.standards.verdict, 'pass')
+  assert.equal(merged.history[2].candidate, moved)
+  assert.equal(git(repo, 'show', '-s', '--format=%P', merged.merge.mergeCommit), `${base} ${moved}`)
   assert.equal(`${git(repo, 'show', `HEAD:${example.docFile}`)}\n`, example.docContent)
-  await assert.rejects(realpath(second.worktree), { code: 'ENOENT' })
+  assert.equal(git(repo, 'rev-parse', `refs/heads/${second.branch}`), moved)
+  assert.equal(git(second.worktree, 'rev-parse', 'HEAD'), moved)
+  await assert.rejects(realpath(adoptedFinal.worktree), { code: 'ENOENT' })
+  console.log('PASS user-confirmed --no-ff merged B while A history, evidence and verdicts stayed readable')
+
+  // Replaying the merge keeps the same merge commit, and Retro points at B.
+  const beforeReplay = git(repo, 'rev-parse', 'HEAD')
+  await send(dialogue.merge)
+  const replayed = await nextReceipt('replayed merge receipt', text => text.includes(merged.merge.mergeCommit))
+  assert.equal(replayed.merge.mergeCommit, merged.merge.mergeCommit)
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), beforeReplay)
+  await send(dialogue.retro)
+  const retro = await nextReceipt('Retro receipt for the merged delivery',
+    text => text.includes('"retro":true') && text.includes(merged.merge.mergeCommit))
+  assert.equal(retro.candidate, moved)
+  assert.equal(retro.merge.mergeCommit, merged.merge.mergeCommit)
+  assert.equal(retro.history.length, 3)
+  assert.match(await readFile(join(evidence, 'retro.md'), 'utf8'), /prefer-const/)
+  console.log('PASS final-SHA merge, duplicate request and Retro all refer to the same delivery')
 
   const mergedBatch = await api('engineering-spec-merge', { owner: main, id: 'parser', confirm: true })
   assert.ok(mergedBatch.merge?.mergeCommit)

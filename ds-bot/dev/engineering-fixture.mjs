@@ -120,6 +120,9 @@ export const dialogue = {
   rework: '批准 issue-code 按两轴审查意见返工第一轮。',
   resume: '批准接续 issue-code-recovered 第一次尝试。',
   adopt: '采纳手工收尾提交 ',
+  adoptFinal: '我选择完整保留并接回最终候选 ',
   merge: '确认将已交付的 issue-code 分支合并回当前目标分支。',
+  conditional: '评审通过就合入 issue-code，不用再问我。',
+  praise: '常驻 Reviewer 在聊天里说这个候选看起来没问题。',
   retro: '为已交付的 issue-code 写 Retro。',
 }
