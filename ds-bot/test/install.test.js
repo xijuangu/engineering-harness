@@ -60,6 +60,7 @@ test('apply registers listeners and effects in a fixed order', (t) => {
     'tool engineering_project',
     'tool engineering_ticket',
     'tool engineering_spec',
+    'effect ds-bot: engineering abandoned work',
     'effect ds-bot: engineering guidance',
     'prompt engineering-ticket 641',
     'effect ds-bot: stop engineering',

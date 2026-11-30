@@ -211,7 +211,7 @@ export function install(rt) {
       taken?.add(event.data.source.exchangeId)
       forgetQueued(event.data.source.exchangeId)
     }
-    if (!rt.isBotSession(id)) return
+    if (!rt.isBotSession(id) || rt.taskOf?.(id) !== undefined) return
     switch (event.type) {
       case 'turn/start': {
         const owner = rt.groupOwners.get(id)
@@ -461,7 +461,12 @@ export function install(rt) {
       await resumeTurn(sessionId, record).catch(error => rt.warn('ds-bot: picking up the turn of %s failed: %s', sessionId, error))
     }
     // What a group's members were asked for and will not pick up is settled now.
+    await settleSavedWork()
+  }
+
+  async function settleSavedWork() {
     await rt.settleRoomBatches?.()
+    await rt.engineering?.recover()
   }
 
   ctx.effect(() => {
@@ -469,7 +474,7 @@ export function install(rt) {
     // With nothing to pick up, the group batches a restart left are settled at once.
     const timer = pending
       ? setTimeout(() => void resumeAll().catch(error => rt.warn('ds-bot: picking up interrupted work failed: %s', error)), RESUME_DELAY_MS)
-      : setTimeout(() => void rt.load().then(() => rt.settleRoomBatches?.()).catch(error => rt.warn('ds-bot: settling group batches failed: %s', error)), 0)
+      : setTimeout(() => void rt.load().then(settleSavedWork).catch(error => rt.warn('ds-bot: settling saved work failed: %s', error)), 0)
     timer?.unref?.()
     // What the turns stopped by this shutdown left stays as last noted.
     return () => {

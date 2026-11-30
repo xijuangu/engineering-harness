@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { within } from './folders.js'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { reviewPair, reviewResult } from './engineering-sessions.js'
+import { reviewPair, reviewResult, verificationRecord } from './engineering-sessions.js'
 import { atomicWrite, inOrder, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
 import { advanceIntegration, createIntegration, inspectIntegration, integrationTip, isAncestor,
   mergeDelivered, projectBase, removeTicketCheckout } from './engineering-worktree.js'
@@ -63,7 +63,10 @@ const memberSchema = {
     review: { type: 'boolean', description: 'Require separate dual-axis review for this high-risk Ticket.' } },
 }
 
-export function installSpec(rt, { project, resolveProject, root, ownerOf, routeOf, checkWrite, admit, find, readMember, beginMember, archiveSessions, runSession, onIntegrate }) {
+export function installSpec(rt, { project, resolveProject, root, ownerOf, routeOf, checkWrite, admit, find, readMember, beginMember, archiveSessions, runSession,
+  rosterFor = async () => undefined, roleBots = () => ({}), checkRoles = () => {},
+  openReviewWorks = () => undefined, settleReviewWork = () => {}, openBatchWork = () => {}, settleBatchWork = async () => {},
+  onIntegrate }) {
   const { ctx } = rt
   const directory = join(root, '.specs')
   const pathOf = (id, name) => join(directory, id, name)
@@ -110,9 +113,9 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       if (batch?.owner !== owner || batch.project.repo !== activeProject.repo) return
       if (!wasActive) await recover(batch)
       return {
-        id, status: batch.status, stage: batch.stage, branch: batch.branch,
+        id, status: batch.status, stage: batch.stage, branch: batch.branch, integration: batch.integration,
         commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
-        sessions: batch.review?.sessions ?? {},
+        sessions: batch.review?.sessions ?? {}, bots: batch.bots ?? {}, config: batch.review?.config ?? {},
         reviews: batch.review?.reviews ?? {},
         merge: batch.merge, merged: Boolean(batch.merge?.mergeCommit), error: batch.error,
       }
@@ -145,7 +148,8 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     return JSON.stringify({ id: batch.id, repo: batch.project?.repo, status: batch.status, stage: batch.stage, branch: batch.branch, base: batch.base.commit,
       tip: await tipOf(batch), commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
       merge: batch.merge, error: batch.error, reviews: batch.review?.reviews,
-      sessions: batch.review?.sessions, skills: batch.review?.skills ?? [], evidence: join(directory, batch.id),
+      sessions: batch.review?.sessions, bots: batch.bots, config: batch.review?.config, receipt: batch.receipt, integration: batch.integration,
+      skills: batch.review?.skills ?? [], evidence: join(directory, batch.id),
       tickets: batch.tickets.map(({ id, blockedBy }) => {
         const attempt = current.get(id)?.attempts.at(-1)
         const integrated = batch.integrated[id]
@@ -175,7 +179,24 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     if (blockChanged || abandoned || reconciled) await save(batch)
     if (abandoned) {
       await records(batch, true)
-      await archiveSessions(batch.review?.sessions)
+      await archiveSessions({ ...batch.review?.sessions, ...(batch.integration?.session === undefined ? {} : { merger: batch.integration.session }) })
+      for (const role of Object.keys(batch.reviewWorks ?? {})) {
+        settleReviewWork({ work: batch.work, bots: batch.bots }, batch.reviewWorks, role,
+          `The batch was interrupted before the ${role} review finished.`)
+      }
+    }
+    // A Host that stopped left the Merger's work open: settle it once, with the
+    // recorded outcome, so no Bot waits for a Host that is gone.
+    const works = rt.state?.works
+    if (batch.work !== undefined && (works?.[batch.work] !== undefined
+      || works?.[batch.workParent] !== undefined
+      || (batch.receipt !== undefined && batch.receipt.deliveredAt === undefined))) {
+      let settled
+      try { settled = await report(batch) } catch (error) {
+        rt.warn('engineering: could not build the interrupted batch receipt for %s: %s', batch.id, error)
+        settled = JSON.stringify({ id: batch.id, status: batch.status, stage: batch.stage, error: batch.error })
+      }
+      await settleBatchWork(batch, settled, () => save(batch))
     }
     return needsRework
   }
@@ -227,14 +248,85 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       return `### Ticket ${id}\n${text || 'No shell verification commands recorded.'}`
     }).join('\n\n').slice(0, 12_000)
 
-    await inspectIntegration(batch.project, batch.base, { tip, signal }, async ({ path, commit, diff }) => {
+    await inspectIntegration(batch.project, batch.base, { tip, signal }, async ({ path, commit, diff, verifyUnchanged }) => {
       const patch = await diff()
       await atomicWrite(join(evidence, 'integrated.diff'), patch)
-      await atomicWrite(join(evidence, 'integrated-verification.md'), `${memberVerification}\n`)
+      await atomicWrite(join(evidence, 'members-verification.md'), `${memberVerification}\n`)
+      // The Merger's own task: run the project's verification on the integrated SHA
+      // in the integration worktree, with its own model and role description. Git
+      // writes stay with the Host; the Merger only reads and runs the checks.
+      batch.stage = 'verification'
+      batch.integration = { commit, at: Date.now() }
+      await save(batch)
+      const mergerBot = batch.bots?.merger === undefined ? undefined : rt.botOf(batch.bots.merger)
+      const merger = await runSession({
+        title: `${batch.id} Merger`, cwd: path, route: batch.route, role: 'verify', signal,
+        ...(mergerBot === undefined ? {} : { bot: mergerBot, task: { kind: 'batch', id: batch.id, attempt: 1, role: 'merger' } }),
+        record: async (sessionId) => { batch.integration.session = sessionId; await persist() },
+        onConfig: (config) => { batch.integration.config = config; void persist().catch(() => {}) },
+        onSkill: (entry) => {
+          if (typeof entry?.name !== 'string') return
+          batch.integration.skills = [...(batch.integration.skills ?? []), { name: entry.name, result: entry.result, session: entry.session }]
+          void persist().catch(() => {})
+        },
+        budgetMs: rt.config.engineering?.mergerBudgetMs ?? rt.config.engineering?.verifierBudgetMs,
+        heartbeatMs: rt.config.engineering?.mergerHeartbeatMs ?? rt.config.engineering?.verifierHeartbeatMs,
+        onProgress: async (progress) => { batch.integration.progress = progress; await persist() },
+        prompt: [
+          'Engineering Merger. The batch is integrated at this commit inside its integration worktree.',
+          'Do not edit tracked files, commit, or move the branch. Read README, CONTRIBUTING, AGENTS or package.json for the project’s documented verification command and run it here. Report the real commands and their results; the Host refuses delivery unless every command passed.',
+          ...(mergerBot === undefined ? [] : [`You work as ${mergerBot.name}.`]),
+          `Integrated candidate ${commit}`,
+          `Approved base ${batch.base.commit}`,
+          `Approved Spec\n${batch.spec}`,
+          `Approved Tickets\n${batch.tickets.map(member => member.ticket).join('\n\n')}`,
+        ].join('\n\n'),
+      })
+      const commands = typeof merger === 'string' ? [] : merger?.commands ?? []
+      const verification = typeof merger === 'string' ? '' : merger?.verification ?? ''
+      await atomicWrite(join(evidence, 'merger.md'), `${typeof merger === 'string' ? merger : merger?.text ?? ''}\n`)
+      await atomicWrite(join(evidence, 'integrated-verification.md'), `${verification}\n`)
+      await atomicWrite(join(evidence, 'integrated-verification.json'),
+        `${JSON.stringify(verificationRecord(commands, typeof merger === 'string' ? [] : merger?.skills ?? []), null, 2)}\n`)
+      batch.integration.commands = commands.length
+      batch.integration.failed = commands.filter(entry => entry.status !== 'ok').length
+      batch.integration.verification = verification
+      batch.integration.finishedAt = Date.now()
+      await save(batch)
+      // No run, or a command that did not pass, means the combined candidate has no
+      // recorded verification: the batch cannot be reviewed or delivered from it.
+      if (commands.length === 0) {
+        batch.status = 'blocked'
+        batch.stage = 'integration'
+        batch.error = 'The Merger recorded no project verification command for the integrated SHA; delivery needs completed combined evidence.'
+        await save(batch)
+        return
+      }
+      if (batch.integration.failed > 0) {
+        batch.status = 'blocked'
+        batch.stage = 'integration'
+        batch.error = `The integrated SHA did not pass the project verification: ${batch.integration.failed} of ${commands.length} command(s) were not ok. See ${join(evidence, 'integrated-verification.md')}.`
+        await save(batch)
+        return
+      }
+      await verifyUnchanged()
+      if (await tipOf(batch, signal) !== tip) throw new Error('The integration branch changed during the combined verification.')
+      // Both axes review the same integrated SHA as the Merger's own sub-work.
+      const holder = { work: batch.work, bots: batch.bots }
+      const reviewWorks = openReviewWorks(holder)
+      batch.reviewWorks = holder.reviewWorks
+      batch.stage = 'review'
+      await save(batch)
       await reviewPair(runSession, { title: batch.id, cwd: path, route: batch.route, signal,
-        base: batch.base, commit, diff: patch, verification: memberVerification,
+        base: batch.base, commit, diff: patch, verification,
         scope: `Approved Spec\n${batch.spec}\n\nApproved Tickets\n${batch.tickets.map(member => member.ticket).join('\n\n')}`,
         record: async (role, id) => { batch.review.sessions[role] = id; await persist() },
+        botFor: role => (batch.bots?.[role] === undefined ? undefined : rt.botOf(batch.bots[role])),
+        onAxis: (role, text) => settleReviewWork(holder, reviewWorks, role, text),
+        onConfig: (role, config) => {
+          batch.review.config = { ...batch.review.config, [role]: config }
+          void persist().catch(() => {})
+        },
         onSkill: async (role, entry) => {
           if (typeof entry?.name !== 'string') return
           batch.review.skills ??= []
@@ -250,6 +342,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         },
       })
     })
+    if (batch.status === 'blocked') return
     if (!['standards', 'spec'].every(role => batch.review.reviews[role]?.verdict === 'pass')) {
       blockForReview(batch)
       return
@@ -332,12 +425,24 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       batch.error = errorText(error)
       await Promise.allSettled(workers.values())
     }
-    await save(batch)
-    active.delete(batch.id)
-    if (!closing) {
-      await rt.deliver({ toId: batch.owner, fromName: 'Engineering Harness', role: 'reply', recordExchange: false, exchangeId,
-        text: `Engineering Spec settled. Report its verified state to the user.\n${await report(batch)}` })
-    }
+    await inOrder(commands, batch.id, async () => {
+      try {
+        await save(batch)
+        if (closing) return
+        let receipt
+        try {
+          receipt = await report(batch)
+        } catch (error) {
+          rt.warn('engineering: could not build the receipt for Spec %s: %s', batch.id, error)
+          receipt = JSON.stringify({ id: batch.id, status: batch.status, stage: batch.stage, error: batch.error })
+        }
+        if (batch.bots?.merger !== undefined) await settleBatchWork(batch, receipt, () => save(batch))
+        else await rt.deliver({ toId: batch.owner, fromName: 'Engineering Harness', role: 'reply', recordExchange: false, exchangeId,
+          text: `Engineering Spec settled. Report its verified state to the user.\n${receipt}` })
+      } finally {
+        if (active.get(batch.id)?.controller.signal === signal) active.delete(batch.id)
+      }
+    })
   }
 
   async function launch(batch) {
@@ -345,11 +450,22 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     batch.status = 'running'
     batch.stage = 'integration'
     delete batch.error
+    delete batch.receipt
+    // The Merger Bot owns the batch's integration work for Chief, so the wait, the
+    // status and the receipt belong to a real Bot rather than to a nameless runner.
+    const roster = await rosterFor(batch.owner, batch.project, { create: true })
+    if (roster !== undefined) {
+      checkRoles(batch.owner, roster, ['merger', 'implementer', 'standards', 'spec'])
+      batch.bots = roleBots(batch.owner, roster)
+      openBatchWork(batch, roster)
+    }
     await save(batch)
     const finished = Promise.resolve().then(() => run(batch, controller.signal, randomUUID()))
       .catch(error => rt.warn('engineering: could not settle Spec %s: %s', batch.id, error))
-      .finally(() => active.delete(batch.id))
-    active.set(batch.id, { controller, finished })
+      .finally(() => {
+        if (active.get(batch.id)?.controller === controller) active.delete(batch.id)
+      })
+    active.set(batch.id, { controller, finished, work: batch.work })
     return report(batch)
   }
 
@@ -462,5 +578,16 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     for (const entry of running) entry.controller.abort()
     await Promise.allSettled(running.map(entry => entry.finished))
   }
-  return { reserved, overview, details, diff, merge, stop }
+  async function recoverAll() {
+    await Promise.all((await storedIds(directory)).map(id => inOrder(commands, id, async () => {
+      const batch = await load(id)
+      if (batch !== undefined) await recover(batch)
+    })))
+  }
+
+  function cancelWork(work) {
+    for (const entry of active.values()) if (entry.work === work) entry.controller.abort()
+  }
+
+  return { reserved, overview, details, diff, merge, stop, recover: recoverAll, cancelWork }
 }

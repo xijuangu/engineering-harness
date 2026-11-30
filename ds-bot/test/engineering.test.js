@@ -25,7 +25,7 @@ async function storedTicket(t, status) {
   await mkdir(directory, { recursive: true })
   await writeFile(state, JSON.stringify(ticket))
   const archived = []
-  function open({ readOnly = false, configured = true, ownsLock = !readOnly, warn = assert.fail } = {}) {
+  function open({ readOnly = false, configured = true, ownsLock = !readOnly, warn = assert.fail, runtime = {} } = {}) {
     let tool
     let guard
     const hooks = new Map()
@@ -34,11 +34,12 @@ async function storedTicket(t, status) {
       on(name, handler) { hooks.set(name, handler) }, effect() {},
       workspaceRegistry: { async archiveSession(id, options) { archived.push({ id, options }) } },
     }
-    install({ ctx, config: { engineering: configured ? { repo } : undefined }, home,
+    const rt = { ctx, config: { engineering: configured ? { repo } : undefined }, home,
       chatOwners: new Map([['chat', 'main']]), isMain: id => id === 'main',
       refresh: async () => {}, readOnly: () => readOnly ? 'Another Host owns this Bot home.' : undefined, ownsHomeLock: () => ownsLock,
-      warn })
-    return { guard, hooks, call: (action, args, signal) => tool.execute({ action, ...(action === 'overview' ? {} : { id: 'case' }), ...args }, { agent: { id: 'chat' }, signal }) }
+      warn, ...runtime }
+    install(rt)
+    return { rt, guard, hooks, call: (action, args, signal) => tool.execute({ action, ...(action === 'overview' ? {} : { id: 'case' }), ...args }, { agent: { id: 'chat' }, signal }) }
   }
   async function put(overrides) {
     const target = join(home, 'engineering', overrides.id)
@@ -62,6 +63,39 @@ test('project overview reads fresh Ticket summaries for this Main and configured
   await put({ id: 'case', attempts: [{ number: 1, status: 'rework', stage: 'review', candidate: 'candidate' }] })
   assert.deepEqual(JSON.parse(await call('overview')).tickets,
     [{ id: 'case', attempt: 1, status: 'rework', stage: 'review', candidate: 'candidate' }])
+})
+
+test('a settled Ticket keeps its reply pending until Chief can receive it after a restart', async t => {
+  const { open, put, read } = await storedTicket(t, 'failed')
+  await put({ id: 'case', attempts: [{
+    number: 1, runId: 'old-run', status: 'failed', stage: 'implementation',
+    work: 'old-run', workParent: 'old-run:ticket', bots: { implementer: 'implementer' },
+  }] })
+  const works = { 'old-run': { from: 'main', to: 'implementer' }, 'old-run:ticket': { open: ['old-run'] } }
+  const deliveryIds = []
+  const runtime = {
+    state: { works },
+    botOf: id => ({ name: id }),
+    closeWork: id => { delete works[id] },
+    deliver: async ({ exchangeId, fromId, toId }) => {
+      assert.equal(fromId, 'implementer')
+      assert.equal(toId, 'main')
+      deliveryIds.push(exchangeId)
+      if (deliveryIds.length === 1) throw new Error('Chief is temporarily unavailable.')
+    },
+  }
+  const first = open({ runtime, warn() {} })
+  await first.call('status')
+  const receipt = (await read()).attempts[0].receipt
+  assert.ok(receipt?.exchangeId, 'a terminal state with a live wait recovers its receipt')
+  assert.equal(receipt.deliveredAt, undefined)
+  const restarted = open({ runtime })
+  await restarted.rt.engineering.recover()
+  assert.deepEqual(deliveryIds, [receipt.exchangeId, receipt.exchangeId])
+  assert.ok((await read()).attempts[0].receipt.deliveredAt)
+  assert.deepEqual(works, {})
+  await restarted.call('status')
+  assert.equal(deliveryIds.length, 2)
 })
 
 test('an aborted first overview does not lose the startup project', async t => {
@@ -214,13 +248,18 @@ test('engineering roles follow the formal Ticket stage and keep Main identity', 
   assert.equal(first.roles.main.id, 'main')
   assert.equal(first.roles.main.name, 'Chief')
   assert.equal(first.roles.main.sessionId, 'main-chat')
-  assert.deepEqual(first.roles.items, [
-    { id: 'main', state: 'ready' },
+  // The roster: Chief plus every confirmed role, with no Bots prepared on a
+  // read-only Host, so the work of each role still shows against its own row.
+  const rowsOf = roles => roles.items.map(({ id, state, work }) => ({ id, state, work }))
+  assert.deepEqual(first.roles.items.map(item => item.id),
+    ['main', 'implementer', 'standards', 'spec', 'verifier', 'merger', 'researcher', 'prototyper', 'debugger', 'architect'])
+  assert.deepEqual(rowsOf(first.roles), [
+    { id: 'main', state: 'ready', work: [] },
     { id: 'implementer', state: 'working', work: [
       { kind: 'ticket', id: 'roles-ticket', attempt: 1, stage: 'implementation', session: 'session-impl' },
     ] },
-    { id: 'standards', state: 'ready', work: [] },
-    { id: 'spec', state: 'ready', work: [] },
+    ...['standards', 'spec', 'verifier', 'merger', 'researcher', 'prototyper', 'debugger', 'architect']
+      .map(id => ({ id, state: 'ready', work: [] })),
   ])
 
   await writeTicket([{ number: 1, runId: 'r1', status: 'running', stage: 'review', sessions: {
@@ -247,7 +286,7 @@ test('engineering roles follow the formal Ticket stage and keep Main identity', 
   await writeTicket([{ number: 1, runId: 'r1', status: 'delivered', stage: 'delivered', candidate: 'candidate',
     sessions: { implementer: 'session-impl', standards: 'session-standards', spec: 'session-spec' } }])
   const settled = await runtime.engineering.state('main')
-  assert.deepEqual(settled.roles.items.map(item => item.state), ['ready', 'ready', 'ready', 'ready'])
+  assert.deepEqual(settled.roles.items.map(item => item.state), Array(10).fill('ready'))
   assert.equal(settled.roles.main.sessionId, 'main-chat')
 })
 
@@ -284,7 +323,8 @@ test('engineering roles stop working on each review axis once its verdict is rec
   }
   const runtime = mount()
   const roleOf = async (runtime, id) => (await runtime.engineering.state('main')).roles.items.find(item => item.id === id)
-  const statesOf = async () => (await runtime.engineering.state('main')).roles.items.map(item => item.state)
+  // The four roles this fixture drives; every other roster row stays ready.
+  const statesOf = async () => (await runtime.engineering.state('main')).roles.items.slice(0, 4).map(item => item.state)
   const passed = { verdict: 'pass', findings: [] }
   const reviewAttempt = reviews => ({
     number: 1, runId: 'r1', status: 'running', stage: 'review',
@@ -340,7 +380,7 @@ test('engineering roles stop working on each review axis once its verdict is rec
   await writeBatch(batchReview({}))
   const restarted = mount()
   const restartedRoles = (await restarted.engineering.state('main')).roles
-  assert.deepEqual(restartedRoles.items.map(item => item.state), ['ready', 'ready', 'working', 'working'])
+  assert.deepEqual(restartedRoles.items.slice(0, 4).map(item => item.state), ['ready', 'ready', 'working', 'working'])
   assert.equal(restartedRoles.repo, repo)
   assert.equal(restartedRoles.main.sessionId, 'main-chat')
   assert.equal(restartedRoles.main.name, 'Chief')

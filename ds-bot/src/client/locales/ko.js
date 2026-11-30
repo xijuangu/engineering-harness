@@ -1777,6 +1777,11 @@ export const KO = {
   "Hide diff": "Diff 숨기기",
   "Commit": "커밋",
   "No recorded diff for this delivery.": "이 배포에는 기록된 Diff가 없습니다.",
+  "Leads this project in this chat.": "이 채팅에서 이 프로젝트를 이끕니다.",
+  "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "사이드바에 있는 실제 Bot입니다. Bot을 열어 모델, 역할 설명, 기록을 설정하세요. 각 티켓은 해당 Bot 자신의 작업 세션에서 실행됩니다.",
+  "Couldn’t load this session.": "이 세션을 불러오지 못했습니다.",
+  "This session has no recorded messages yet.": "이 세션에는 아직 기록된 메시지가 없습니다.",
+  "Engineering tasks": "엔지니어링 작업",
 }
 
 export const HOST_ERRORS_KO = [

@@ -458,7 +458,7 @@ export async function inspectIntegration(config, base, { tip, candidate, signal 
       if (text.length > MAX_DIFF) throw new Error('The integrated diff exceeds the review budget.')
       return text
     }
-    const result = await inspect({ path, commit, diff })
+    const result = await inspect({ path, commit, diff, verifyUnchanged: () => verifyCheckout(path, commit, signal) })
     await verifyCheckout(path, commit, signal)
     return result
   } finally {

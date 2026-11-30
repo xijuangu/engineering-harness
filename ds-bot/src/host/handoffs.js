@@ -360,6 +360,8 @@ export function install(rt) {
         exchangeId: randomUUID(), work: work.parent, abandoned: true, recordExchange: false,
       }).catch(error => rt.warn('ds-bot: giving up the wait for %s was not delivered: %s', waitingBot, error))
     }
+    // A feature that owns this work (an engineering attempt) settles its own side.
+    rt.onWorkAbandoned?.(id, reason)
     return true
   }
 
@@ -403,14 +405,21 @@ export function install(rt) {
     // may run: a Bot working there is not idle, and the line says where.
     const bot = rt.botOf(botId)
     const own = bot === undefined ? [chat] : ownChatSessions(bot)
-    const sessions = [...new Set([...own, ...(rt.groupSessionsOf?.(botId) ?? [])])]
+    const sessions = [...new Set([...own, ...(rt.groupSessionsOf?.(botId) ?? []), ...(rt.taskSessionsOf?.(botId) ?? [])])]
     const place = sessionId => {
+      const task = rt.taskOf?.(sessionId)?.task
+      if (task !== undefined) return `on ${task.kind === 'batch' ? 'batch' : 'Ticket'} ${task.id} #${task.attempt} as ${task.role}`
       const room = rt.roomOf(rt.groupOwners.get(sessionId)?.roomId)
       if (room) return `in group "${room.name}"`
       // The same words the message_bot note uses for a background part.
       return isOpenPart(bot, sessionId) ? 'in another of its conversations' : 'in its own chat'
     }
     const forWhom = (sessionId, info) => {
+      const task = rt.taskOf?.(sessionId)?.task
+      if (task !== undefined) {
+        const asker = task.work === undefined ? undefined : works()[task.work]?.from
+        return asker !== undefined && nameOf(asker) ? `, for ${nameOf(asker)}` : ''
+      }
       if (rt.groupOwners.has(sessionId)) return info?.askedBy && nameOf(info.askedBy) ? `, for ${nameOf(info.askedBy)}` : ''
       const asker = info?.role === 'request' || info?.role === 'stopped' ? info.senderSessionId : works()[workOf(info)]?.from
       if (asker !== undefined) return nameOf(asker) ? `, for ${nameOf(asker)}` : ''

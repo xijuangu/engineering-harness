@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
-import { textOf } from './text.js'
+import { rosterDigest } from './engineering-roster.js'
+import { splitRef, textOf } from './text.js'
 
 const TASK_SESSION_PREFIX = 'session-engineering-'
+// Task Sessions a Bot keeps for reading after they settle; state.json is written
+// whole on every save, so only the newest are kept.
+const MAX_TASKS = 24
 const CLOSED_TOOLS = new Set()
 const UNAVAILABLE = 'This tool is unavailable in the engineering task Session.'
 const IMPLEMENTER_TOOLS = ['read', 'write', 'edit', 'str_replace_editor', 'apply_patch', 'glob', 'grep', 'bash', 'job_output', 'job_kill', 'job_list', 'todo_write', 'skill']
@@ -209,7 +213,7 @@ export function reviewResult(text) {
   return { verdict, findings }
 }
 
-export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, verification = '', scope, record, store, onSkill }) {
+export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, verification = '', scope, record, store, onSkill, onAxis, onConfig, botFor }) {
   const standardsSection = base.standards
     ? `Pinned repository standards\n${base.standards}\n\n${SMELL_BASELINE}`
     : `No repository standards file was found in this commit; apply the code-smell baseline below (judgement calls only; skip anything tooling enforces).\n\n${SMELL_BASELINE}`
@@ -229,6 +233,8 @@ export async function reviewPair(runSession, { title, cwd, route, signal, base, 
     }
     try {
       const result = await runSession({ title: `${title} ${role} Reviewer`, cwd, route, role: 'review', skill: 'code-review',
+        ...(botFor === undefined ? {} : { bot: botFor(role) }),
+        ...(onConfig === undefined ? {} : { onConfig: config => onConfig(role, config) }),
         record: id => record(role, id), signal, onSkill: report,
         prompt: [
           `Engineering ${role} Reviewer. Judge only your review axis. You are one of the independent review sessions described by Matt code-review. Load it with the skill tool if available.`,
@@ -239,6 +245,15 @@ export async function reviewPair(runSession, { title, cwd, route, signal, base, 
       for (const entry of typeof result === 'string' ? [] : result?.skills ?? []) report(entry)
       const text = typeof result === 'string' ? result : result?.text ?? ''
       await store(role, text)
+      await onAxis?.(role, text)
+    } catch (error) {
+      // The axis still settles: its Session is over, and the work it was handed goes
+      // back to the Bot waiting for it with the failure named. A failing callback must
+      // not replace the review error that is about to be thrown.
+      try {
+        if (onAxis !== undefined) await onAxis(role, `The ${role} review session failed: ${String(error?.message ?? error).slice(0, 800)}`)
+      } catch { /* the original failure is the one reported */ }
+      throw error
     } finally {
       await writing
     }
@@ -254,7 +269,7 @@ export async function reviewPair(runSession, { title, cwd, route, signal, base, 
 export function sessionRunner(rt, recorded = new Set()) {
   const { ctx } = rt
   const allowedBySession = new Map()
-  const isTask = id => id?.startsWith(TASK_SESSION_PREFIX) || recorded.has(id)
+  const isTask = id => id?.startsWith(TASK_SESSION_PREFIX) || recorded.has(id) || rt.taskOf?.(id) !== undefined
   const allowedFor = id => allowedBySession.get(id) ?? (isTask(id) ? CLOSED_TOOLS : undefined)
 
   // A task can be opened by DSH as an ordinary Session after a process restart.
@@ -270,13 +285,59 @@ export function sessionRunner(rt, recorded = new Set()) {
       ...(options.toolChoice?.type === 'tool' && !allowed.has(options.toolChoice.name) ? { toolChoice: undefined } : {}) })
   })
 
+  // A task Session belongs to a Bot: it renders the Bot's identity, role description
+  // and tools, and runs on the Bot's model, but it is no part of the Bot's long-lived
+  // chat. It stays in the Bot's task list, so the user can read it again later.
+  async function botRoute(bot) {
+    const ref = await rt.desiredModel?.(bot)
+    if (ref === undefined) throw new Error(`${bot.name} has no model to run this task on. Set one in its Bot settings.`)
+    const effort = await rt.desiredEffort?.(bot, ref)
+    const split = splitRef(ref)
+    if (split === undefined) throw new Error(`${bot.name} runs on ${ref}, which is not a model route.`)
+    return { ...split, ...(effort === undefined ? {} : { reasoningEffort: effort }) }
+  }
+
+  async function startTask({ bot, task, title, cwd, route, role }) {
+    if (typeof rt.createSession !== 'function' || typeof rt.taskOwners?.set !== 'function') {
+      throw new Error('This Host cannot open an engineering task Session for a Bot.')
+    }
+    const selected = route ?? await botRoute(bot)
+    const sessionId = await rt.createSession(title, { dir: cwd })
+    await rt.selectSessionModel(sessionId, selected)
+    const record = { sessionId, title, kind: task?.kind ?? 'task', id: task?.id, attempt: task?.attempt,
+      role: task?.role ?? role, ...(task?.work === undefined ? {} : { work: task.work }),
+      cwd, status: 'running', startedAt: Date.now(), model: `${selected.provider}/${selected.model}` }
+    ;(bot.tasks ??= []).unshift(record)
+    if (bot.tasks.length > MAX_TASKS) bot.tasks.length = MAX_TASKS
+    rt.taskOwners.set(sessionId, { botId: bot.id, task: record })
+    await rt.save()
+    return { sessionId, record }
+  }
+
+  async function finishTask(bot, sessionId, status) {
+    const record = (bot?.tasks ?? []).find(entry => entry.sessionId === sessionId)
+    if (record === undefined) return
+    record.status = status
+    record.settledAt = Date.now()
+    await rt.save().catch(() => {})
+  }
+
   return async function run({ cwd, title, route, prompt, role = 'implement', tools = [], allowedTools, skill, record, signal,
-    budgetMs, heartbeatMs, onProgress, onSkill }) {
+    budgetMs, heartbeatMs, onProgress, onSkill, bot, task, onConfig }) {
     signal.throwIfAborted()
-    const requested = `${TASK_SESSION_PREFIX}${randomUUID()}`
-    await record(requested)
+    let requested = bot === undefined ? `${TASK_SESSION_PREFIX}${randomUUID()}` : undefined
+    if (bot === undefined) await record(requested)
     signal.throwIfAborted()
-    const { sessionId } = await ctx.sessionController.create({ cwd, agentPreset: 'standard', sessionId: requested })
+    let sessionId
+    let agent
+    let taskRecord
+    if (bot === undefined) {
+      ({ sessionId } = await ctx.sessionController.create({ cwd, agentPreset: 'standard', sessionId: requested }))
+    } else {
+      ({ sessionId, record: taskRecord } = await startTask({ bot, task, title, cwd, role }))
+      requested = sessionId
+      await record(sessionId)
+    }
     const disposers = []
     let stopObserving
     let answer = ''
@@ -288,16 +349,16 @@ export function sessionRunner(rt, recorded = new Set()) {
     const heartbeat = Math.max(MIN_HEARTBEAT_MS, Math.min(positive(heartbeatMs, DEFAULT_HEARTBEAT_MS), budget))
     let failure
     try {
-      if (sessionId !== requested) {
+      if (bot === undefined && sessionId !== requested) {
         recorded.add(sessionId)
         await record(sessionId)
         throw new Error('DSH returned a different task Session id.')
       }
       signal.throwIfAborted()
-      const agent = await rt.resolveAgent(sessionId)
+      agent = await rt.resolveAgent(sessionId)
       if (agent.session.header.cwd !== cwd) throw new Error('The task Session opened outside its assigned worktree.')
       await ctx.sessionTitle.rename(agent.session, title)
-      await rt.selectSessionModel(sessionId, route)
+      if (bot === undefined) await rt.selectSessionModel(sessionId, route)
 
       const sandboxPolicy = ctx.get?.('sandboxPolicy')
       const approval = ctx.get?.('approval')
@@ -332,6 +393,18 @@ export function sessionRunner(rt, recorded = new Set()) {
         return undefined
       }))
       for (const definition of tools) disposers.push(agent.ctx.tools.register(definition))
+
+      // What this Session really runs as: the Bot and its role description, the model
+      // route, the worktree, the sandbox and approval it got, and the tools it was
+      // allowed. Recorded twice — the intent before the turn and what DSH actually
+      // used after it — so a run can be checked against what the user configured.
+      const taskConfig = (model) => ({
+        ...(bot === undefined ? {} : { bot: bot.id, botName: bot.name, botRole: bot.role ?? null,
+          instructions: rosterDigest(bot.instructions) }),
+        model: model ?? taskRecord?.model, cwd, role, sandbox: effectiveMode, approval: effectiveApproval,
+        tools: [...allowed].sort(), prompt: rosterDigest(prompt), at: Date.now(),
+      })
+      await onConfig?.(taskConfig())
 
       let reason
       const pendingCalls = new Map()
@@ -418,6 +491,20 @@ export function sessionRunner(rt, recorded = new Set()) {
     const endReason = failure ? (failure.endReason ?? (signal.aborted ? 'cancelled' : 'failed')) : 'completed'
     const counts = finalizeCommands(commands, endReason)
     const verification = formatVerificationTrace(commands, skills, counts)
+    if (bot !== undefined) {
+      // The last request's own config is what the model route really was.
+      const header = agent?.session?.requestHeader?.()?.config
+      const used = header?.provider && header?.model ? `${header.provider}/${header.model}` : undefined
+      try {
+        if (used !== undefined) {
+          await onConfig?.({ model: used, role })
+          if (taskRecord !== undefined) taskRecord.model = used
+        }
+        await finishTask(bot, sessionId, endReason === 'completed' ? 'completed' : endReason === 'cancelled' ? 'cancelled' : 'failed')
+      } catch (error) {
+        rt.warn('engineering: the task record of %s was not kept: %s', sessionId, error)
+      }
+    }
     if (failure) {
       if (!failure.endReason) {
         failure = sessionFailure(endReason === 'cancelled' ? 'The attempt was cancelled before it completed.' : failure.message,

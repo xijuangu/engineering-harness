@@ -1742,6 +1742,11 @@ export const JA = {
   "Hide diff": "Diff を閉じる",
   "Commit": "コミット",
   "No recorded diff for this delivery.": "この納品には Diff が記録されていません。",
+  "Leads this project in this chat.": "このチャットでこのプロジェクトを率います。",
+  "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "これらはサイドバーにいる実際の Bot です。Bot を開いてモデル・役割の説明・履歴を設定できます。各チケットはその Bot 自身のタスクセッションで実行されます。",
+  "Couldn’t load this session.": "このセッションを読み込めませんでした。",
+  "This session has no recorded messages yet.": "このセッションにはまだメッセージがありません。",
+  "Engineering tasks": "エンジニアリングタスク",
 }
 
 export const HOST_ERRORS_JA = [

@@ -120,9 +120,13 @@ export function specReply({ request, previousTool, response, error }) {
   if (request === batchCommands.duplicate) return use('engineering_spec', {
     action: 'start', id: 'duplicate', spec: batchSpec, tickets: [{ id: 'parser-project', ticket: batchSpec }],
   })
-  if (request.startsWith('[Reply from Engineering Harness]\nEngineering Spec settled.')) {
+  if (/^\[Reply from [^\]\n]+\]\nEngineering Spec settled\./.test(request)) {
     const receipt = JSON.parse(request.slice(request.lastIndexOf('\n') + 1))
     return say(`Engineering Spec ${receipt.id} ${receipt.status}. Commit ${receipt.commit ?? 'pending'}.`)
+  }
+  if (request.startsWith('Engineering Merger.')) {
+    if (!previousTool) return use('bash', { description: 'Verify the integrated parser', command: `node --test ${specTests.join(' ')}` })
+    return say(error ? `Combined verification failed: ${response}` : 'Combined verification is complete.')
   }
   if (!request.startsWith('Engineering Implementer.')) return
   const module = modules.find(candidate => request.includes(`\n${candidate.ticket}`))

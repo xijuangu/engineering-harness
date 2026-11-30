@@ -1691,6 +1691,11 @@ const ZH = {
   "Hide diff": "收起 Diff",
   "Commit": "提交",
   "No recorded diff for this delivery.": "这次交付没有记录 Diff。",
+  "Leads this project in this chat.": "在本聊天里带领这个项目。",
+  "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "这些是侧边栏里的真实 Bot。打开任一 Bot 可设置它的模型和角色说明并查看历史；每张工单都在该 Bot 自己的任务会话里运行。",
+  "Couldn’t load this session.": "无法加载这个会话。",
+  "This session has no recorded messages yet.": "这个会话还没有记录任何消息。",
+  "Engineering tasks": "工程任务",
 }
 
 // Host errors stay English, since Bots read them too; they are translated where the

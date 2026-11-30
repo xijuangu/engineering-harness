@@ -128,7 +128,7 @@ const batchFiles = {
   'number.mjs': 'export const number = 1\n',
 }
 
-async function openBatch(t, { onIntegrate = async () => {}, beforeReady = async () => {}, runSession } = {}) {
+async function openBatch(t, { onIntegrate = async () => {}, beforeReady = async () => {}, runSession, merger } = {}) {
   const candidates = new Map()
   const tickets = new Map()
   const reviews = []
@@ -158,6 +158,13 @@ async function openBatch(t, { onIntegrate = async () => {}, beforeReady = async 
           return { finished }
         },
         async runSession(options) {
+          // The Merger's own task runs the combined verification on the integrated SHA.
+          if (options.title.endsWith(' Merger')) {
+            if (merger) return merger(options)
+            await options.record(`${options.title}-session`)
+            return { text: 'The combined checks pass.', verification: '$ npm test [status: ok]',
+              commands: [{ command: 'npm test', status: 'ok', exitCode: 0 }] }
+          }
           if (runSession) return runSession(options)
           await options.record(options.title)
           reviews.push({ title: options.title, prompt: options.prompt, role: options.role })
@@ -194,6 +201,10 @@ test('a batch merges onto an advanced integration branch tip and passes combined
   await call({ action: 'start', id: 'concurrent-tip', spec: 'Change the project code to API.', tickets: [a] })
   const result = await settled
   assert.equal(result.status, 'delivered', result.error)
+  // The Merger ran the combined verification on the integrated SHA it delivered.
+  assert.equal(result.integration.session, 'concurrent-tip Merger-session')
+  assert.equal(result.integration.commands, 1)
+  assert.equal(result.integration.failed, 0)
   const delivered = result.commit
   assert.equal(git('show', '-s', '--format=%P', firstMerge), `${base} ${original}`)
   assert.equal(git('show', '-s', '--format=%P', delivered), `${competing} ${original}`)
@@ -251,6 +262,47 @@ test('a delivered batch records both review axis Skill bodies', async t => {
     { role: 'spec', name: 'code-review', result: 'loaded', session: 'session-spec' },
   ])
   assert.deepEqual(result.sessions, { standards: 'session-standards', spec: 'session-spec' })
+})
+
+test('a batch without a combined verification command is blocked before any review', async t => {
+  const merger = async ({ record }) => {
+    await record('merger-session')
+    return { text: 'No project check was run.', verification: '', commands: [] }
+  }
+  const { home, candidate, call, settled, reviews } = await openBatch(t, { merger })
+  await candidate(a.id, 'project.mjs', "export const code = 'API'\n")
+  await call({ action: 'start', id: 'no-combined-check', spec: 'Change the project code to API.', tickets: [a] })
+  const result = await settled
+  assert.equal(result.status, 'blocked')
+  assert.match(result.error, /recorded no project verification command/)
+  assert.equal(result.commit, undefined)
+  assert.equal(result.integration.session, 'merger-session')
+  assert.equal(result.integration.commands, 0)
+  assert.equal(reviews.length, 0, 'no review axis reads a candidate without combined verification')
+  const stored = JSON.parse(await readFile(join(home, 'engineering', '.specs', 'no-combined-check', 'state.json'), 'utf8'))
+  assert.equal(stored.integration.commands, 0)
+  assert.equal(stored.stage, 'integration')
+})
+
+test('a batch whose combined verification fails is blocked and not reviewed', async t => {
+  const merger = async ({ record }) => {
+    await record('merger-session')
+    return { text: 'One check failed.', verification: '$ npm test [status: failed]',
+      commands: [{ command: 'npm test', status: 'failed', exitCode: 1 }] }
+  }
+  const { home, candidate, call, settled, reviews } = await openBatch(t, { merger })
+  await candidate(a.id, 'project.mjs', "export const code = 'API'\n")
+  await call({ action: 'start', id: 'failed-combined-check', spec: 'Change the project code to API.', tickets: [a] })
+  const result = await settled
+  assert.equal(result.status, 'blocked')
+  assert.match(result.error, /did not pass the project verification: 1 of 1/)
+  assert.equal(result.commit, undefined)
+  assert.equal(result.integration.commands, 1)
+  assert.equal(result.integration.failed, 1)
+  assert.equal(reviews.length, 0)
+  const stored = JSON.parse(await readFile(join(home, 'engineering', '.specs', 'failed-combined-check', 'state.json'), 'utf8'))
+  const evidence = await readFile(join(stored.review.evidence, 'integrated-verification.md'), 'utf8')
+  assert.match(evidence, /\$ npm test \[status: failed\]/)
 })
 
 test('a batch integrates an independent Ticket after another Ticket hits a merge conflict', { timeout: 90_000 }, async t => {

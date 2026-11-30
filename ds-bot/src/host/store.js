@@ -500,6 +500,10 @@ export function install(rt) {
   const chatOwners = new Map()
   /** @type {Map<string, {botId:string, roomId:string}>} */
   const groupOwners = new Map()
+  // Task Sessions an engineering Bot works a Ticket or batch in: owned by the Bot,
+  // but no part of its long-lived chat, so they never move on or compact as one.
+  /** @type {Map<string, {botId:string, task:object}>} */
+  const taskOwners = new Map()
   /** @type {Map<string, string>} */
   const roomOwners = new Map()
   /** @type {Map<string, {botId?:string, roomId?:string}>} */
@@ -533,6 +537,7 @@ export function install(rt) {
   const indexSessions = () => {
     chatOwners.clear()
     groupOwners.clear()
+    taskOwners.clear()
     roomOwners.clear()
     pastOwners.clear()
     const indexPast = (segments, owner) => {
@@ -556,6 +561,12 @@ export function install(rt) {
         if (partSid !== undefined) chatOwners.set(partSid, botId)
         indexPast(part?.segments, { botId })
       }
+      // Engineering task Sessions the Bot worked; they stay the Bot's for reading
+      // after they settle, and while one runs it is what the Bot is doing.
+      for (const task of bot.tasks ?? []) {
+        const taskSid = sessionIdOf(task?.sessionId)
+        if (taskSid !== undefined) taskOwners.set(taskSid, { botId, task })
+      }
     }
     for (const [id, room] of Object.entries(state.rooms)) {
       const roomId = sessionIdOf(room?.id) ?? sessionIdOf(id)
@@ -576,11 +587,13 @@ export function install(rt) {
     rt.syncScopedTools?.()
     restoreCurrent()
   }
-  // The Bot a Session speaks for: its own chat, one of its group Sessions, or an
-  // earlier segment of either.
-  const selfOf = id => chatOwners.get(id) ?? groupOwners.get(id)?.botId ?? pastOwners.get(id)?.botId
+  // The Bot a Session speaks for: its own chat, one of its group Sessions, an
+  // engineering task Session, or an earlier segment of either.
+  const selfOf = id => chatOwners.get(id) ?? groupOwners.get(id)?.botId ?? taskOwners.get(id)?.botId ?? pastOwners.get(id)?.botId
   // A Session where the Bot speaks now, as opposed to an archived segment.
-  const isBotSession = id => chatOwners.has(id) || groupOwners.has(id)
+  const isBotSession = id => chatOwners.has(id) || groupOwners.has(id) || taskOwners.has(id)
+  const taskOf = id => (id === undefined ? undefined : taskOwners.get(id))
+  const taskSessionsOf = botId => (botOf(botId)?.tasks ?? []).map(task => task.sessionId).filter(Boolean)
   const groupSessionsOf = botId => Object.values(state.rooms).map(room => room.sessions?.[botId]).filter(Boolean)
   const dropGroupSession = (room, botId) => {
     if (room.memberDirs !== undefined) delete room.memberDirs[botId]
@@ -641,8 +654,8 @@ export function install(rt) {
 
   Object.assign(rt, {
     state, load, save, refresh, readOnly, ownsHomeLock: lock.owns, hasLoaded, syncReadOnly, own, onSaved, closeCard,
-    botOf, roomOf, isMain, chatOf, sessionOfRoom, selfOf, isBotSession,
-    chatOwners, groupOwners, roomOwners, pastOwners,
+    botOf, roomOf, isMain, chatOf, sessionOfRoom, selfOf, isBotSession, taskOf, taskSessionsOf,
+    chatOwners, groupOwners, taskOwners, roomOwners, pastOwners,
     groupSessionsOf, dropGroupSession, retireGroupSession, findBot, findRooms, isAdminOf,
   })
 }

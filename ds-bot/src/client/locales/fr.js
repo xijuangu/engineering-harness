@@ -1742,6 +1742,11 @@ export const FR = {
   "Hide diff": "Masquer le diff",
   "Commit": "Commit",
   "No recorded diff for this delivery.": "Cette livraison n’a pas de diff enregistré.",
+  "Leads this project in this chat.": "Pilote ce projet dans cette conversation.",
+  "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "Ce sont de vrais Bots dans la barre latérale. Ouvrez un Bot pour définir son modèle, ses instructions et son historique ; chaque Ticket s’exécute dans sa propre session de tâche.",
+  "Couldn’t load this session.": "Impossible de charger cette session.",
+  "This session has no recorded messages yet.": "Cette session n’a pas encore de messages enregistrés.",
+  "Engineering tasks": "Tâches d’ingénierie",
 }
 
 export const HOST_ERRORS_FR = [

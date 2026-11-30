@@ -150,11 +150,13 @@ export function install(rt) {
   const activeSessions = (botId) => {
     const bot = rt.botOf(botId)
     const own = bot === undefined ? [rt.chatOf(botId)] : ownChatSessions(bot)
-    const running = [...new Set([...own, ...rt.groupSessionsOf(botId)])]
+    const running = [...new Set([...own, ...rt.groupSessionsOf(botId), ...(rt.taskSessionsOf?.(botId) ?? [])])]
       .filter(sessionId => sessionId !== undefined && rt.live.get(sessionId)?.turn !== undefined)
     return { running, idle: running.length === 0 }
   }
   const whereOf = (sessionId) => {
+    const task = rt.taskOf?.(sessionId)?.task
+    if (task !== undefined) return `${task.kind === 'batch' ? 'batch' : 'Ticket'} ${task.id} #${task.attempt}`
     const room = rt.roomOf(rt.groupOwners.get(sessionId)?.roomId)
     if (room) return `group "${room.name}"`
     // A Bot's own chat may keep another part live in the background: it is a second

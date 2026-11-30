@@ -276,6 +276,8 @@ export function install(rt) {
           if (typeof body.locale === 'string' && /^[a-z]{2,3}(-[\w-]+)?$/i.test(body.locale)) uiLocale = body.locale
           if (readOnly === undefined) await rt.bootstrap()
           await rt.catalog()
+          const preparing = rt.engineering.prepareRosters()
+          if (preparing !== undefined) await preparing
           await rt.loadSecrets()
           const answer = liveAnswer()
           if (body.since === state.revision && (body.models === undefined || body.models === modelsKey())) {
@@ -390,6 +392,11 @@ export function install(rt) {
           return ok(await rt.engineering.diff({
             owner: engineeringOwner(body), kind: body.kind, id: body.id,
           }, signal))
+        case 'engineering-task-page':
+          await rt.load()
+          return ok(await rt.engineering.taskPage({
+            owner: engineeringOwner(body), sessionId: body.sessionId, cursor: body.cursor,
+          }))
         case 'engineering-project-register':
           await rt.load()
           return ok(await rt.engineering.registerProject({

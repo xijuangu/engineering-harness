@@ -154,6 +154,7 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
 
     const registry = await readRegistry()
     const entry = {
+      ...registry.projects[base.repo],
       repo: base.repo,
       worktrees: canonicalWorktrees,
       name: typeof name === 'string' && name.trim() ? name.trim() : (basename(base.repo) || base.repo),
@@ -224,10 +225,32 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
     }
   }
 
+  // The engineering Bots prepared for one project and one Main Bot. Kept in the
+  // project entry so a restart, a switch back, or a repeated selection reuses the same
+  // identities; `saveRoster` is serialized with the other registry writes.
+  async function saveRoster({ owner, repo, roster }) {
+    await resolveSeed()
+    checkWrite()
+    if (typeof owner !== 'string' || !owner) throw new Error('An engineering roster belongs to a Main Bot.')
+    const registry = await readRegistry()
+    const found = registry.projects[repo] ?? combinedMap(registry)[repo]
+    if (!found) throw new Error(`Engineering project is not registered: ${repo}`)
+    const entry = registry.projects[found.repo] ??= { ...found }
+    entry.rosters = { ...entry.rosters, [owner]: roster }
+    entry.updatedAt = Date.now()
+    await saveRegistry(registry)
+    return entry
+  }
+
   return {
     listState,
+    async get(repo) {
+      await resolveSeed()
+      return combinedMap(await readRegistry())[repo]
+    },
     register: (args, signal, exec) => inOrder(writes, filePath, () => register(args, signal, exec)),
     select: (args, exec) => inOrder(writes, filePath, () => select(args, exec)),
     remove: args => inOrder(writes, filePath, () => remove(args)),
+    saveRoster: args => inOrder(writes, filePath, () => saveRoster(args)),
   }
 }

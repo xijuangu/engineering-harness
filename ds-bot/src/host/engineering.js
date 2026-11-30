@@ -1,26 +1,29 @@
 import { randomUUID } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { access, mkdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createProjectRegistry } from './engineering-projects.js'
 import { branchTip, manualCandidate, mergeDelivered, openAdoptedCheckout, openCheckout, openRetainedCheckout, projectBase, removeTicketCheckout } from './engineering-worktree.js'
 import { reviewPair, reviewResult, sessionRunner, verificationRecord } from './engineering-sessions.js'
+import { ensureRoster, ROSTER_ROLES, rosterBot, rosterView } from './engineering-roster.js'
 import { installSpec } from './engineering-spec.js'
 import { atomicWrite, inOrder, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
 import { output } from './tools.js'
 
 const MAIN_GUIDANCE = [
   'Lead the engineering project through verified delivery in this chat. Work backward from the user’s goal and acceptance criteria to the next decision or result.',
+  'A project has an engineering roster of real team Bots: an Implementer, two review axes (Standards and Spec), a Verifier, a Merger, and specialists (Researcher, Prototyper, Debugger, Architect). They are prepared when the project is registered or selected, and they are the same Bots in the sidebar on every start. Before the first Ticket, tell the user they can open each Bot and set its model and role instructions; their current model and any problem with it appear in engineering_ticket overview under roster.',
   'For a project status or next-step question, call engineering_ticket overview. If no active repository is registered yet, register or select one with engineering_project (or align Main’s working folder). Read the relevant project decisions, local tracker files and current Ticket status before answering. Look up the original confirmation with read_own_chat when the approved scope is unclear.',
   'Choose the Matt workflow that fits the work. Clarify decisions with grill-with-docs. For a bounded change, use one small Ticket. For an unclear larger effort, use wayfinder to expose decisions and prototype when a decision needs observable behavior. Use triage for incoming raw issues and diagnosing-bugs to establish a reproducible failure. Use architecture review for observed structural friction.',
   'For work that spans sessions, turn confirmed decisions into a Spec and split it into testable Tickets. Explain the remaining path, dependencies, decisions the user needs to make and what will count as done. Follow the invocation rules of the relevant Skill.',
   'When a milestone settles, proactively tell the user what is evidenced, the next useful action and why it matters. After a scope correction, check which decisions, Specs or Tickets it affects and use the revised acceptance criteria.',
-  'Before engineering_ticket start, present the short Spec and Ticket with explicit acceptance criteria and wait for the user to confirm them. You can keep talking while a run is active. Report delivery when engineering_ticket status or a verified completion receipt confirms it.',
-  'For an approved Spec with multiple dependent Tickets, use engineering_spec to start the batch and read its integrated status. A verified individual candidate can still be waiting for integration. Report a batch delivered when its integrated SHA has passing dual-axis review verdicts.',
-  'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
+  'Before engineering_ticket start, present the short Spec and Ticket with explicit acceptance criteria and wait for the user to confirm them. Starting a Ticket hands it to the Implementer Bot as real work: end your turn after the call. Its receipt arrives later as a [Reply from …] message, which brings you back to report; never poll, sleep or look for it in a loop. You can keep talking to the user while the Bot works.',
+  'Report what the receipt records: the candidate SHA, the Bot and Session behind each role, the model each one ran on, the verification commands and results, and both review verdicts for the same SHA. A missing role means that Session did not run.',
+  'For an approved Spec with multiple dependent Tickets, use engineering_spec to start the batch and read its integrated status. The Merger Bot owns the batch integration and hands back the combined evidence; a verified individual candidate can still be waiting for integration. Report a batch delivered when its integrated SHA has passing dual-axis review verdicts.',
+  'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. A new attempt runs on the Bots as they are configured now. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
   'Delivery is gated on the final candidate SHA. A standing “merge when it passes” instruction and another Bot’s review in chat are supplementary: merge only when the Ticket’s own recorded verification and both review verdicts name the final SHA, the target branch is clean and contains the approved base, and the user confirms the merge. If the branch moved after review, report the verification and review axes missing for the final SHA instead of treating the earlier verdicts as current.',
-  'When an attempt failed or the Host stopped it, keep its worktree: report what was retained and, only after the user confirms continuing that attempt, use engineering_ticket resume with the current attempt number and confirm: true. When the user finished the work by hand and identifies its commit, use engineering_ticket adopt with the full local commit SHA, its source branch or worktree, and confirm: true. The Host then runs the project verification and the usual independent review on the resulting candidate.',
+  'When an attempt failed or the Host stopped it, keep its worktree: report what was retained and, only after the user confirms continuing that attempt, use engineering_ticket resume with the current attempt number and confirm: true. When the user finished the work by hand and identifies its commit, use engineering_ticket adopt with the full local commit SHA, its source branch or worktree, and confirm: true. The Verifier Bot then runs the project verification in an isolated worktree and the usual independent review follows on the resulting candidate.',
   'When you report a Ticket or batch, its receipt lists the Skill loads recorded so far with the source Session and result. No entry for a role means no Skill load was recorded; a failed result means the call did not return the Skill body. Test and review evidence, not a load record, shows whether the work followed the Skill.',
 ].join('\n')
 
@@ -106,6 +109,79 @@ export function install(rt) {
   const resolveProject = async (owner, signal) => (await projects.listState(owner, signal)).active
   const find = id => readState(join(root, id))
 
+  // The live project entry a Ticket works in, when the owner still has it selected;
+  // else the snapshot the Ticket stored when it started.
+  async function projectOfTicket(owner, stored, signal) {
+    const live = await resolveProject(owner, signal)
+    return live && (stored?.repo === undefined || live.repo === stored.repo) ? live : stored
+  }
+
+  // The engineering Bots of this project and owner. A writable Host prepares every
+  // missing role before work starts; a read-only one shows what was recorded without
+  // touching the team.
+  const preparesRoster = () => typeof rt.createBot === 'function' && typeof rt.saveSection === 'function'
+    && rt.readOnly() === undefined && rt.ownsHomeLock()
+  async function rosterFor(owner, project, { create = false } = {}) {
+    if (project?.repo === undefined) return undefined
+    if (!create || !preparesRoster()) return project.rosters?.[owner]
+    const ensured = await inOrder(commands, `roster:${project.repo}:${owner}`, async () => {
+      // Two first readers (the project state and the overview) can hold snapshots
+      // taken before the roster was written. Read the stored entry again inside the
+      // lock, so the first reader prepares one roster and the second reuses it.
+      const fresh = await projects.get(project.repo)
+      if (fresh === undefined) throw new Error('The engineering project is no longer registered.')
+      return ensureRoster(rt, {
+        owner, project: fresh, roster: fresh.rosters?.[owner],
+        persist: next => projects.saveRoster({ owner, repo: project.repo, roster: next }),
+      })
+    })
+    const next = { sectionId: ensured.sectionId, sectionName: ensured.sectionName, bots: ensured.bots, preparedAt: ensured.preparedAt }
+    project.rosters = { ...project.rosters, [owner]: next }
+    return next
+  }
+
+  let initialRosters
+  function prepareRosters() {
+    if (!preparesRoster() || (configured?.repo === undefined && !existsSync(join(root, 'projects.json')))) return undefined
+    initialRosters ??= Promise.all(rt.state.mainBotIds.map(async owner => {
+      const project = await resolveProject(owner)
+      await rosterFor(owner, project, { create: true })
+    })).catch(error => {
+      initialRosters = undefined
+      rt.warn('engineering: could not prepare the project roster: %s', error)
+    })
+    return initialRosters
+  }
+
+  async function registerProject(args, signal, exec) {
+    const result = await projects.register(args, signal, exec)
+    const roster = await rosterFor(args.owner, result.project, { create: true })
+    return { ...result, roster: rosterSummary(args.owner, result.project, roster) }
+  }
+
+  async function selectProject(args, exec) {
+    const result = await projects.select(args, exec)
+    const roster = await rosterFor(args.owner, result.project, { create: true })
+    return { ...result, roster: rosterSummary(args.owner, result.project, roster) }
+  }
+  function roleBots(owner, roster) {
+    const bots = { chief: owner }
+    for (const entry of ROSTER_ROLES) bots[entry.role] = roster?.bots?.[entry.role]
+    return bots
+  }
+  // A role this work needs must be a live Bot whose model is served, or the start
+  // names the role and Bot that must be fixed first.
+  function checkRoles(owner, roster, roles) {
+    if (roster === undefined) return
+    for (const role of roles) {
+      const entry = ROSTER_ROLES.find(item => item.role === role)
+      const bot = rosterBot(rt, { owner, roster, role })
+      if (bot === undefined) throw new Error(`The ${entry.label} Bot is missing from this project. Select the project again to prepare the roster.`)
+      if (!bot.model) throw new Error(`The ${entry.label} Bot ${bot.name} has no model. Set one in its Bot settings before starting this work.`)
+      if (rt.isUsable?.(bot.model) === false) throw new Error(`The ${entry.label} Bot ${bot.name} uses ${bot.model}, which is not served right now. Set a served model in its Bot settings before starting this work.`)
+    }
+  }
+
   async function exists(path) {
     try { await access(path); return true } catch { return false }
   }
@@ -116,6 +192,17 @@ export function install(rt) {
     return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
   }
 
+  // The roster as a tool answer: who works this project, on which model, and what is
+  // wrong with the role now.
+  function rosterSummary(owner, project, roster) {
+    const view = rosterView(rt, { owner, project, roster })
+    return {
+      section: view.section,
+      items: view.items.map(item => ({ role: item.role, botId: item.botId, name: item.name,
+        model: item.model, ...(item.problem ? { problem: item.problem } : {}) })),
+    }
+  }
+
   async function overview(owner, signal) {
     const projectState = await projects.listState(owner, signal)
     const activeProject = projectState.active
@@ -124,6 +211,7 @@ export function install(rt) {
     }
     const repo = activeProject.repo
     if (typeof repo !== 'string' || !isAbsolute(repo)) throw new Error('Engineering requires an absolute project path.')
+    const roster = await rosterFor(owner, activeProject, { create: true })
     const batches = await specs.overview(owner)
     const tickets = []
     let unreadable = 0
@@ -148,6 +236,7 @@ export function install(rt) {
     }
     tickets.sort((left, right) => Number(left.status === 'delivered') - Number(right.status === 'delivered') || left.id.localeCompare(right.id))
     return JSON.stringify({ repo, tracker: join(repo, '.scratch'), projects: projectState.projects,
+      roster: rosterSummary(owner, activeProject, roster),
       tickets: tickets.slice(0, 24), ...(batches.length ? { batches } : {}),
       ...(tickets.length > 24 ? { remaining: tickets.length - 24 } : {}), ...(unreadable ? { unreadable } : {}) })
   }
@@ -249,6 +338,7 @@ export function install(rt) {
       repo: ticket.project?.repo, base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: attempt.branch,
       checkout: attempt.checkout, continuation: attempt.continuation, adopt: attempt.adopt,
       candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, sessions: attempt.sessions,
+      bots: attempt.bots, config: attempt.config, receipt: attempt.receipt,
       skills: attempt.skills ?? [], reviews: attempt.reviews,
       verification: attempt.status === 'running' ? undefined : attempt.verification,
       delivery: await deliveryOf(ticket),
@@ -256,17 +346,19 @@ export function install(rt) {
       history: ticket.attempts.map(entry => ({ number: entry.number, status: entry.status, stage: entry.stage,
         base: (entry.base ?? ticket.base).commit, worktree: entry.worktree, branch: entry.branch, checkout: entry.checkout,
         candidate: entry.candidate, continuation: entry.continuation?.sourceAttempt, adopt: entry.adopt?.commit,
+        bots: entry.bots, config: entry.config, receipt: entry.receipt,
         sessions: entry.sessions, reviews: entry.reviews,
         error: entry.error, evidence: join(root, ticket.id, `attempt-${entry.number}`) })),
       merge: ticket.merge, error: attempt.error, evidence: join(root, ticket.id), retro: ticket.retro === true })
   }
 
-  // Roles are derived from the project's Tickets and Spec batches, never stored as
-  // team Bots: the same project start shows the same four roles and no extra Bot.
+  // What each role is doing, read from the Tickets and batches: the same Session ids
+  // the attempt recorded and the Bot that owns each one.
   function roleWork(tickets, batches) {
-    const work = { implementer: [], standards: [], spec: [] }
+    const work = { implementer: [], standards: [], spec: [], verifier: [], merger: [] }
     const item = (kind, record, role) => ({
       kind, id: record.id, ...(record.attempt === undefined ? {} : { attempt: record.attempt }), stage: record.stage,
+      ...(record.bots?.[role] ? { bot: record.bots[role] } : {}),
       ...(record.sessions?.[role] ? { session: record.sessions[role] } : {}),
     })
     // Each reviewer records its verdict as soon as that Session settles, so a review
@@ -279,10 +371,13 @@ export function install(rt) {
     for (const ticket of tickets) {
       if (ticket.status !== 'running') continue
       if (ticket.stage === 'implementation') work.implementer.push(item('ticket', ticket, 'implementer'))
+      if (ticket.stage === 'verification' && ticket.adopt === true) work.verifier.push(item('ticket', ticket, 'verifier'))
       if (ticket.stage === 'review') reviewWork('ticket', ticket)
     }
     for (const batch of batches) {
-      if (batch.status === 'running' && batch.stage === 'review') reviewWork('batch', batch)
+      if (batch.status !== 'running') continue
+      if (batch.stage === 'integration' || batch.stage === 'verification') work.merger.push(item('batch', batch, 'merger'))
+      if (batch.stage === 'review') reviewWork('batch', batch)
     }
     return work
   }
@@ -296,7 +391,7 @@ export function install(rt) {
         const attempt = ticket.attempts.at(-1)
         if (!attempt) continue
         tickets.push({ id, attempt: attempt.number, status: attempt.status, stage: attempt.stage,
-          sessions: attempt.sessions ?? {}, reviews: attempt.reviews ?? {} })
+          adopt: attempt.adopt !== undefined, bots: attempt.bots ?? {}, sessions: attempt.sessions ?? {}, reviews: attempt.reviews ?? {} })
       } catch (error) {
         rt.warn('engineering: could not read %s for the role state: %s', id, error)
       }
@@ -304,17 +399,22 @@ export function install(rt) {
     return tickets
   }
 
-  function rolesFor(owner, project, tickets, batches) {
+  // The engineering roles as the panel shows them: the real Bot behind each role, the
+  // model and instructions it runs with, what it is doing now, and why it cannot.
+  function rolesFor(owner, project, roster, tickets, batches) {
     const bot = rt.botOf(owner)
     const work = roleWork(tickets, batches)
+    const view = rosterView(rt, { owner, project, roster })
     return {
       repo: project.repo,
       name: project.name,
-      main: { id: owner, name: bot?.name ?? owner, role: bot?.role ?? null, sessionId: rt.chatOf(owner) },
-      items: [
-        { id: 'main', state: 'ready' },
-        ...['implementer', 'standards', 'spec'].map(id => ({ id, state: work[id].length > 0 ? 'working' : 'ready', work: work[id] })),
-      ],
+      section: view.section,
+      main: { id: owner, name: bot?.name ?? owner, role: bot?.role ?? null, sessionId: rt.chatOf?.(owner) ?? owner },
+      items: view.items.map(item => {
+        const id = item.role === 'chief' ? 'main' : item.role
+        const items = work[id] ?? []
+        return { id, ...item, state: items.length > 0 ? 'working' : 'ready', work: items }
+      }),
     }
   }
 
@@ -326,8 +426,119 @@ export function install(rt) {
     }).finally(() => {
       if (active.get(ticket.id)?.runId === attempt.runId) active.delete(ticket.id)
     })
-    active.set(ticket.id, { runId: attempt.runId, controller, finished })
+    active.set(ticket.id, { runId: attempt.runId, work: attempt.work, controller, finished })
     return finished
+  }
+
+  const workRoleOf = attempt => attempt.adopt !== undefined ? 'verifier' : 'implementer'
+
+  // The work one attempt is for. A standalone Ticket is the Implementer's work for
+  // Chief, hung under a work the user asked Chief for, so Chief shows that it waits.
+  // A batch member is the Implementer's work for the Merger, under the batch's work.
+  function openAttemptWork(ticket, attempt) {
+    const role = workRoleOf(attempt)
+    const doer = attempt.bots?.[role]
+    if (doer === undefined || typeof rt.openWork !== 'function') return undefined
+    attempt.workRole = role
+    const work = attempt.runId
+    const from = attempt.workFrom ?? ticket.owner
+    if (attempt.workParent !== undefined) {
+      if (rt.state?.works?.[attempt.workParent] !== undefined) {
+        rt.openWork(work, { from, to: doer, parent: attempt.workParent, name: `${ticket.id} #${attempt.number}` })
+      }
+      return work
+    }
+    const parent = `${work}:ticket`
+    rt.openWork(parent, { to: ticket.owner, name: ticket.id })
+    rt.openWork(work, { from: ticket.owner, to: doer, parent, name: `${ticket.id} #${attempt.number}` })
+    attempt.workParent = parent
+    return work
+  }
+
+  // Each axis settles while the Bot that handed it off still owns the parent work.
+  function openReviewWorks(attempt) {
+    if (attempt.work === undefined || typeof rt.openWork !== 'function' || rt.state?.works === undefined) return undefined
+    const from = rt.state.works[attempt.work]?.to
+    if (from === undefined) return undefined
+    const works = {}
+    for (const role of REVIEW_AXES) {
+      const to = attempt.bots?.[role]
+      if (to === undefined) continue
+      const id = `${attempt.work}:${role}`
+      rt.openWork(id, { from, to, parent: attempt.work, name: role === 'standards' ? 'Standards' : 'Spec' })
+      works[role] = id
+    }
+    attempt.reviewWorks = works
+    return works
+  }
+
+  function settleReviewWork(attempt, works, role, text) {
+    const id = works?.[role]
+    if (id === undefined || rt.state?.works?.[id] === undefined) return
+    const name = rt.botOf(attempt.bots?.[role])?.name ?? role
+    rt.closeWork?.(id, name, String(text ?? ''))
+    // The result is read by the Host now, not by a later turn of the Implementer.
+    if (rt.state?.works?.[attempt.work] !== undefined) rt.takenWork?.(attempt.work, id)
+  }
+
+  // A durable receipt can outlive the process or already be in the native inbox.
+  // Keep the wait open until delivery succeeds or the pair ledger confirms it.
+  async function settleWork(item, owner, fromId, text, persist, { reply, closeParent, label }) {
+    const works = rt.state?.works
+    const { work, workParent: parent } = item
+    if (works === undefined || work === undefined || typeof rt.closeWork !== 'function') return
+    if (reply && item.receipt === undefined && works[work] !== undefined
+      && fromId !== undefined && rt.botOf(owner) !== undefined) {
+      item.receipt = { at: Date.now(), exchangeId: randomUUID(), to: owner, from: fromId }
+      await persist()
+    }
+    const receipt = item.receipt
+    if (receipt !== undefined && receipt.deliveredAt === undefined) {
+      const delivered = rt.exchangesOf?.(receipt.from, receipt.to).some(entry => entry.id === receipt.exchangeId)
+      if (!delivered) {
+        const chat = rt.chatOf?.(owner)
+        if (chat !== undefined && rt.unreadOf?.(chat).some(entry => entry.exchangeId === receipt.exchangeId)) return
+        try {
+          await rt.deliver({ fromId: receipt.from, toId: receipt.to, role: 'reply', replyTo: work, exchangeId: receipt.exchangeId,
+            text: `Engineering ${label} settled. Report the verified state to the user.\n${text}` })
+        } catch (error) {
+          rt.warn('engineering: a receipt was not delivered: %s', error)
+          return
+        }
+      }
+      receipt.deliveredAt = Date.now()
+      await persist()
+    }
+    const name = rt.botOf(fromId)?.name ?? 'Engineering'
+    if (works[work] !== undefined) rt.closeWork(work, name, text)
+    if (parent !== undefined && works[parent] !== undefined) {
+      if (closeParent) rt.closeWork(parent, name, text)
+      else rt.takenWork?.(parent, work)
+    }
+  }
+
+  function settleAttemptWork(ticket, attempt, text) {
+    const standalone = ticket.batch === undefined
+    return settleWork(attempt, ticket.owner, attempt.bots?.[workRoleOf(attempt)], text, () => save(ticket),
+      { reply: standalone, closeParent: standalone, label: 'Ticket' })
+  }
+
+  // The batch's own work, held by the Merger and waited on by Chief.
+  const batchParentId = id => `batch:${id}`
+  const batchWorkId = id => `batch:${id}:merge`
+  function openBatchWork(batch, roster) {
+    if (roster === undefined || batch.bots?.merger === undefined || typeof rt.openWork !== 'function') return
+    const work = batchWorkId(batch.id)
+    if (rt.state?.works?.[work] !== undefined) return
+    const parent = batchParentId(batch.id)
+    rt.openWork(parent, { to: batch.owner, name: batch.id })
+    rt.openWork(work, { from: batch.owner, to: batch.bots.merger, parent, name: batch.id })
+    batch.work = work
+    batch.workParent = parent
+  }
+  function settleBatchWork(batch, text, persist) {
+    return settleWork(batch, batch.owner, batch.bots?.merger, text, persist,
+      { reply: true, closeParent: true, label: 'Spec' })
   }
 
   async function execute(ticket, attempt, signal) {
@@ -375,6 +586,23 @@ export function install(rt) {
     const base = attempt.base ?? ticket.base
     const continuation = attempt.continuation
     const adoption = attempt.adopt
+    const recordConfig = (role, config) => {
+      attempt.config = { ...attempt.config, [role]: { ...attempt.config?.[role], ...config } }
+      void persist().catch(error => rt.warn('engineering: could not save the task config for %s: %s', ticket.id, error))
+    }
+    // The Bot each role works as in this attempt, when the project has a roster.
+    const botOf = (role) => {
+      const id = attempt.bots?.[role]
+      return id === undefined ? undefined : rt.botOf(id)
+    }
+    const requireBot = (role, label) => {
+      if (attempt.bots?.[role] === undefined) return undefined
+      const bot = botOf(role)
+      if (bot === undefined) throw new Error(`The ${label} Bot of this attempt is no longer on the team. Prepare the project roster and start a new attempt.`)
+      return bot
+    }
+    const taskOf = (role) => ({ kind: ticket.batch === undefined ? 'ticket' : 'batch', id: ticket.id,
+      attempt: attempt.number, role, ...(attempt.work === undefined ? {} : { work: attempt.work }) })
     try {
       await mkdir(directory, { recursive: true, mode: 0o700 })
       signal.throwIfAborted()
@@ -403,9 +631,12 @@ export function install(rt) {
           `Local branches at the completion: ${source.branches.join(', ') || 'none'}`,
           `Diff bytes ${source.diff.length}`,
         ].join('\n') + '\n')
+        const verifierBot = requireBot('verifier', 'Verifier')
         const verifier = await runSession({
           title: `${ticket.id} Verifier`, cwd: adopted.path, route: attempt.route, role: 'verify',
           record: recordSession('verifier'), signal,
+          ...(verifierBot === undefined ? {} : { bot: verifierBot, task: taskOf('verifier') }),
+          onConfig: config => recordConfig('verifier', config),
           onSkill: entry => saveSkill('verifier', entry),
           budgetMs: rt.config.engineering?.verifierBudgetMs ?? rt.config.engineering?.implementerBudgetMs,
           heartbeatMs: rt.config.engineering?.verifierHeartbeatMs ?? rt.config.engineering?.implementerHeartbeatMs,
@@ -416,6 +647,7 @@ export function install(rt) {
           prompt: [
             'Engineering Verifier. Check a manually finished candidate inside its isolated Git worktree.',
             'Do not edit tracked files, commit, or move the branch. Run the project’s own verification commands (read README, CONTRIBUTING, AGENTS or package.json for the documented check command) and report their real results. The Host refuses delivery unless every recorded command passed.',
+            ...(verifierBot === undefined ? [] : [`You work as ${verifierBot.name}.`]),
             `Approved base ${base.commit}\nManual candidate ${source.commit}`,
             `Source provenance\n${JSON.stringify({ branch: source.branch, branchTip: source.branchTip, worktree: source.worktree, branches: source.branches })}`,
             standardsText,
@@ -455,9 +687,12 @@ export function install(rt) {
             ? 'The retained attempt has no recorded verification. Re-run the project verification commands before finishing.'
             : 'Re-run the project verification commands for this attempt before finishing.',
         ].join('\n')
+        const implementerBot = requireBot('implementer', 'Implementer')
         const implResult = await runSession({
           title: `${ticket.id} Implementer`, cwd: checkout.path, route: attempt.route, role: 'implement',
           record: recordSession('implementer'), signal,
+          ...(implementerBot === undefined ? {} : { bot: implementerBot, task: taskOf('implementer') }),
+          onConfig: config => recordConfig('implementer', config),
           onSkill: entry => saveSkill('implementer', entry),
           budgetMs: rt.config.engineering?.implementerBudgetMs,
           heartbeatMs: rt.config.engineering?.implementerHeartbeatMs,
@@ -469,6 +704,7 @@ export function install(rt) {
             'Engineering Implementer. Work only on this Ticket inside your isolated Git worktree.',
             'Follow the relevant Matt Skills (such as tdd and implement) via the skill tool. Use the standard file, search, and sandboxed bash tools to read, edit, or create any project files (code, tests, configs, documentation) and run project checks.',
             'Leave clean changes in the worktree (or commit on this branch). The Host will verify worktree safety, create the candidate commit if needed, and pass your verification command log and Git diff to independent Standards and Spec reviewers.',
+            ...(implementerBot === undefined ? [] : [`You work as ${implementerBot.name}.`]),
             retainedText,
             standardsText,
             `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`, priorFindings,
@@ -497,11 +733,18 @@ export function install(rt) {
       if (ticket.batch === undefined || ticket.review === true) {
         attempt.stage = 'review'
         await persist()
+        // The Implementer hands the two review axes on, as its own work: the worktree
+        // waits for both, one axis can settle while the other reads, and each reply
+        // comes back under the same Ticket.
+        const reviewWorks = openReviewWorks(attempt)
         await reviewPair(runSession, { title: ticket.id, cwd: reviewerCwd, route: attempt.route, signal,
           base, commit: candidate.commit, diff: candidate.diff, verification,
           scope: `Approved Spec\n${ticket.spec}\n\nApproved Ticket\n${ticket.body}`,
           record: (role, id) => recordSession(role)(id),
           onSkill: saveSkill,
+          onConfig: (role, config) => recordConfig(role, config),
+          botFor: role => requireBot(role, role === 'standards' ? 'Standards' : 'Spec'),
+          onAxis: (role, text) => settleReviewWork(attempt, reviewWorks, role, text),
           store: async (role, text) => {
             await evidence(`${role}.md`, `${text}\n`)
             attempt.reviews[role] = reviewResult(text)
@@ -546,7 +789,7 @@ export function install(rt) {
     // the moment the recorded state becomes visible. A receipt failure must not
     // keep the settled attempt out of the state file.
     let receipt
-    if (!closing && ticket.batch === undefined) {
+    if (!closing) {
       try {
         receipt = await report(ticket)
       } catch (error) {
@@ -554,12 +797,23 @@ export function install(rt) {
         receipt = JSON.stringify({ id: ticket.id, attempt: attempt.number, status: attempt.status, error: attempt.error })
       }
     }
-    await persist()
-    if (active.get(ticket.id)?.runId === attempt.runId) active.delete(ticket.id)
-    if (receipt !== undefined) {
-      await rt.deliver({ toId: ticket.owner, fromName: 'Engineering Harness', role: 'reply', recordExchange: false, exchangeId: attempt.runId,
-        text: `Engineering Ticket settled. Report the verified state to the user.\n${receipt}` })
-    }
+    await evidence('config.json', `${JSON.stringify(attempt.config ?? {}, null, 2)}\n`)
+      .catch(error => rt.warn('engineering: could not save the task config of %s: %s', ticket.id, error))
+    // A merge or rework prompted by the reply must see the settlement's last save.
+    await inOrder(commands, ticket.id, async () => {
+      try {
+        await persist()
+        if (receipt === undefined) return
+        if (attempt.work === undefined) {
+          if (ticket.batch === undefined) await rt.deliver({ toId: ticket.owner, fromName: 'Engineering Harness', role: 'reply',
+            recordExchange: false, exchangeId: attempt.runId, text: `Engineering Ticket settled. Report the verified state to the user.\n${receipt}` })
+        } else {
+          await settleAttemptWork(ticket, attempt, receipt)
+        }
+      } finally {
+        if (active.get(ticket.id)?.runId === attempt.runId) active.delete(ticket.id)
+      }
+    })
   }
 
   async function archiveSessions(sessions) {
@@ -570,14 +824,32 @@ export function install(rt) {
     }))
   }
 
+  // A Host that stopped before recording an attempt cannot bring its Sessions back.
+  // The attempt is interrupted, its Sessions are archived, and the work it was doing
+  // is settled once with the recorded outcome, so no Bot waits for a Host that is gone.
   async function reconcileTicket(current) {
     const previous = current?.attempts.at(-1)
-    if (previous?.status === 'running' && active.get(current.id)?.runId !== previous.runId
-      && !closing && rt.readOnly() === undefined && rt.ownsHomeLock()) {
+    if (previous === undefined || active.has(current.id)
+      || closing || rt.readOnly() !== undefined || !rt.ownsHomeLock()) return current
+    if (previous.status === 'running') {
       previous.status = 'interrupted'
       previous.error = 'The previous Host stopped before recording the outcome of this attempt.'
       await save(current)
       await archiveSessions(previous.sessions)
+      for (const role of Object.keys(previous.reviewWorks ?? {})) {
+        settleReviewWork(previous, previous.reviewWorks, role, `The attempt was interrupted before the ${role} review finished.`)
+      }
+    }
+    const works = rt.state?.works
+    if (previous.work !== undefined && (works?.[previous.work] !== undefined
+      || works?.[previous.workParent] !== undefined
+      || (previous.receipt !== undefined && previous.receipt.deliveredAt === undefined))) {
+      let receipt
+      try { receipt = await report(current) } catch (error) {
+        rt.warn('engineering: could not build the interrupted receipt for %s: %s', current.id, error)
+        receipt = JSON.stringify({ id: current.id, attempt: previous.number, status: previous.status, error: previous.error })
+      }
+      await settleAttemptWork(current, previous, receipt)
     }
     return current
   }
@@ -594,6 +866,21 @@ export function install(rt) {
     signal.throwIfAborted()
     const attempt = { number: ticket.attempts.length + 1, runId: randomUUID(), status: 'running', stage: 'implementation',
       route, checks: {}, sessions: {}, skills: [], reviews: {}, ...options }
+    // The real Bots this attempt works as, prepared before any Session opens.
+    const project = await projectOfTicket(ticket.owner, ticket.project, signal)
+    const roster = await rosterFor(ticket.owner, project, { create: true })
+    if (roster !== undefined) {
+      checkRoles(ticket.owner, roster, [workRoleOf(attempt), 'standards', 'spec'])
+      attempt.bots = roleBots(ticket.owner, roster)
+      if (ticket.batch !== undefined) {
+        const batchWork = batchWorkId(ticket.batch)
+        if (rt.state?.works?.[batchWork] !== undefined && attempt.bots.merger !== undefined) {
+          attempt.workParent = batchWork
+          attempt.workFrom = attempt.bots.merger
+        }
+      }
+      attempt.work = openAttemptWork(ticket, attempt)
+    }
     ticket.attempts.push(attempt)
     await save(ticket)
     return { finished: launch(ticket, attempt, ticket.batch === undefined ? undefined : signal) }
@@ -796,8 +1083,12 @@ export function install(rt) {
       const owner = ownerOf(exec.agent)
       if (owner === undefined) throw new Error('Only a Main Bot can manage engineering projects in its own chat.')
       if (args.action === 'list') return JSON.stringify(await projects.listState(owner, exec.signal))
-      if (args.action === 'register') return JSON.stringify(await projects.register({ owner, repo: args.repo, worktrees: args.worktrees, name: args.name, select: args.select }, exec.signal, exec))
-      if (args.action === 'select') return JSON.stringify(await projects.select({ owner, repo: args.repo }, exec))
+      if (args.action === 'register') {
+        return JSON.stringify(await registerProject({ owner, repo: args.repo, worktrees: args.worktrees, name: args.name, select: args.select }, exec.signal, exec))
+      }
+      if (args.action === 'select') {
+        return JSON.stringify(await selectProject({ owner, repo: args.repo }, exec))
+      }
       return JSON.stringify(await projects.remove({ owner, repo: args.repo }))
     },
   }), { when: async ({ agent }) => { await rt.load(); return ownerOf(agent) !== undefined } })
@@ -827,8 +1118,32 @@ export function install(rt) {
     },
   }), { when: async ({ agent }) => { await rt.load(); return ownerOf(agent) !== undefined } })
 
-  const specs = installSpec(rt, { resolveProject, root, ownerOf, routeOf, checkWrite, admit, find, readMember, beginMember, archiveSessions, runSession })
+  const specs = installSpec(rt, { resolveProject, root, ownerOf, routeOf, checkWrite, admit, find, readMember, beginMember, archiveSessions, runSession,
+    rosterFor, roleBots, checkRoles, openReviewWorks, settleReviewWork, openBatchWork, settleBatchWork })
+  // Waiting on a Bot stays a real wait: the user can give it up from the Bot's own
+  // menu, and the attempt whose work that was is cancelled with it.
+  ctx.effect(() => {
+    const previous = rt.onWorkAbandoned
+    rt.onWorkAbandoned = (workId, reason) => {
+      previous?.(workId, reason)
+      for (const entry of active.values()) if (entry.work === workId) entry.controller.abort()
+      specs.cancelWork(workId)
+    }
+    return () => {
+      if (rt.onWorkAbandoned !== undefined && previous === undefined) delete rt.onWorkAbandoned
+      else rt.onWorkAbandoned = previous
+    }
+  }, 'ds-bot: engineering abandoned work')
   rt.engineering = {
+    prepareRosters,
+    async recover() {
+      if (closing || rt.readOnly() !== undefined || !rt.ownsHomeLock()) return
+      await Promise.all((await storedIds(root)).map(id => inOrder(commands, id, async () => {
+        const ticket = await find(id)
+        if (ticket?.batch === undefined) await reconcileTicket(ticket)
+      })))
+      await specs.recover()
+    },
     async state(owner, signal) {
       const [projectState, summaryText, batches] = await Promise.all([
         projects.listState(owner, signal),
@@ -836,15 +1151,28 @@ export function install(rt) {
         specs.details(owner, signal),
       ])
       const summary = JSON.parse(summaryText)
+      const roster = projectState.active ? await rosterFor(owner, projectState.active, { create: true }) : undefined
       const roles = projectState.active
-        ? rolesFor(owner, projectState.active, await roleTickets(owner, projectState.active.repo), batches)
+        ? rolesFor(owner, projectState.active, roster, await roleTickets(owner, projectState.active.repo), batches)
         : null
       return { ...projectState, ...summary, batches, roles }
     },
-    registerProject: (args, signal) => projects.register(args, signal),
-    selectProject: args => projects.select(args),
+    registerProject,
+    selectProject,
     removeProject: args => projects.remove(args),
     diff: (args, signal) => diff(args, signal),
+    // The read-only log of one of this project's task Sessions, for the panel and the
+    // Bot's details. Only a Session this project's roster Bot really worked is served.
+    async taskPage({ owner, sessionId, cursor }) {
+      const projectState = await projects.listState(owner)
+      const roster = projectState.active?.rosters?.[owner]
+      const task = rt.taskOf?.(sessionId)
+      if (task === undefined || roster === undefined || !Object.values(roster.bots ?? {}).includes(task.botId)) {
+        throw new Error('That Session is not an engineering task of this project.')
+      }
+      if (typeof rt.taskPage !== 'function') throw new Error('This Host cannot read a task Session.')
+      return rt.taskPage(sessionId, cursor)
+    },
     async mergeTicket(args, signal) {
       if (typeof args?.id !== 'string' || !ticketId.test(args.id)) throw new Error('Use a lowercase Ticket slug of at most 40 characters.')
       return JSON.parse(await report(await inOrder(commands, args.id, () => mergeTicketCore(args, signal))))

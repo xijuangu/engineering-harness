@@ -355,7 +355,10 @@ export function install(rt) {
     'A Bot conversation makes room on its own, and read_own_chat searches all of it.'))
   const isBotTarget = (target) => {
     const id = target?.session?.id
-    return id !== undefined && (rt.selfOf(id) !== undefined || rt.roomOf(id) !== undefined)
+    // A task Session is the Bot's, but DSH's own compaction keeps it inside its window:
+    // it is a bounded run, not a long-lived chat that moves on to a fresh part.
+    return id !== undefined && (rt.taskOf?.(id) !== undefined ? false
+      : rt.selfOf(id) !== undefined || rt.roomOf(id) !== undefined)
   }
   const ownedByBot = target => isBotTarget(target) && !condensing.has(target.session.id)
   // Condenses a range of a Bot Session the way DS Bot condenses its own parts: the
@@ -1621,7 +1624,7 @@ export function install(rt) {
     if (decided !== undefined || payload.signal?.aborted) return decided
     await rt.load()
     const { agent } = payload
-    if (!rt.isBotSession(agent.id) || switches.has(agent.id) || readOnly() || rescued.get(agent.id) === 'bare') return decided
+    if (!rt.isBotSession(agent.id) || rt.taskOf?.(agent.id) !== undefined || switches.has(agent.id) || readOnly() || rescued.get(agent.id) === 'bare') return decided
     const entry = rt.liveOf(agent.id)
     entry.switched = true
     // The latest messages carried into a rescued part may be what breaks the request.
@@ -1633,7 +1636,7 @@ export function install(rt) {
     if (payload.failure?.code !== OVERFLOW || payload.signal?.aborted) return next()
     await rt.load()
     const { agent } = payload
-    if (!rt.isBotSession(agent.id) || switches.has(agent.id) || readOnly() || !await canMakeRoom(agent)) return next()
+    if (!rt.isBotSession(agent.id) || rt.taskOf?.(agent.id) !== undefined || switches.has(agent.id) || readOnly() || !await canMakeRoom(agent)) return next()
     const entry = rt.liveOf(agent.id)
     entry.switched = true
     startSwitch(agent, { resume: true, info: entry.info, joined: [...(entry.joined ?? [])], overflow: true })
@@ -1757,7 +1760,7 @@ export function install(rt) {
   })
 
   ctx.on('agent/status', ({ agent, status }) => {
-    if (status === 'idle' && rt.isBotSession(agent.id)) {
+    if (status === 'idle' && rt.isBotSession(agent.id) && rt.taskOf?.(agent.id) === undefined) {
       releaseRescued(agent)
       void checkContext(agent).catch(error => rt.warn('ds-bot: context check for %s failed: %s', agent.id, error))
     }
@@ -1981,6 +1984,14 @@ export function install(rt) {
     return { ...(await partPage(parts, index, cursor)), btw, startedAt: parts[at].startedAt }
   }
 
+  // A task Session's own log, newest page first, for the read-only viewer the
+  // engineering panel and a Bot's details open. It is not a part of any thread, so
+  // it pages as one part of its own.
+  async function taskPage(sessionId, cursor) {
+    const next = Number.isInteger(cursor?.beforeSeq) ? { part: 0, beforeSeq: cursor.beforeSeq } : { part: 0 }
+    return partPage([{ sessionId, startedAt: 0 }], 0, next, true)
+  }
+
   // A Bot's whole own chat, newest page first: the current part, then the earlier
   // ones, for a window that draws the conversation itself.
   // The same short labels the client gives a tool (cells.js cannot be loaded
@@ -2196,5 +2207,5 @@ export function install(rt) {
     return true
   }
 
-  Object.assign(rt, { clock, partsOf, partsOfThread, historyEntry, skillLineAt, partLines, noteText, earlierPage, chatPage, displayItems, applySteps, followFolder, followEngine, heldBack, newPart, switchPart, sessionTokens: session => tokensOf(session), switchJobs: () => switches.values() })
+  Object.assign(rt, { clock, partsOf, partsOfThread, historyEntry, skillLineAt, partLines, noteText, earlierPage, taskPage, chatPage, displayItems, applySteps, followFolder, followEngine, heldBack, newPart, switchPart, sessionTokens: session => tokensOf(session), switchJobs: () => switches.values() })
 }

@@ -1,4 +1,5 @@
 import { createElement as h, useEffect, useState } from 'react'
+import { TaskSessionFeed } from './task-feed.js'
 import { t } from './i18n.js'
 
 const shortSha = sha => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '')
@@ -77,39 +78,63 @@ function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
       : null)
 }
 
-const ROLE_LABEL = {
-  main: () => t('Main Bot'),
-  implementer: () => t('Implementer'),
-  standards: () => t('Standards'),
-  spec: () => t('Spec'),
+// The task a Bot worked, read back from its own Session: the real work behind a role,
+// not a copy kept in this panel.
+function TaskRow({ task, item, onOpen, open }) {
+  const status = task.status ?? 'running'
+  return h('div', { className: `bt-eng-task${open ? ' is-open' : ''}` },
+    h('span', { className: 'bt-eng-mono bt-eng-task-id' }, `${task.kind === 'batch' ? t('Batch') : t('Ticket')} ${task.id} · #${task.attempt}${task.role && task.role !== item.id ? ` · ${task.role}` : ''}`),
+    h('span', { className: 'bt-tag' }, t(status === 'running' ? 'Running' : status === 'completed' ? 'Done' : status === 'cancelled' ? 'Cancelled' : 'Failed')),
+    task.model ? h('span', { className: 'bt-eng-mono bt-eng-task-model' }, task.model) : null,
+    h('button', { type: 'button', className: 'bt-soft bt-soft-sm', 'data-session': task.sessionId, onClick: onOpen }, t(open ? 'Hide session' : 'View session')))
 }
 
-const ROLE_DUTY = {
-  main: () => t('Leads this project in the Main chat.'),
-  implementer: () => t('Builds each approved Ticket in an isolated worktree.'),
-  standards: () => t('Reviews candidates against repository standards.'),
-  spec: () => t('Reviews candidates against the approved Spec.'),
+// The role label in the user's language; the Bot's own name stays its name.
+function rolePlain(item) {
+  return item.id === 'main' ? 'Main Bot' : (item.label ?? item.name)
+}
+function roleLabel(item) {
+  return t(rolePlain(item))
 }
 
-function RoleRow({ item, main }) {
+// One engineering role: the real Bot behind it, the model it runs with, what it is
+// doing now, and the Sessions of its work, readable here as they really ran.
+function RoleRow({ item, roster, actions }) {
+  const [open, setOpen] = useState(null)
   const working = item.state === 'working'
-  const name = ROLE_LABEL[item.id]?.() ?? item.id.charAt(0).toUpperCase() + item.id.slice(1)
-  const duty = ROLE_DUTY[item.id]?.() ?? ''
+  const duty = item.duty ?? (item.id === 'main' ? t('Leads this project in this chat.') : '')
+  const tasks = (item.tasks ?? []).slice(0, 4)
+  const work = item.work ?? []
+  const openTask = (task) => setOpen(current => current?.sessionId === task.sessionId ? null : task)
   return h('div', {
     className: `bt-eng-role ${working ? 'bt-eng-role-working' : ''}`.trim(),
     'data-role': item.id, 'data-state': item.state,
   },
     h('div', { className: 'bt-eng-role-copy' },
       h('div', { className: 'bt-eng-role-name' },
-        name,
-        item.id === 'main' && main?.name ? h('span', { className: 'bt-chip bt-eng-role-bot' }, main.name) : null),
-      h('div', { className: 'bt-eng-role-duty' }, duty)),
-    h('div', { className: 'bt-eng-role-state' },
-      h('span', { className: 'bt-tag' }, working ? t('Working') : t('Ready')),
-      (item.work ?? []).map((entry, index) => h('span', {
-        key: `${entry.kind}:${entry.id}:${index}`, className: 'bt-eng-mono bt-eng-role-work',
-        'data-session': entry.session, title: entry.session ? `${entry.kind === 'batch' ? t('Batch') : t('Ticket')} ${entry.id} · ${entry.session}` : undefined,
-      }, `${entry.id}${entry.attempt === undefined ? '' : ` · #${entry.attempt}`}`))))
+        roleLabel(item),
+        rolePlain(item) !== item.name ? h('span', { className: 'bt-chip bt-eng-role-bot' }, item.name) : null),
+      h('div', { className: 'bt-eng-role-duty' }, duty),
+      item.model ? h('div', { className: 'bt-eng-meta' }, h('span', { className: 'bt-eng-mono' }, item.model)) : null,
+      item.problem ? h('div', { className: 'bt-eng-err', role: 'alert' }, item.problem) : null),
+    h('div', { className: 'bt-eng-role-state' }, h('span', { className: 'bt-tag' }, working ? t('Working') : t('Ready'))),
+    work.length > 0
+      ? h('div', { className: 'bt-eng-role-worklist' }, work.map((entry, index) => h('button', {
+          key: `${entry.kind}:${entry.id}:${index}`, type: 'button', className: 'bt-eng-mono bt-eng-role-work',
+          'data-session': entry.session,
+          title: entry.session ? `${entry.kind === 'batch' ? t('Batch') : t('Ticket')} ${entry.id} · ${entry.session}` : undefined,
+          onClick: entry.session ? () => openTask({ sessionId: entry.session, botId: entry.botId ?? item.botId, botName: item.name,
+            status: 'running', kind: entry.kind, id: entry.id, attempt: entry.attempt, role: item.id, model: item.model }) : undefined,
+        }, `${entry.id}${entry.attempt === undefined ? '' : ` · #${entry.attempt}`}`)))
+      : null,
+    tasks.length > 0
+      ? h('div', { className: 'bt-eng-tasks' }, tasks.map(task => h(TaskRow, {
+          key: task.sessionId, task, item, open: open?.sessionId === task.sessionId, onOpen: () => openTask(task),
+        })))
+      : null,
+    open !== null
+      ? h(TaskSessionFeed, { task: open, roster, actions })
+      : null)
 }
 
 export function EngineeringSection({ owner, roster, actions, run }) {
@@ -174,9 +199,9 @@ export function EngineeringSection({ owner, roster, actions, run }) {
       ? h('div', { className: 'bt-eng-roles' },
           h('div', { className: 'bt-eng-head' },
             h('div', { className: 'bt-section-title' }, t('Engineering roles')),
-            h('span', { className: 'bt-eng-mono bt-eng-role-project' }, roles.name || roles.repo)),
-          roles.items.map(item => h(RoleRow, { key: item.id, item, main: roles.main })),
-          h('div', { className: 'bt-note' }, t('Implementer and reviewer Sessions belong to the selected project; they are not team Bots in the sidebar.')))
+            h('span', { className: 'bt-eng-mono bt-eng-role-project' }, roles.section?.name ?? (roles.name || roles.repo))),
+          roles.items.map(item => h(RoleRow, { key: item.id, item, roster, actions })),
+          h('div', { className: 'bt-note' }, t('These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.')))
       : null,
     h('div', { className: 'bt-section-title bt-eng-sub' }, t('Tickets & Batches')),
     tickets.length === 0 && batches.length === 0
@@ -207,9 +232,14 @@ export const ENGINEERING_CSS = `
 .bt-eng-role-bot{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-eng-role-duty{font-size:12px;line-height:16px;color:var(--bt-ink-2)}
 .bt-eng-role-state{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex-shrink:0}
-.bt-eng-role-work{font-size:11px;line-height:16px;color:var(--bt-ink-2);max-width:160px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt-eng-role-worklist{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex-basis:100%}
+.bt-eng-role-work{font-size:11px;line-height:16px;color:var(--bt-ink-2);max-width:220px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:none;padding:0;cursor:pointer}
 .bt-eng-role-working .bt-tag{color:var(--bt-green)}
 .bt-eng-role-project{font-size:11px;color:var(--bt-ink-3);max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt-eng-tasks{display:flex;flex-direction:column;gap:4px;flex-basis:100%}
+.bt-eng-task{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--bt-ink-2)}
+.bt-eng-task-id{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt-eng-task-model{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-eng-list{display:flex;flex-direction:column;gap:6px}
 .bt-eng-item{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:10px;background:var(--bt-card);border:1px solid var(--bt-line)}
 .bt-eng-item-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}

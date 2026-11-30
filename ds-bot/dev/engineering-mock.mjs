@@ -274,7 +274,7 @@ export function engineeringReply(messages, tools, system) {
     action: 'retro', id: example.id,
     text: '# Retro\n\nThe first candidate passed behavioral tests while Standards flagged an unreassigned let. The retry kept the same public test and used const. Add a prefer-const lint check when this sample adopts a project linter, so the same mechanical issue is visible before review.',
   })
-  if (request.startsWith('[Reply from Engineering Harness]')) {
+  if (/^\[Reply from [^\]\n]+\]\nEngineering Ticket settled\./.test(request)) {
     const receipt = JSON.parse(request.slice(request.lastIndexOf('\n') + 1))
     return say(`Engineering ticket ${receipt.id} ${receipt.status}. Candidate ${receipt.candidate ?? 'pending'}.`)
   }

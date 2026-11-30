@@ -64,6 +64,9 @@ export function answerSender(rt, id, source, text, long) {
   const target = back ?? part
   const name = rt.botOf(rt.selfOf(id))?.name ?? 'The other Bot'
   const work = rt.closeWork?.(source.exchangeId, name, text)
+  // A work the user asked this Bot for has no Bot to answer: the reply stays in the
+  // chat the user reads, and only the work closes.
+  if (source.senderSessionId === undefined) return
   // A reply that arrives after the user gave up the wait is a late answer: it closes
   // nothing, opens nothing, and says on it that the wait was already over.
   const late = work === undefined ? rt.abandonedWork?.(source.exchangeId) : undefined
@@ -539,7 +542,7 @@ export function install(rt) {
   const activityView = () => {
     const merged = {}
     for (const [id, value] of Object.entries(activity)) {
-      if (!rt.groupOwners.has(id)) merged[rt.chatOwners.get(id) ?? id] = value
+      if (!rt.groupOwners.has(id)) merged[rt.taskOf?.(id)?.botId ?? rt.chatOwners.get(id) ?? id] = value
     }
     for (const [id, value] of Object.entries(activity)) {
       const owner = rt.groupOwners.get(id)
@@ -588,9 +591,11 @@ export function install(rt) {
     for (const [id, entry] of live) {
       if (entry.turn === undefined) continue
       const owner = rt.groupOwners.get(id)
-      const botId = owner?.botId ?? rt.chatOwners.get(id)
+      const botId = owner?.botId ?? rt.taskOf?.(id)?.botId ?? rt.chatOwners.get(id)
       if (botId === undefined || (owner !== undefined && bots[botId] !== undefined)) continue
-      bots[botId] = { since: entry.since, ...doingOf(entry), ...(owner ? { roomId: owner.roomId } : {}) }
+      const task = rt.taskOf?.(id)?.task
+      bots[botId] = { since: entry.since, ...doingOf(entry), ...(owner ? { roomId: owner.roomId } : {}),
+        ...(task === undefined ? {} : { task: { kind: task.kind ?? 'task', id: task.id, attempt: task.attempt, role: task.role } }) }
     }
     for (const [id] of subagentsByParent) {
       const sub = subagentDoingOf(id)
