@@ -110,7 +110,7 @@ export function engineeringReply(messages, tools, system) {
     const budgetFixture = [budget.healthy, budget.timeout].find(fixture => request.includes(fixture.note))
     if (!previousTool) {
       const response = use('skill', { name: request.includes(noStandardsCase.ticket) ? 'tdd-not-installed' : 'tdd' })
-      if (request.includes(interrupted.note) && !request.includes('Previous attempt to address')) response.delay = 12000
+      if (request.includes(interrupted.note) && !request.includes('Previous attempt to address')) response.gate = 'interrupted-ticket'
       if (request.includes(continuity.formatNote)) response.gate = 'formatter'
       return response
     }

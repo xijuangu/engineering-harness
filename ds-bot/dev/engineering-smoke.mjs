@@ -464,6 +464,10 @@ test('supports valid issue numbers', () => {
   await reply(/Project receipt:.*"id":"issue-code-interrupted","attempt":1,"status":"running"/)
   await send(recoveryMessage('rework'))
   await reply(/Engineering request failed:.*Attempt 1 is still running/)
+  await eventually('Chief to settle before the hard stop', async () => {
+    const state = await api('state')
+    return state.activity?.[main] === undefined && Object.keys(state.partsRunning ?? {}).length === 0
+  })
   assert.equal((await attempts(interruptionEvidence)).length, 1)
   signalProcess(web.child, 'SIGKILL')
   await eventually('hard stop of the test Host', () => exited(web.child))
@@ -473,6 +477,7 @@ test('supports valid issue numbers', () => {
   api = await connect(web.url)
   await api('state')
   assert.equal((await chat()).sessionId, previousSession)
+  await reply(/Engineering ticket issue-code-interrupted interrupted/)
   await send(batchCommands.overview)
   await reply(/工单 issue-code-interrupted 已中断，下一步确认返工。/)
   assert.equal((await attempts(interruptionEvidence))[0].status, 'interrupted')
