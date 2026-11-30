@@ -144,7 +144,8 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
       const state = await api('state')
       const next = (await modelCalls()).length
       // The gated engineering task can be working in its own Bot while Chief settles.
-      if (count !== next || state.activity?.[main] || Object.keys(state.partsRunning ?? {}).length) since = Date.now()
+      const activity = state.activity?.[main]
+      if (count !== next || (activity !== undefined && activity !== 'waiting') || Object.keys(state.partsRunning ?? {}).length) since = Date.now()
       count = next
       return Date.now() - since >= 1200
     })

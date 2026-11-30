@@ -466,7 +466,7 @@ test('supports valid issue numbers', () => {
   await reply(/Engineering request failed:.*Attempt 1 is still running/)
   await eventually('Chief to settle before the hard stop', async () => {
     const state = await api('state')
-    return state.activity?.[main] === undefined && Object.keys(state.partsRunning ?? {}).length === 0
+    return state.activity?.[main] === 'waiting' && Object.keys(state.partsRunning ?? {}).length === 0
   })
   assert.equal((await attempts(interruptionEvidence)).length, 1)
   signalProcess(web.child, 'SIGKILL')
