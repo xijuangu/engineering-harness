@@ -196,7 +196,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         rt.warn('engineering: could not build the interrupted batch receipt for %s: %s', batch.id, error)
         settled = JSON.stringify({ id: batch.id, status: batch.status, stage: batch.stage, error: batch.error })
       }
-      await settleBatchWork(batch, settled, () => save(batch))
+      await settleBatchWork(batch, settled, () => save(batch), !abandoned && batch.status !== 'interrupted')
     }
     return needsRework
   }

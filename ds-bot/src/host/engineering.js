@@ -517,10 +517,10 @@ export function install(rt) {
     }
   }
 
-  function settleAttemptWork(ticket, attempt, text) {
+  function settleAttemptWork(ticket, attempt, text, reply = true) {
     const standalone = ticket.batch === undefined
     return settleWork(attempt, ticket.owner, attempt.bots?.[workRoleOf(attempt)], text, () => save(ticket),
-      { reply: standalone, closeParent: standalone, label: 'Ticket' })
+      { reply: standalone && reply, closeParent: standalone, label: 'Ticket' })
   }
 
   // The batch's own work, held by the Merger and waited on by Chief.
@@ -536,9 +536,9 @@ export function install(rt) {
     batch.work = work
     batch.workParent = parent
   }
-  function settleBatchWork(batch, text, persist) {
+  function settleBatchWork(batch, text, persist, reply = true) {
     return settleWork(batch, batch.owner, batch.bots?.merger, text, persist,
-      { reply: true, closeParent: true, label: 'Spec' })
+      { reply, closeParent: true, label: 'Spec' })
   }
 
   async function execute(ticket, attempt, signal) {
@@ -826,7 +826,7 @@ export function install(rt) {
 
   // A Host that stopped before recording an attempt cannot bring its Sessions back.
   // The attempt is interrupted, its Sessions are archived, and the work it was doing
-  // is settled once with the recorded outcome, so no Bot waits for a Host that is gone.
+  // is closed so the next Chief turn can report the interruption from the Ticket.
   async function reconcileTicket(current) {
     const previous = current?.attempts.at(-1)
     if (previous === undefined || active.has(current.id)
@@ -849,7 +849,7 @@ export function install(rt) {
         rt.warn('engineering: could not build the interrupted receipt for %s: %s', current.id, error)
         receipt = JSON.stringify({ id: current.id, attempt: previous.number, status: previous.status, error: previous.error })
       }
-      await settleAttemptWork(current, previous, receipt)
+      await settleAttemptWork(current, previous, receipt, previous.status !== 'interrupted')
     }
     return current
   }

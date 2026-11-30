@@ -477,7 +477,6 @@ test('supports valid issue numbers', () => {
   api = await connect(web.url)
   await api('state')
   assert.equal((await chat()).sessionId, previousSession)
-  await reply(/Engineering ticket issue-code-interrupted interrupted/)
   await send(batchCommands.overview)
   await reply(/工单 issue-code-interrupted 已中断，下一步确认返工。/)
   assert.equal((await attempts(interruptionEvidence))[0].status, 'interrupted')

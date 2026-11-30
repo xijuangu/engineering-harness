@@ -91,6 +91,16 @@ export function startArgs(id, needsRework = false) {
   return { action: 'start', id, spec: needsRework ? `${batchSpec}\n${conflictMarker}` : batchSpec, tickets: [project, number, parser] }
 }
 
+export function settledReceipt(request, kind) {
+  const [header, summary, record] = request.split('\n', 3)
+  if (!header.startsWith('[Reply from ') || !summary?.startsWith(`Engineering ${kind} settled.`) || record === undefined) return undefined
+  // DSH can append session context after the receipt, including on the first turn after a restart.
+  try {
+    const receipt = JSON.parse(record)
+    return typeof receipt?.id === 'string' ? receipt : undefined
+  } catch { return undefined }
+}
+
 export function specReply({ request, previousTool, response, error }) {
   const say = text => [{ type: 'text', text }]
   const use = (name, input) => [{ type: 'tool_use', name, input }]
@@ -120,8 +130,8 @@ export function specReply({ request, previousTool, response, error }) {
   if (request === batchCommands.duplicate) return use('engineering_spec', {
     action: 'start', id: 'duplicate', spec: batchSpec, tickets: [{ id: 'parser-project', ticket: batchSpec }],
   })
-  if (/^\[Reply from [^\]\n]+\]\nEngineering Spec settled\./.test(request)) {
-    const receipt = JSON.parse(request.slice(request.lastIndexOf('\n') + 1))
+  const receipt = settledReceipt(request, 'Spec')
+  if (receipt !== undefined) {
     return say(`Engineering Spec ${receipt.id} ${receipt.status}. Commit ${receipt.commit ?? 'pending'}.`)
   }
   if (request.startsWith('Engineering Merger.')) {

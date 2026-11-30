@@ -1,5 +1,5 @@
 import { adopted, afterTests, budget, dialogue, example, firstSource, fixedSource, interrupted, navigation, navigationSkills, noStandardsCase, projectNavigation, recovered } from './engineering-fixture.mjs'
-import { batchCommands, specReply } from './engineering-spec-fixture.mjs'
+import { batchCommands, settledReceipt, specReply } from './engineering-spec-fixture.mjs'
 import { continuity, continuityReply } from './engineering-continuity.mjs'
 
 const blocks = message => Array.isArray(message?.content) ? message.content : []
@@ -274,8 +274,8 @@ export function engineeringReply(messages, tools, system) {
     action: 'retro', id: example.id,
     text: '# Retro\n\nThe first candidate passed behavioral tests while Standards flagged an unreassigned let. The retry kept the same public test and used const. Add a prefer-const lint check when this sample adopts a project linter, so the same mechanical issue is visible before review.',
   })
-  if (/^\[Reply from [^\]\n]+\]\nEngineering Ticket settled\./.test(request)) {
-    const receipt = JSON.parse(request.slice(request.lastIndexOf('\n') + 1))
+  const receipt = settledReceipt(request, 'Ticket')
+  if (receipt !== undefined) {
     return say(`Engineering ticket ${receipt.id} ${receipt.status}. Candidate ${receipt.candidate ?? 'pending'}.`)
   }
 }

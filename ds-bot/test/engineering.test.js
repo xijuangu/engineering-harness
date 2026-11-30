@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { engineeringReply } from '../dev/engineering-mock.mjs'
 import { initialEngineeringProject, install } from '../src/host/engineering.js'
 import { reviewPair, reviewResult, sessionRunner } from '../src/host/engineering-sessions.js'
 
@@ -96,6 +97,46 @@ test('a settled Ticket keeps its reply pending until Chief can receive it after 
   assert.deepEqual(works, {})
   await restarted.call('status')
   assert.equal(deliveryIds.length, 2)
+})
+
+test('a Host restart records the interrupted Ticket for the next Chief turn', async t => {
+  const { open, put, read, archived } = await storedTicket(t, 'running')
+  await put({ id: 'case', attempts: [{
+    number: 1, runId: 'old-run', status: 'running', stage: 'implementation',
+    work: 'old-run', workParent: 'old-run:ticket', bots: { implementer: 'implementer' },
+    sessions: { implementer: 'old-task' },
+  }] })
+  const works = { 'old-run': { from: 'main', to: 'implementer' }, 'old-run:ticket': { open: ['old-run'] } }
+  const deliveries = []
+  const { rt, call } = open({ runtime: {
+    state: { works },
+    botOf: id => ({ name: id }),
+    closeWork: id => { delete works[id] },
+    deliver: async receipt => { deliveries.push(receipt) },
+  } })
+  await rt.engineering.recover()
+  const attempt = (await read()).attempts[0]
+  assert.equal(attempt.status, 'interrupted')
+  assert.equal(attempt.receipt, undefined)
+  assert.deepEqual(archived.map(record => record.id), ['old-task'])
+  assert.deepEqual(works, {})
+  assert.equal(JSON.parse(await call('status')).status, 'interrupted')
+  assert.deepEqual(deliveries, [])
+})
+
+test('the scripted model reads an engineering receipt followed by DSH session context', () => {
+  for (const [kind, sender, expected] of [
+    ['Ticket', 'Implementer', 'Engineering ticket issue-code delivered. Candidate pinned.'],
+    ['Spec', 'Merger', 'Engineering Spec issue-code delivered. Commit pinned.'],
+  ]) {
+    const content = [
+      `[Reply from ${sender}]`,
+      `Engineering ${kind} settled. Report the verified state to the user.`,
+      JSON.stringify({ id: 'issue-code', status: 'delivered', candidate: 'pinned', commit: 'pinned' }),
+      'Current DeepSeek Harness Web GUI URL: "http://127.0.0.1:3000".',
+    ].join('\n')
+    assert.deepEqual(engineeringReply([{ role: 'user', content }], new Set(), ''), [{ type: 'text', text: expected }])
+  }
 })
 
 test('an aborted first overview does not lose the startup project', async t => {
