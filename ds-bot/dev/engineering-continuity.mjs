@@ -325,10 +325,10 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   assert.equal(retry.base.commit, held.attempt.base.commit)
   assert.notEqual(retry.runId, held.attempt.runId)
   assert.notEqual(retry.sessions.implementer, held.attempt.sessions.implementer)
-  assert.equal(retry.route.model, 'deepseek-v4-pro')
+  assert.equal(retry.config.implementer.model, flash)
   const reworkCall = (await modelCalls()).find(call => call.last?.includes('Engineering Implementer.')
     && call.last.includes(downstreamHoldNote) && call.last.includes('Previous attempt to address'))
-  assert.equal(reworkCall?.model, retry.route.model)
+  assert.equal(reworkCall?.model, 'deepseek-flash')
   assert.deepEqual(retry.checks, { commands: 2, failedCommands: 1 })
   assert.deepEqual(retry.skills.map(({ role, name, result }) => [role, name, result]), [['implementer', 'tdd', 'loaded']])
   assert.equal(retry.skills[0].session, retry.sessions.implementer)
@@ -337,12 +337,18 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   assert.equal(git(repo, 'rev-parse', batch.branch), batch.review.commit)
   assert.ok(Object.values(batch.review.reviews).every(review => review.verdict === 'pass'))
   assert.equal(Object.values(batch.review.reviews).length, 2)
-  const tests = await readFile(join(batch.review.evidence, 'integrated-verification.md'), 'utf8')
-  assert.deepEqual([...tests.matchAll(/^(?:#|ℹ) pass (\d+)$/gm)].map(match => Number(match[1])), [2, 2, 3],
+  const memberTests = await readFile(join(batch.review.evidence, 'members-verification.md'), 'utf8')
+  assert.deepEqual([...memberTests.matchAll(/^(?:#|ℹ) pass (\d+)$/gm)].map(match => Number(match[1])), [2, 2, 3],
     'each green run keeps its real test count')
-  assert.equal([...tests.matchAll(/^Verification evidence: 1 completed, 1 failed, 0 aborted, 0 unknown$/gm)].length, 3)
-  assert.equal([...tests.matchAll(/\[status: failed \(exit 1\)\]$/gm)].length, 3)
-  assert.equal([...tests.matchAll(/\[status: ok\]$/gm)].length, 3)
+  assert.equal([...memberTests.matchAll(/^Verification evidence: 1 completed, 1 failed, 0 aborted, 0 unknown$/gm)].length, 3)
+  assert.equal([...memberTests.matchAll(/\[status: failed \(exit 1\)\]$/gm)].length, 3)
+  assert.equal([...memberTests.matchAll(/\[status: ok\]$/gm)].length, 3)
+  assert.equal(batch.integration.commit, batch.review.commit)
+  assert.ok(batch.integration.session)
+  assert.equal(batch.integration.commands, 1)
+  assert.equal(batch.integration.failed, 0)
+  const integrationTests = await readFile(join(batch.review.evidence, 'integrated-verification.md'), 'utf8')
+  assert.match(integrationTests, /^(?:#|ℹ) pass 7$/m)
   console.log('PASS continuity reopened exact history, recovered the right attempt, and verified the new integrated SHA')
 
   return {
@@ -352,8 +358,9 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
       base: (await ticketState(continuity.format)).base.commit, checks: format.checks, reviews: format.reviews,
     },
     batch: { id: continuity.batch, branch: batch.branch, base: batch.base.commit, commit: batch.review.commit, reviews: batch.review.reviews,
-      interrupted: { attempt: held.attempt.number, model: held.attempt.route.model },
-      recovered: { attempt: retry.number, freshSession: true, model: retry.route.model, commit: retry.candidate },
+      integration: { commit: batch.integration.commit, session: batch.integration.session, commands: batch.integration.commands },
+      interrupted: { attempt: held.attempt.number, model: held.model },
+      recovered: { attempt: retry.number, freshSession: true, model: reworkCall.model, commit: retry.candidate },
     },
   }
 }
