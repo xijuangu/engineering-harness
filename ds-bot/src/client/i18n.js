@@ -1696,6 +1696,25 @@ const ZH = {
   "Couldn’t load this session.": "无法加载这个会话。",
   "This session has no recorded messages yet.": "这个会话还没有记录任何消息。",
   "Engineering tasks": "工程任务",
+  "Engineering task": "工程任务",
+  "Verifier": "验证者",
+  "Merger": "集成者",
+  "Researcher": "调查者",
+  "Prototyper": "原型者",
+  "Debugger": "排障者",
+  "Architect": "架构师",
+  "View session": "查看会话",
+  "Hide session": "收起会话",
+  "Re-runs the project verification on a brought-back candidate.": "对带回的候选重跑项目验证。",
+  "Integrates a batch and hands back the combined verification.": "集成批次并交回组合验证。",
+  "Investigates facts and hands back findings with sources.": "调查事实并交回带来源的结论。",
+  "Builds an observable prototype for a design decision.": "为设计决定制作可观察的原型。",
+  "Reproduces a failure and hands back the diagnosis.": "复现故障并交回定位结论。",
+  "Proposes evidence-based structural improvements.": "提出有证据的结构改进建议。",
+  "This Bot is gone from the team; select the project again to prepare it.": "这个 Bot 已不在团队里；重新选择项目即可准备名册。",
+  "This Bot cannot reach its model right now.": "这个 Bot 当前连不上它的模型。",
+  "No model is set for this Bot.": "这个 Bot 还没有设置模型。",
+  "The Main Bot is missing.": "主 Bot 缺失。",
 }
 
 // Host errors stay English, since Bots read them too; they are translated where the
@@ -1703,6 +1722,7 @@ const ZH = {
 const HOST_ERRORS = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, '连不上邮件服务器 $1，请检查服务器地址。'],
   [/^Model (.+) is not available\. Available: (.*)$/, '模型 $1 不可用。可用的：$2'],
+  [/^(.+) is not served right now\.$/, '$1 当前不可用。'],
   [/^The API key for (.+) is set outside DS Bot and cannot be changed here$/, '$1 的 API key 是在 DS Bot 之外设置的，这里改不了'],
   [/^(.+) takes no API key here$/, '$1 不能在这里填 API key'],
   [/^(.+) is already set up$/, '$1 已经设置过了'],

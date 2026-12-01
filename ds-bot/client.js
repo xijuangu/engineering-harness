@@ -1869,11 +1869,31 @@ var JA = {
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "これらはサイドバーにいる実際の Bot です。Bot を開いてモデル・役割の説明・履歴を設定できます。各チケットはその Bot 自身のタスクセッションで実行されます。",
   "Couldn’t load this session.": "このセッションを読み込めませんでした。",
   "This session has no recorded messages yet.": "このセッションにはまだメッセージがありません。",
-  "Engineering tasks": "エンジニアリングタスク"
+  "Engineering tasks": "エンジニアリングタスク",
+  "Engineering task": "エンジニアリングタスク",
+  "Verifier": "検証者",
+  "Merger": "統合者",
+  "Researcher": "調査者",
+  "Prototyper": "プロトタイパー",
+  "Debugger": "デバッガー",
+  "Architect": "アーキテクト",
+  "View session": "セッションを表示",
+  "Hide session": "セッションを閉じる",
+  "Re-runs the project verification on a brought-back candidate.": "持ち込まれた候補に対してプロジェクトの検証を再実行します。",
+  "Integrates a batch and hands back the combined verification.": "バッチを統合し、結合検証を返します。",
+  "Investigates facts and hands back findings with sources.": "事実を調査し、出典付きの調査結果を返します。",
+  "Builds an observable prototype for a design decision.": "設計判断のために観察可能なプロトタイプを作成します。",
+  "Reproduces a failure and hands back the diagnosis.": "障害を再現し、診断結果を返します。",
+  "Proposes evidence-based structural improvements.": "証拠に基づく構造改善を提案します。",
+  "This Bot is gone from the team; select the project again to prepare it.": "この Bot はチームからいなくなりました。プロジェクトを再選択して名簿を準備してください。",
+  "This Bot cannot reach its model right now.": "この Bot は現在モデルに接続できません。",
+  "No model is set for this Bot.": "この Bot にはモデルが設定されていません。",
+  "The Main Bot is missing.": "メイン Bot がありません。"
 };
 var HOST_ERRORS_JA = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "メールサーバー $1 に接続できませんでした。サーバーアドレスを確認してください。"],
   [/^Model (.+) is not available\. Available: (.*)$/, "モデル $1 は利用できません。利用可能: $2"],
+  [/^(.+) is not served right now\.$/, "$1 は現在提供されていません。"],
   [/^The API key for (.+) is set outside DS Bot and cannot be changed here$/, "$1 の API キーは DS Bot の外部で設定されているため、ここでは変更できません"],
   [/^(.+) takes no API key here$/, "$1 にはここで API キーを設定できません"],
   [/^(.+) is already set up$/, "$1 はすでに設定されています"],
@@ -4360,11 +4380,31 @@ var KO = {
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "사이드바에 있는 실제 Bot입니다. Bot을 열어 모델, 역할 설명, 기록을 설정하세요. 각 티켓은 해당 Bot 자신의 작업 세션에서 실행됩니다.",
   "Couldn’t load this session.": "이 세션을 불러오지 못했습니다.",
   "This session has no recorded messages yet.": "이 세션에는 아직 기록된 메시지가 없습니다.",
-  "Engineering tasks": "엔지니어링 작업"
+  "Engineering tasks": "엔지니어링 작업",
+  "Engineering task": "엔지니어링 작업",
+  "Verifier": "검증자",
+  "Merger": "통합자",
+  "Researcher": "조사자",
+  "Prototyper": "프로토타이퍼",
+  "Debugger": "디버거",
+  "Architect": "아키텍트",
+  "View session": "세션 보기",
+  "Hide session": "세션 숨기기",
+  "Re-runs the project verification on a brought-back candidate.": "가져온 후보에 대해 프로젝트 검증을 다시 실행합니다.",
+  "Integrates a batch and hands back the combined verification.": "배치를 통합하고 결합 검증을 돌려줍니다.",
+  "Investigates facts and hands back findings with sources.": "사실을 조사하고 출처가 있는 결론을 돌려줍니다.",
+  "Builds an observable prototype for a design decision.": "설계 결정을 위해 관찰 가능한 프로토타입을 만듭니다.",
+  "Reproduces a failure and hands back the diagnosis.": "오류를 재현하고 진단 결과를 돌려줍니다.",
+  "Proposes evidence-based structural improvements.": "증거에 기반한 구조 개선안을 제안합니다.",
+  "This Bot is gone from the team; select the project again to prepare it.": "이 Bot은 팀에서 사라졌습니다. 프로젝트를 다시 선택하여 명단을 준비하세요.",
+  "This Bot cannot reach its model right now.": "이 Bot은 지금 모델에 연결할 수 없습니다.",
+  "No model is set for this Bot.": "이 Bot에는 모델이 설정되지 않았습니다.",
+  "The Main Bot is missing.": "메인 Bot이 없습니다."
 };
 var HOST_ERRORS_KO = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "메일 서버 $1에 연결할 수 없습니다. 서버 주소를 확인하세요."],
   [/^Model (.+) is not available\. Available: (.*)$/, "모델 $1을(를) 사용할 수 없습니다. 사용 가능: $2"],
+  [/^(.+) is not served right now\.$/, "$1은(는) 지금 제공되지 않습니다."],
   [/^The API key for (.+) is set outside DS Bot and cannot be changed here$/, "$1의 API 키는 DS Bot 외부에서 설정되어 여기서 변경할 수 없습니다"],
   [/^(.+) takes no API key here$/, "$1에는 여기서 API 키를 입력할 수 없습니다"],
   [/^(.+) is already set up$/, "$1은(는) 이미 설정되어 있습니다"],
@@ -6852,11 +6892,31 @@ var ES = {
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "Son Bots reales de la barra lateral. Abre un Bot para definir su modelo, instrucciones e historial; cada Ticket se ejecuta en su propia sesión de tarea.",
   "Couldn’t load this session.": "No se pudo cargar esta sesión.",
   "This session has no recorded messages yet.": "Esta sesión aún no tiene mensajes registrados.",
-  "Engineering tasks": "Tareas de ingeniería"
+  "Engineering tasks": "Tareas de ingeniería",
+  "Engineering task": "Tarea de ingeniería",
+  "Verifier": "Verificador",
+  "Merger": "Integrador",
+  "Researcher": "Investigador",
+  "Prototyper": "Prototipador",
+  "Debugger": "Depurador",
+  "Architect": "Arquitecto",
+  "View session": "Ver sesión",
+  "Hide session": "Ocultar sesión",
+  "Re-runs the project verification on a brought-back candidate.": "Vuelve a ejecutar la verificación del proyecto en un candidato reintegrado.",
+  "Integrates a batch and hands back the combined verification.": "Integra un lote y devuelve la verificación combinada.",
+  "Investigates facts and hands back findings with sources.": "Investiga hechos y devuelve conclusiones con fuentes.",
+  "Builds an observable prototype for a design decision.": "Construye un prototipo observable para una decisión de diseño.",
+  "Reproduces a failure and hands back the diagnosis.": "Reproduce un fallo y devuelve el diagnóstico.",
+  "Proposes evidence-based structural improvements.": "Propone mejoras estructurales basadas en evidencia.",
+  "This Bot is gone from the team; select the project again to prepare it.": "Este Bot ya no está en el equipo; vuelve a seleccionar el proyecto para preparar la lista.",
+  "This Bot cannot reach its model right now.": "Este Bot no puede alcanzar su modelo ahora mismo.",
+  "No model is set for this Bot.": "No hay un modelo configurado para este Bot.",
+  "The Main Bot is missing.": "Falta el Bot principal."
 };
 var HOST_ERRORS_ES = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "No se pudo conectar con el servidor de correo en $1. Comprueba la dirección del servidor."],
   [/^Model (.+) is not available\. Available: (.*)$/, "El modelo $1 no está disponible. Disponibles: $2"],
+  [/^(.+) is not served right now\.$/, "$1 no se sirve ahora mismo."],
   [/^The API key for (.+) is set outside DS Bot and cannot be changed here$/, "La clave API de $1 está configurada fuera de DS Bot y no se puede cambiar aquí"],
   [/^(.+) takes no API key here$/, "$1 no admite clave API aquí"],
   [/^(.+) is already set up$/, "$1 ya está configurado"],
@@ -9300,11 +9360,31 @@ var FR = {
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "Ce sont de vrais Bots dans la barre latérale. Ouvrez un Bot pour définir son modèle, ses instructions et son historique ; chaque Ticket s’exécute dans sa propre session de tâche.",
   "Couldn’t load this session.": "Impossible de charger cette session.",
   "This session has no recorded messages yet.": "Cette session n’a pas encore de messages enregistrés.",
-  "Engineering tasks": "Tâches d’ingénierie"
+  "Engineering tasks": "Tâches d’ingénierie",
+  "Engineering task": "Tâche d’ingénierie",
+  "Verifier": "Vérificateur",
+  "Merger": "Intégrateur",
+  "Researcher": "Chercheur",
+  "Prototyper": "Prototypeur",
+  "Debugger": "Débogueur",
+  "Architect": "Architecte",
+  "View session": "Voir la session",
+  "Hide session": "Masquer la session",
+  "Re-runs the project verification on a brought-back candidate.": "Réexécute la vérification du projet sur un candidat réintégré.",
+  "Integrates a batch and hands back the combined verification.": "Intègre un lot et renvoie la vérification combinée.",
+  "Investigates facts and hands back findings with sources.": "Enquête sur les faits et renvoie des conclusions sourcées.",
+  "Builds an observable prototype for a design decision.": "Construit un prototype observable pour une décision de conception.",
+  "Reproduces a failure and hands back the diagnosis.": "Reproduit une panne et renvoie le diagnostic.",
+  "Proposes evidence-based structural improvements.": "Propose des améliorations structurelles fondées sur des preuves.",
+  "This Bot is gone from the team; select the project again to prepare it.": "Ce Bot a quitté l’équipe ; resélectionnez le projet pour préparer la liste.",
+  "This Bot cannot reach its model right now.": "Ce Bot ne peut pas joindre son modèle pour le moment.",
+  "No model is set for this Bot.": "Aucun modèle n’est défini pour ce Bot.",
+  "The Main Bot is missing.": "Le Bot principal est manquant."
 };
 var HOST_ERRORS_FR = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Impossible de joindre le serveur de messagerie à l’adresse $1. Vérifiez l’adresse du serveur."],
   [/^Model (.+) is not available\. Available: (.*)$/, "Le modèle $1 n’est pas disponible. Disponibles : $2"],
+  [/^(.+) is not served right now\.$/, "$1 n’est pas servi pour le moment."],
   [/^The API key for (.+) is set outside DS Bot and cannot be changed here$/, "La clé API de $1 est définie hors de DS Bot et ne peut pas être modifiée ici"],
   [/^(.+) takes no API key here$/, "$1 n’utilise pas de clé API ici"],
   [/^(.+) is already set up$/, "$1 est déjà configuré"],
@@ -11791,11 +11871,31 @@ var DE = {
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "Das sind echte Bots in der Seitenleiste. Öffne einen Bot, um Modell, Rollenbeschreibung und Verlauf festzulegen; jedes Ticket läuft in seiner eigenen Aufgabensitzung.",
   "Couldn’t load this session.": "Diese Sitzung konnte nicht geladen werden.",
   "This session has no recorded messages yet.": "Diese Sitzung hat noch keine aufgezeichneten Nachrichten.",
-  "Engineering tasks": "Engineering-Aufgaben"
+  "Engineering tasks": "Engineering-Aufgaben",
+  "Engineering task": "Engineering-Aufgabe",
+  "Verifier": "Prüfer",
+  "Merger": "Integrator",
+  "Researcher": "Rechercheur",
+  "Prototyper": "Prototyper",
+  "Debugger": "Debugger",
+  "Architect": "Architekt",
+  "View session": "Sitzung anzeigen",
+  "Hide session": "Sitzung ausblenden",
+  "Re-runs the project verification on a brought-back candidate.": "Führt die Projektprüfung für einen zurückgeholten Kandidaten erneut aus.",
+  "Integrates a batch and hands back the combined verification.": "Integriert einen Batch und gibt die kombinierte Prüfung zurück.",
+  "Investigates facts and hands back findings with sources.": "Untersucht Fakten und gibt belegte Ergebnisse zurück.",
+  "Builds an observable prototype for a design decision.": "Baut einen beobachtbaren Prototyp für eine Designentscheidung.",
+  "Reproduces a failure and hands back the diagnosis.": "Reproduziert einen Fehler und gibt die Diagnose zurück.",
+  "Proposes evidence-based structural improvements.": "Schlägt evidenzbasierte strukturelle Verbesserungen vor.",
+  "This Bot is gone from the team; select the project again to prepare it.": "Dieser Bot ist nicht mehr im Team; wähle das Projekt erneut aus, um die Liste vorzubereiten.",
+  "This Bot cannot reach its model right now.": "Dieser Bot kann sein Modell derzeit nicht erreichen.",
+  "No model is set for this Bot.": "Für diesen Bot ist kein Modell festgelegt.",
+  "The Main Bot is missing.": "Der Haupt-Bot fehlt."
 };
 var HOST_ERRORS_DE = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Mailserver unter $1 nicht erreichbar. Bitte prüfe die Serveradresse."],
   [/^Model (.+) is not available\. Available: (.*)$/, "Modell $1 ist nicht verfügbar. Verfügbar: $2"],
+  [/^(.+) is not served right now\.$/, "$1 wird derzeit nicht bereitgestellt."],
   [/^The API key for (.+) is set outside DS Bot and cannot be changed here$/, "Der API-Schlüssel für $1 wurde außerhalb von DS Bot gesetzt und kann hier nicht geändert werden"],
   [/^(.+) takes no API key here$/, "Für $1 kann hier kein API-Schlüssel hinterlegt werden"],
   [/^(.+) is already set up$/, "$1 ist bereits eingerichtet"],
@@ -14186,11 +14286,31 @@ var ZH = {
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "这些是侧边栏里的真实 Bot。打开任一 Bot 可设置它的模型和角色说明并查看历史；每张工单都在该 Bot 自己的任务会话里运行。",
   "Couldn’t load this session.": "无法加载这个会话。",
   "This session has no recorded messages yet.": "这个会话还没有记录任何消息。",
-  "Engineering tasks": "工程任务"
+  "Engineering tasks": "工程任务",
+  "Engineering task": "工程任务",
+  "Verifier": "验证者",
+  "Merger": "集成者",
+  "Researcher": "调查者",
+  "Prototyper": "原型者",
+  "Debugger": "排障者",
+  "Architect": "架构师",
+  "View session": "查看会话",
+  "Hide session": "收起会话",
+  "Re-runs the project verification on a brought-back candidate.": "对带回的候选重跑项目验证。",
+  "Integrates a batch and hands back the combined verification.": "集成批次并交回组合验证。",
+  "Investigates facts and hands back findings with sources.": "调查事实并交回带来源的结论。",
+  "Builds an observable prototype for a design decision.": "为设计决定制作可观察的原型。",
+  "Reproduces a failure and hands back the diagnosis.": "复现故障并交回定位结论。",
+  "Proposes evidence-based structural improvements.": "提出有证据的结构改进建议。",
+  "This Bot is gone from the team; select the project again to prepare it.": "这个 Bot 已不在团队里；重新选择项目即可准备名册。",
+  "This Bot cannot reach its model right now.": "这个 Bot 当前连不上它的模型。",
+  "No model is set for this Bot.": "这个 Bot 还没有设置模型。",
+  "The Main Bot is missing.": "主 Bot 缺失。"
 };
 var HOST_ERRORS = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "连不上邮件服务器 $1，请检查服务器地址。"],
   [/^Model (.+) is not available\. Available: (.*)$/, "模型 $1 不可用。可用的：$2"],
+  [/^(.+) is not served right now\.$/, "$1 当前不可用。"],
   [/^The API key for (.+) is set outside DS Bot and cannot be changed here$/, "$1 的 API key 是在 DS Bot 之外设置的，这里改不了"],
   [/^(.+) takes no API key here$/, "$1 不能在这里填 API key"],
   [/^(.+) is already set up$/, "$1 已经设置过了"],
@@ -36840,6 +36960,14 @@ var BOT_MODELS_CSS = `
 
 // src/client/task-feed.js
 var import_react51 = require("react");
+var TASK_ROLE_LABEL = { implementer: "Implementer", standards: "Standards", spec: "Spec", verifier: "Verifier", merger: "Merger" };
+function taskTitle(task) {
+  const parts = [];
+  if (task.id != null) parts.push(`${task.kind === "batch" ? t("Batch") : t("Ticket")} ${task.id}`);
+  if (task.attempt != null) parts.push(`#${task.attempt}`);
+  if (TASK_ROLE_LABEL[task.role]) parts.push(t(TASK_ROLE_LABEL[task.role]));
+  return parts.length > 0 ? parts.join(" · ") : t("Engineering task");
+}
 function TaskSessionFeed({ task, roster, actions }) {
   const [view, setView] = (0, import_react51.useState)({ items: [], cursor: null, loading: true, failed: false, pages: 0 });
   const sessionId = task.sessionId;
@@ -36902,7 +37030,7 @@ function BotTaskList({ bot, roster, actions }) {
       return (0, import_react51.createElement)(
         "div",
         { key: task.sessionId, className: "bt-eng-task" },
-        (0, import_react51.createElement)("span", { className: "bt-eng-mono bt-eng-task-id" }, `${task.kind === "batch" ? t("Batch") : t("Ticket")} ${task.id} · #${task.attempt} · ${task.role}`),
+        (0, import_react51.createElement)("span", { className: "bt-eng-mono bt-eng-task-id" }, taskTitle(task)),
         (0, import_react51.createElement)("span", { className: "bt-tag" }, t(status === "running" ? "Running" : status === "completed" ? "Done" : status === "cancelled" ? "Cancelled" : "Failed")),
         (0, import_react51.createElement)("button", {
           type: "button",
@@ -37005,19 +37133,31 @@ function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
     ) : null
   );
 }
-function TaskRow3({ task, item, onOpen, open }) {
+function TaskRow3({ task, onOpen, open }) {
   const status = task.status ?? "running";
   return (0, import_react52.createElement)(
     "div",
     { className: `bt-eng-task${open ? " is-open" : ""}` },
-    (0, import_react52.createElement)("span", { className: "bt-eng-mono bt-eng-task-id" }, `${task.kind === "batch" ? t("Batch") : t("Ticket")} ${task.id} · #${task.attempt}${task.role && task.role !== item.id ? ` · ${task.role}` : ""}`),
+    (0, import_react52.createElement)("span", { className: "bt-eng-mono bt-eng-task-id" }, taskTitle(task)),
     (0, import_react52.createElement)("span", { className: "bt-tag" }, t(status === "running" ? "Running" : status === "completed" ? "Done" : status === "cancelled" ? "Cancelled" : "Failed")),
     task.model ? (0, import_react52.createElement)("span", { className: "bt-eng-mono bt-eng-task-model" }, task.model) : null,
     (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", "data-session": task.sessionId, onClick: onOpen }, t(open ? "Hide session" : "View session"))
   );
 }
+var ROLE_COPY = {
+  main: { label: "Main Bot", duty: "Leads this project in this chat." },
+  implementer: { label: "Implementer", duty: "Builds each approved Ticket in an isolated worktree." },
+  standards: { label: "Standards", duty: "Reviews candidates against repository standards." },
+  spec: { label: "Spec", duty: "Reviews candidates against the approved Spec." },
+  verifier: { label: "Verifier", duty: "Re-runs the project verification on a brought-back candidate." },
+  merger: { label: "Merger", duty: "Integrates a batch and hands back the combined verification." },
+  researcher: { label: "Researcher", duty: "Investigates facts and hands back findings with sources." },
+  prototyper: { label: "Prototyper", duty: "Builds an observable prototype for a design decision." },
+  debugger: { label: "Debugger", duty: "Reproduces a failure and hands back the diagnosis." },
+  architect: { label: "Architect", duty: "Proposes evidence-based structural improvements." }
+};
 function rolePlain(item) {
-  return item.id === "main" ? "Main Bot" : item.label ?? item.name;
+  return ROLE_COPY[item.id]?.label ?? item.label ?? item.name;
 }
 function roleLabel(item) {
   return t(rolePlain(item));
@@ -37025,7 +37165,7 @@ function roleLabel(item) {
 function RoleRow({ item, roster, actions }) {
   const [open, setOpen] = (0, import_react52.useState)(null);
   const working = item.state === "working";
-  const duty = item.duty ?? (item.id === "main" ? t("Leads this project in this chat.") : "");
+  const duty = ROLE_COPY[item.id] ? t(ROLE_COPY[item.id].duty) : "";
   const tasks = (item.tasks ?? []).slice(0, 4);
   const work = item.work ?? [];
   const openTask = (task) => setOpen((current2) => current2?.sessionId === task.sessionId ? null : task);
@@ -37047,7 +37187,7 @@ function RoleRow({ item, roster, actions }) {
       ),
       (0, import_react52.createElement)("div", { className: "bt-eng-role-duty" }, duty),
       item.model ? (0, import_react52.createElement)("div", { className: "bt-eng-meta" }, (0, import_react52.createElement)("span", { className: "bt-eng-mono" }, item.model)) : null,
-      item.problem ? (0, import_react52.createElement)("div", { className: "bt-eng-err", role: "alert" }, item.problem) : null
+      item.problem ? (0, import_react52.createElement)("div", { className: "bt-eng-err", role: "alert" }, hostText(item.problem)) : null
     ),
     (0, import_react52.createElement)("div", { className: "bt-eng-role-state" }, (0, import_react52.createElement)("span", { className: "bt-tag" }, working ? t("Working") : t("Ready"))),
     work.length > 0 ? (0, import_react52.createElement)("div", { className: "bt-eng-role-worklist" }, work.map((entry, index) => (0, import_react52.createElement)("button", {
@@ -37071,7 +37211,6 @@ function RoleRow({ item, roster, actions }) {
     tasks.length > 0 ? (0, import_react52.createElement)("div", { className: "bt-eng-tasks" }, tasks.map((task) => (0, import_react52.createElement)(TaskRow3, {
       key: task.sessionId,
       task,
-      item,
       open: open?.sessionId === task.sessionId,
       onOpen: () => openTask(task)
     }))) : null,

@@ -1,6 +1,6 @@
 import { createElement as h, useEffect, useState } from 'react'
-import { TaskSessionFeed } from './task-feed.js'
-import { t } from './i18n.js'
+import { TaskSessionFeed, taskTitle } from './task-feed.js'
+import { hostText, t } from './i18n.js'
 
 const shortSha = sha => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '')
 
@@ -80,18 +80,31 @@ function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
 
 // The task a Bot worked, read back from its own Session: the real work behind a role,
 // not a copy kept in this panel.
-function TaskRow({ task, item, onOpen, open }) {
+function TaskRow({ task, onOpen, open }) {
   const status = task.status ?? 'running'
   return h('div', { className: `bt-eng-task${open ? ' is-open' : ''}` },
-    h('span', { className: 'bt-eng-mono bt-eng-task-id' }, `${task.kind === 'batch' ? t('Batch') : t('Ticket')} ${task.id} · #${task.attempt}${task.role && task.role !== item.id ? ` · ${task.role}` : ''}`),
+    h('span', { className: 'bt-eng-mono bt-eng-task-id' }, taskTitle(task)),
     h('span', { className: 'bt-tag' }, t(status === 'running' ? 'Running' : status === 'completed' ? 'Done' : status === 'cancelled' ? 'Cancelled' : 'Failed')),
     task.model ? h('span', { className: 'bt-eng-mono bt-eng-task-model' }, task.model) : null,
     h('button', { type: 'button', className: 'bt-soft bt-soft-sm', 'data-session': task.sessionId, onClick: onOpen }, t(open ? 'Hide session' : 'View session')))
 }
 
-// The role label in the user's language; the Bot's own name stays its name.
+// The built-in role's own label and a one-line duty, in the user's language. The Bot's
+// detailed instructions stay in its settings and task prompts; its chosen name stays its name.
+const ROLE_COPY = {
+  main: { label: 'Main Bot', duty: 'Leads this project in this chat.' },
+  implementer: { label: 'Implementer', duty: 'Builds each approved Ticket in an isolated worktree.' },
+  standards: { label: 'Standards', duty: 'Reviews candidates against repository standards.' },
+  spec: { label: 'Spec', duty: 'Reviews candidates against the approved Spec.' },
+  verifier: { label: 'Verifier', duty: 'Re-runs the project verification on a brought-back candidate.' },
+  merger: { label: 'Merger', duty: 'Integrates a batch and hands back the combined verification.' },
+  researcher: { label: 'Researcher', duty: 'Investigates facts and hands back findings with sources.' },
+  prototyper: { label: 'Prototyper', duty: 'Builds an observable prototype for a design decision.' },
+  debugger: { label: 'Debugger', duty: 'Reproduces a failure and hands back the diagnosis.' },
+  architect: { label: 'Architect', duty: 'Proposes evidence-based structural improvements.' },
+}
 function rolePlain(item) {
-  return item.id === 'main' ? 'Main Bot' : (item.label ?? item.name)
+  return ROLE_COPY[item.id]?.label ?? item.label ?? item.name
 }
 function roleLabel(item) {
   return t(rolePlain(item))
@@ -102,7 +115,7 @@ function roleLabel(item) {
 function RoleRow({ item, roster, actions }) {
   const [open, setOpen] = useState(null)
   const working = item.state === 'working'
-  const duty = item.duty ?? (item.id === 'main' ? t('Leads this project in this chat.') : '')
+  const duty = ROLE_COPY[item.id] ? t(ROLE_COPY[item.id].duty) : ''
   const tasks = (item.tasks ?? []).slice(0, 4)
   const work = item.work ?? []
   const openTask = (task) => setOpen(current => current?.sessionId === task.sessionId ? null : task)
@@ -116,7 +129,7 @@ function RoleRow({ item, roster, actions }) {
         rolePlain(item) !== item.name ? h('span', { className: 'bt-chip bt-eng-role-bot' }, item.name) : null),
       h('div', { className: 'bt-eng-role-duty' }, duty),
       item.model ? h('div', { className: 'bt-eng-meta' }, h('span', { className: 'bt-eng-mono' }, item.model)) : null,
-      item.problem ? h('div', { className: 'bt-eng-err', role: 'alert' }, item.problem) : null),
+      item.problem ? h('div', { className: 'bt-eng-err', role: 'alert' }, hostText(item.problem)) : null),
     h('div', { className: 'bt-eng-role-state' }, h('span', { className: 'bt-tag' }, working ? t('Working') : t('Ready'))),
     work.length > 0
       ? h('div', { className: 'bt-eng-role-worklist' }, work.map((entry, index) => h('button', {
@@ -129,7 +142,7 @@ function RoleRow({ item, roster, actions }) {
       : null,
     tasks.length > 0
       ? h('div', { className: 'bt-eng-tasks' }, tasks.map(task => h(TaskRow, {
-          key: task.sessionId, task, item, open: open?.sessionId === task.sessionId, onOpen: () => openTask(task),
+          key: task.sessionId, task, open: open?.sessionId === task.sessionId, onOpen: () => openTask(task),
         })))
       : null,
     open !== null

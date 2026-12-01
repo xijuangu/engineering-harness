@@ -2,6 +2,18 @@ import { createElement as h, useEffect, useState } from 'react'
 import { ChatRows } from './cells.js'
 import { t } from './i18n.js'
 
+// The work a task Session really did, in the user's language. A settled record keeps
+// its id, attempt and axis; an older record may lack them, so each part is shown only
+// when it is known and the Session stays readable regardless.
+const TASK_ROLE_LABEL = { implementer: 'Implementer', standards: 'Standards', spec: 'Spec', verifier: 'Verifier', merger: 'Merger' }
+export function taskTitle(task) {
+  const parts = []
+  if (task.id != null) parts.push(`${task.kind === 'batch' ? t('Batch') : t('Ticket')} ${task.id}`)
+  if (task.attempt != null) parts.push(`#${task.attempt}`)
+  if (TASK_ROLE_LABEL[task.role]) parts.push(t(TASK_ROLE_LABEL[task.role]))
+  return parts.length > 0 ? parts.join(' · ') : t('Engineering task')
+}
+
 // A task Session's own log, read-only: what a Bot really did on one Ticket or batch.
 // Pages come from the host, newest first; the viewer never writes to the Session.
 export function TaskSessionFeed({ task, roster, actions }) {
@@ -59,7 +71,7 @@ export function BotTaskList({ bot, roster, actions }) {
     h('div', { className: 'bt-eng-tasks' }, tasks.map(task => {
       const status = task.status ?? 'running'
       return h('div', { key: task.sessionId, className: 'bt-eng-task' },
-        h('span', { className: 'bt-eng-mono bt-eng-task-id' }, `${task.kind === 'batch' ? t('Batch') : t('Ticket')} ${task.id} · #${task.attempt} · ${task.role}`),
+        h('span', { className: 'bt-eng-mono bt-eng-task-id' }, taskTitle(task)),
         h('span', { className: 'bt-tag' }, t(status === 'running' ? 'Running' : status === 'completed' ? 'Done' : status === 'cancelled' ? 'Cancelled' : 'Failed')),
         h('button', {
           type: 'button', className: 'bt-soft bt-soft-sm', 'data-session': task.sessionId,

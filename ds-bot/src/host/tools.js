@@ -156,7 +156,10 @@ export function install(rt) {
   }
   const whereOf = (sessionId) => {
     const task = rt.taskOf?.(sessionId)?.task
-    if (task !== undefined) return `${task.kind === 'batch' ? 'batch' : 'Ticket'} ${task.id} #${task.attempt}`
+    if (task !== undefined) {
+      const where = task.id != null ? `${task.kind === 'batch' ? 'batch' : 'Ticket'} ${task.id}` : 'an engineering task'
+      return task.attempt != null ? `${where} #${task.attempt}` : where
+    }
     const room = rt.roomOf(rt.groupOwners.get(sessionId)?.roomId)
     if (room) return `group "${room.name}"`
     // A Bot's own chat may keep another part live in the background: it is a second

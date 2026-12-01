@@ -322,6 +322,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         scope: `Approved Spec\n${batch.spec}\n\nApproved Tickets\n${batch.tickets.map(member => member.ticket).join('\n\n')}`,
         record: async (role, id) => { batch.review.sessions[role] = id; await persist() },
         botFor: role => (batch.bots?.[role] === undefined ? undefined : rt.botOf(batch.bots[role])),
+        taskFor: role => ({ kind: 'batch', id: batch.id, role }),
         onAxis: (role, text) => settleReviewWork(holder, reviewWorks, role, text),
         onConfig: (role, config) => {
           batch.review.config = { ...batch.review.config, [role]: config }

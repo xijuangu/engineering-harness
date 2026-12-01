@@ -521,3 +521,218 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   assert.ok(specWork, 'Spec keeps its Session')
   assert.equal(specWork.props.title, '任务单 doc-review · session-spec')
 })
+
+// The literal t() scan cannot see a role label chosen at run time, a duty pulled from a
+// map, or a button whose text depends on state. Render the real Chinese panel and Bot
+// details instead: built-in role labels and short duties (never the model-facing duty),
+// the axis on a task record, View/Hide session, and the Host roster problems. An older
+// task record without an id or attempt still reads neutrally and stays openable.
+test('Chinese engineering panel and Bot details localize dynamic role copy, task axes, session buttons and roster problems', async () => {
+  const { outputFiles } = await build({
+    stdin: { contents: "export { EngineeringSection } from './src/client/engineering-panel.js'\nexport { BotTaskList } from './src/client/task-feed.js'\nexport { installLocale, DICTIONARY } from './src/client/i18n.js'", resolveDir: PLUGIN },
+    bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
+    external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
+  })
+  // Hooks are keyed by tree position so a feed that mounts mid-list keeps its own state
+  // instead of shifting the hook order of the rows after it.
+  const hookStores = new Map()
+  let current = null
+  let concrete = null
+  const expand = (node, path) => {
+    if (node === null || node === undefined || node === false || node === true) return node
+    if (Array.isArray(node)) return node.map((child, i) => expand(child, `${path}.${i}`))
+    if (typeof node !== 'object') return node
+    if (typeof node.type === 'function') {
+      let store = hookStores.get(path)
+      if (store === undefined) { store = { slots: [], idx: 0 }; hookStores.set(path, store) }
+      store.idx = 0
+      const prev = current
+      current = store
+      try { return expand(node.type(node.props), `${path}~`) } finally { current = prev }
+    }
+    return { ...node, props: { ...node.props, children: expand(node.props?.children, `${path}c`) } }
+  }
+  let renderFn = () => null
+  const rerender = () => { concrete = renderFn() }
+  const effectQueue = []
+  const react = {
+    createContext: (initial) => ({ value: initial }),
+    useContext: ctx => ctx.value,
+    useCallback: fn => fn,
+    useSyncExternalStore: (_s, g) => g(),
+    createElement: (type, p, ...children) => ({ type, props: { ...p, children } }),
+    Fragment: 'fragment',
+    useEffect(fn) { effectQueue.push(fn) },
+    useLayoutEffect() {},
+    useState: (init) => {
+      const store = current
+      const i = store.idx++
+      if (!(i in store.slots)) store.slots[i] = typeof init === 'function' ? init() : init
+      return [store.slots[i], (value) => { store.slots[i] = typeof value === 'function' ? value(store.slots[i]) : value; rerender() }]
+    },
+    useMemo: make => make(),
+    useRef: (init) => { const store = current; const i = store.idx++; if (!(i in store.slots)) store.slots[i] = { current: init }; return store.slots[i] },
+    useId: () => 'id',
+  }
+  const dom = new JSDOM('<!doctype html><body></body>')
+  const mod = { exports: {} }
+  runInNewContext(outputFiles[0].text, {
+    module: mod, exports: mod.exports, document: dom.window.document, window: dom.window,
+    require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: n => n } : {}),
+  })
+  const { EngineeringSection, BotTaskList, installLocale, DICTIONARY } = mod.exports
+  const collect = (match, root = concrete, out = []) => {
+    const walk = (node) => {
+      if (node === null || node === undefined || typeof node !== 'object') return
+      if (Array.isArray(node)) { node.forEach(walk); return }
+      if (match(node)) out.push(node)
+      walk(node.props?.children)
+    }
+    walk(root)
+    return out
+  }
+  const flatten = (node, out = []) => {
+    if (node === null || node === undefined || typeof node === 'boolean') return out
+    if (Array.isArray(node)) { node.forEach(n => flatten(n, out)); return out }
+    if (typeof node === 'string' || typeof node === 'number') { out.push(String(node)); return out }
+    flatten(node.props?.children, out)
+    return out
+  }
+  const text = node => flatten(node).join(' ')
+  const settle = async () => { const pending = effectQueue.splice(0); for (const fn of pending) fn(); await new Promise(resolve => setTimeout(resolve, 10)); rerender() }
+
+  const implDuty = 'Build each approved Ticket in its own isolated worktree. Follow the Matt Skills (tdd, implement), record the real test commands and results, and leave the candidate commit for the Host.'
+  const standardsDuty = 'Review a fixed candidate against the repository’s documented coding standards, in a new read-only Session. Give blocking findings with a file and line.'
+  const newTask = { sessionId: 'session-standards', kind: 'ticket', id: 'doc-review', attempt: 1, role: 'standards', status: 'completed', model: 'deepseek/deepseek-flash' }
+  const oldTask = { sessionId: 'session-old', kind: 'task', role: 'review', status: 'completed' }
+  const state = {
+    activeRepo: '/repos/alpha', projects: [{ repo: '/repos/alpha', name: 'alpha' }],
+    roles: {
+      repo: '/repos/alpha', name: 'alpha', section: { id: 'sec', name: 'alpha' },
+      main: { id: 'main-1', name: 'Chief', role: 'Chief of Staff', sessionId: 'session-main' },
+      items: [
+        { id: 'main', role: 'chief', botId: 'main-1', name: 'Chief', label: 'Chief of Staff', model: 'deepseek/deepseek-flash', state: 'ready', work: [] },
+        { id: 'implementer', role: 'implementer', botId: 'bot-impl', name: 'Implementer', label: 'Implementer', model: 'deepseek/deepseek-flash', duty: implDuty, state: 'ready', work: [],
+          tasks: [{ sessionId: 'session-impl', kind: 'ticket', id: 'doc-update', attempt: 2, role: 'implementer', status: 'completed', model: 'deepseek/deepseek-flash' }] },
+        { id: 'standards', role: 'standards', botId: 'bot-stand', name: 'Standards', label: 'Standards', model: null, duty: standardsDuty, problem: 'No model is set for this Bot.', state: 'ready', work: [], tasks: [newTask, oldTask] },
+        { id: 'verifier', role: 'verifier', botId: 'bot-ver', name: 'Verifier', label: 'Verifier', model: 'deepseek/deepseek-flash', problem: 'deepseek/deepseek-flash is not served right now.', state: 'ready', work: [] },
+      ],
+    },
+    tickets: [], batches: [],
+  }
+  const actions = { engineeringState: async () => state, engineeringTaskPage: async () => ({ items: [], cursor: null }) }
+  const off = installLocale({
+    bind: () => (key, params) => {
+      const txt = DICTIONARY.zh[key] ?? key
+      return params ? txt.replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match)) : txt
+    },
+    register: () => () => {},
+    getLocale: () => ({ active: 'zh', locales: [] }),
+  })
+  try {
+    renderFn = () => expand({ type: EngineeringSection, props: { owner: 'main-1', roster: { readOnly: false }, actions, run: p => Promise.resolve(p).then(() => true) } }, '0')
+    rerender()
+    await settle()
+    const rows = collect(n => n.type === 'div' && n.props?.['data-role'] !== undefined)
+    const rowOf = id => rows.find(row => row.props['data-role'] === id)
+    const roleName = row => text(collect(n => n.props?.className === 'bt-eng-role-name', row)[0])
+    const dutyOf = row => text(collect(n => n.props?.className === 'bt-eng-role-duty', row)[0])
+
+    // Built-in role labels come through the locale, including the roles the literal scan never saw.
+    assert.match(roleName(rowOf('main')), /^主 Bot/)
+    assert.equal(roleName(rowOf('implementer')), '实施者')
+    assert.equal(roleName(rowOf('standards')), '规范评审')
+    assert.equal(roleName(rowOf('verifier')), '验证者')
+
+    // The panel shows a short localized duty, never the model-facing instructions.
+    assert.equal(dutyOf(rowOf('implementer')), '在隔离的 worktree 里实现每张已批准的任务单。')
+    assert.equal(dutyOf(rowOf('standards')), '按仓库规范评审候选。')
+    assert.doesNotMatch(text(rowOf('implementer')), /Matt Skills|Host|candidate commit/)
+    assert.doesNotMatch(text(rowOf('standards')), /read-only Session|blocking findings/)
+
+    // A task record binds its real Ticket, attempt and axis, in the user's language.
+    const implTaskId = collect(n => n.props?.className === 'bt-eng-mono bt-eng-task-id', rowOf('implementer'))[0]
+    assert.equal(text(implTaskId), '任务单 doc-update · #2 · 实施者')
+    const standardsTaskIds = collect(n => n.props?.className === 'bt-eng-mono bt-eng-task-id', rowOf('standards'))
+    assert.equal(text(standardsTaskIds[0]), '任务单 doc-review · #1 · 规范评审')
+    // An older record without id or attempt reads neutrally, with no undefined, and stays openable.
+    assert.equal(text(standardsTaskIds[1]), '工程任务')
+    assert.doesNotMatch(text(rowOf('standards')), /undefined/)
+    assert.ok(collect(n => n.props?.['data-session'] === 'session-old', rowOf('standards'))[0], 'the old Session keeps its replay entry')
+
+    // Roster problems are localized where they are shown, keeping the model name parameter.
+    assert.match(text(rowOf('standards')), /这个 Bot 还没有设置模型。/)
+    assert.match(text(rowOf('verifier')), /deepseek\/deepseek-flash 当前不可用。/)
+
+    // View/Hide session is a conditional button the literal scan misses.
+    const viewBtn = collect(n => n.type === 'button' && n.props?.['data-session'] === 'session-standards', rowOf('standards'))[0]
+    assert.equal(text(viewBtn), '查看会话')
+
+    // Expand and collapse a task Session in place. A single-role panel keeps the fake
+    // React's hook order stable while the feed mounts and unmounts.
+    hookStores.clear()
+    const soloState = { ...state, roles: { ...state.roles, items: [state.roles.items.find(item => item.id === 'standards')] } }
+    const soloActions = { engineeringState: async () => soloState, engineeringTaskPage: async () => ({ items: [], cursor: null }) }
+    renderFn = () => expand({ type: EngineeringSection, props: { owner: 'main-1', roster: { readOnly: false }, actions: soloActions, run: p => Promise.resolve(p).then(() => true) } }, '0')
+    rerender()
+    await settle()
+    const soloView = collect(n => n.type === 'button' && n.props?.['data-session'] === 'session-standards')[0]
+    assert.equal(text(soloView), '查看会话')
+    soloView.props.onClick()
+    await settle()
+    const openedRow = collect(n => n.type === 'div' && n.props?.['data-role'] === 'standards')[0]
+    const hideBtn = collect(n => n.type === 'button' && n.props?.['data-session'] === 'session-standards', openedRow)[0]
+    assert.equal(text(hideBtn), '收起会话')
+    assert.ok(collect(n => n.props?.className === 'bt-task-feed', openedRow)[0], 'the task Session log opens in place')
+    hideBtn.props.onClick()
+    await settle()
+    const closedRow = collect(n => n.type === 'div' && n.props?.['data-role'] === 'standards')[0]
+    assert.equal(text(collect(n => n.type === 'button' && n.props?.['data-session'] === 'session-standards', closedRow)[0]), '查看会话')
+
+    // Bot details render the same task attribution and session buttons from the Bot's own history.
+    hookStores.clear()
+    renderFn = () => expand({ type: BotTaskList, props: { bot: { id: 'bot-stand', name: 'Standards', tasks: [newTask, oldTask] }, roster: { byId: {} }, actions } }, '0')
+    rerender()
+    await settle()
+    const detailIds = collect(n => n.props?.className === 'bt-eng-mono bt-eng-task-id')
+    assert.equal(text(detailIds[0]), '任务单 doc-review · #1 · 规范评审')
+    assert.equal(text(detailIds[1]), '工程任务')
+    const detailView = collect(n => n.type === 'button' && n.props?.['data-session'] === 'session-standards')[0]
+    assert.equal(text(detailView), '查看会话')
+    detailView.props.onClick()
+    await settle()
+    assert.equal(text(collect(n => n.type === 'button' && n.props?.['data-session'] === 'session-standards')[0]), '收起会话')
+    assert.ok(collect(n => n.props?.className === 'bt-task-feed')[0], 'Bot details open the task Session log')
+  } finally {
+    off()
+  }
+})
+
+test('engineering state recovers an old nameless review task from the Ticket that recorded its Session', async t => {
+  const { root, home, rt, call } = bootHost(t)
+  await rt.bootstrap()
+  const repo = makeGitRepo(root, 'replay')
+  await call('engineering-project-register', { repo })
+  const mainId = rt.state.mainBotIds[0]
+  const before = await call('engineering-state', { owner: mainId })
+  const standards = before.value.roles.items.find(item => item.id === 'standards')
+  // A review task recorded before attribution was bound kept only its Session.
+  rt.state.bots[standards.botId].tasks = [{ sessionId: 'session-standards', kind: 'task', role: 'review', status: 'completed', title: 'replay-ticket standards Reviewer' }]
+  await rt.save()
+  const ticketDir = join(home, 'engineering', 'replay-ticket')
+  mkdirSync(ticketDir, { recursive: true })
+  writeFileSync(join(ticketDir, 'state.json'), JSON.stringify({
+    id: 'replay-ticket', owner: mainId, project: { repo }, base: { repo, commit: 'base' }, spec: 'Spec', body: 'Ticket',
+    attempts: [{ number: 3, runId: 'r3', status: 'delivered', stage: 'delivered',
+      sessions: { implementer: 'session-impl', standards: 'session-standards', spec: 'session-spec' },
+      reviews: { standards: { verdict: 'pass', findings: [] }, spec: { verdict: 'pass', findings: [] } } }],
+  }))
+  const after = await call('engineering-state', { owner: mainId })
+  const row = after.value.roles.items.find(item => item.id === 'standards')
+  const [task] = row.tasks
+  assert.equal(task.sessionId, 'session-standards', 'the replay entry is kept')
+  assert.equal(task.id, 'replay-ticket')
+  assert.equal(task.attempt, 3)
+  assert.equal(task.role, 'standards')
+  assert.equal(task.kind, 'ticket')
+})

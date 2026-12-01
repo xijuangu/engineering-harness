@@ -390,7 +390,7 @@ export function install(rt) {
         if (ticket?.owner !== owner || ticket.project?.repo !== repo) continue
         const attempt = ticket.attempts.at(-1)
         if (!attempt) continue
-        tickets.push({ id, attempt: attempt.number, status: attempt.status, stage: attempt.stage,
+        tickets.push({ id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, batch: ticket.batch,
           adopt: attempt.adopt !== undefined, bots: attempt.bots ?? {}, sessions: attempt.sessions ?? {}, reviews: attempt.reviews ?? {} })
       } catch (error) {
         rt.warn('engineering: could not read %s for the role state: %s', id, error)
@@ -405,6 +405,24 @@ export function install(rt) {
     const bot = rt.botOf(owner)
     const work = roleWork(tickets, batches)
     const view = rosterView(rt, { owner, project, roster })
+    // An older task record may lack its id, attempt or axis. When the Session is one a
+    // Ticket or batch recorded, recover that attribution so the history still reads true.
+    const bySession = new Map()
+    for (const ticket of tickets) {
+      for (const [role, sessionId] of Object.entries(ticket.sessions ?? {})) {
+        if (typeof sessionId === 'string') bySession.set(sessionId, { kind: ticket.batch === undefined ? 'ticket' : 'batch', id: ticket.id, attempt: ticket.attempt, role })
+      }
+    }
+    for (const batch of batches) {
+      for (const [role, sessionId] of Object.entries(batch.sessions ?? {})) {
+        if (typeof sessionId === 'string') bySession.set(sessionId, { kind: 'batch', id: batch.id, role })
+      }
+    }
+    const resolve = task => {
+      if (task.id != null) return task
+      const known = bySession.get(task.sessionId)
+      return known === undefined ? task : { ...task, ...known }
+    }
     return {
       repo: project.repo,
       name: project.name,
@@ -413,7 +431,8 @@ export function install(rt) {
       items: view.items.map(item => {
         const id = item.role === 'chief' ? 'main' : item.role
         const items = work[id] ?? []
-        return { id, ...item, state: items.length > 0 ? 'working' : 'ready', work: items }
+        return { id, ...item, state: items.length > 0 ? 'working' : 'ready', work: items,
+          ...(item.tasks === undefined ? {} : { tasks: item.tasks.map(resolve) }) }
       }),
     }
   }
@@ -744,6 +763,7 @@ export function install(rt) {
           onSkill: saveSkill,
           onConfig: (role, config) => recordConfig(role, config),
           botFor: role => requireBot(role, role === 'standards' ? 'Standards' : 'Spec'),
+          taskFor: role => taskOf(role),
           onAxis: (role, text) => settleReviewWork(attempt, reviewWorks, role, text),
           store: async (role, text) => {
             await evidence(`${role}.md`, `${text}\n`)

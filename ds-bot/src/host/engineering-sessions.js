@@ -213,7 +213,7 @@ export function reviewResult(text) {
   return { verdict, findings }
 }
 
-export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, verification = '', scope, record, store, onSkill, onAxis, onConfig, botFor }) {
+export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, verification = '', scope, record, store, onSkill, onAxis, onConfig, botFor, taskFor }) {
   const standardsSection = base.standards
     ? `Pinned repository standards\n${base.standards}\n\n${SMELL_BASELINE}`
     : `No repository standards file was found in this commit; apply the code-smell baseline below (judgement calls only; skip anything tooling enforces).\n\n${SMELL_BASELINE}`
@@ -234,6 +234,7 @@ export async function reviewPair(runSession, { title, cwd, route, signal, base, 
     try {
       const result = await runSession({ title: `${title} ${role} Reviewer`, cwd, route, role: 'review', skill: 'code-review',
         ...(botFor === undefined ? {} : { bot: botFor(role) }),
+        ...(taskFor === undefined ? {} : { task: taskFor(role) }),
         ...(onConfig === undefined ? {} : { onConfig: config => onConfig(role, config) }),
         record: id => record(role, id), signal, onSkill: report,
         prompt: [

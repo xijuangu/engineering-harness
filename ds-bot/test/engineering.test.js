@@ -1418,3 +1418,98 @@ test('reviewPair includes baseline code smells even without repo standards and p
   assert.match(specCall.prompt, /Approved Spec/)
   assert.match(specCall.prompt, /\$ npm test/)
 })
+
+// A review axis runs as a real Bot task Session, so the Bot's own history must bind the
+// work it really did: the Ticket or batch, the attempt, the axis, and the same Session
+// the attempt recorded. A nameless 'review' task with no id or attempt is the bug.
+function reviewRunner() {
+  const listeners = new Map()
+  let created = 0
+  const taskOwners = new Map()
+  const ctx = {
+    on(event, fn) { listeners.set(event, fn); return () => listeners.delete(event) },
+    get(name) {
+      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'read-only' }) }
+      if (name === 'approval') return { overrideOf: () => 'never', config: { policy: 'ask' } }
+    },
+    tools: { get(name) { return ['read', 'glob', 'grep', 'skill'].includes(name) ? { name } : undefined }, guard() {} },
+    sessionController: {
+      async create({ sessionId }) { return { sessionId } },
+      async prompt({ sessionId }) {
+        listeners.get('session/event')?.({ id: sessionId }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+      },
+      async wait() {
+        return { reason: 'idle', output: { records: [{ event: { data: { message: { content: [{ type: 'text', text: '{"verdict":"pass","findings":[]}' }] } } } }] } }
+      },
+    },
+    sessions: { async flush() {} },
+    sessionTitle: { async rename() {} },
+    workspaceRegistry: { async archiveSession() {} },
+  }
+  const rt = {
+    ctx,
+    createSession: async () => `session-review-${++created}`,
+    selectSessionModel: async () => {},
+    resolveAgent: async sessionId => ({
+      session: { id: sessionId, header: { cwd: '/worktree' }, append() {} },
+      ctx: { tools: { restrict() { return () => {} }, guard() { return () => {} }, register() { return () => {} } } },
+    }),
+    desiredModel: async () => 'p/m',
+    desiredEffort: async () => undefined,
+    taskOwners,
+    taskOf: id => taskOwners.get(id),
+    save: async () => {},
+    warn: () => {},
+  }
+  return { runSession: sessionRunner(rt), taskOwners }
+}
+
+test('reviewPair binds each axis Bot task to the real Ticket attempt and the recorded Session', async () => {
+  const { runSession, taskOwners } = reviewRunner()
+  const bots = {
+    standards: { id: 'bot-standards', name: 'Standards', role: 'Standards', tasks: [] },
+    spec: { id: 'bot-spec', name: 'Spec', role: 'Spec', tasks: [] },
+  }
+  const recorded = {}
+  await reviewPair(runSession, {
+    title: 'doc-ticket', cwd: '/worktree', route: { provider: 'p', model: 'm' }, signal: new AbortController().signal,
+    base: { commit: 'base123', standards: '' }, commit: 'cand456', diff: 'diff', verification: '$ npm test\nok',
+    scope: 'Approved Spec', record: (role, id) => { recorded[role] = id }, store: async () => {},
+    botFor: role => bots[role],
+    taskFor: role => ({ kind: 'ticket', id: 'doc-ticket', attempt: 2, role }),
+  })
+  for (const role of ['standards', 'spec']) {
+    const [task] = bots[role].tasks
+    assert.equal(task.kind, 'ticket')
+    assert.equal(task.id, 'doc-ticket')
+    assert.equal(task.attempt, 2)
+    assert.equal(task.role, role)
+    assert.equal(task.sessionId, recorded[role], 'the Bot history Session is the one the attempt recorded')
+    assert.equal(taskOwners.get(task.sessionId).task, task)
+  }
+  assert.notEqual(recorded.standards, recorded.spec, 'each axis keeps its own read-only Session')
+})
+
+test('reviewPair binds a batch final review to the batch and axis without inventing an attempt number', async () => {
+  const { runSession } = reviewRunner()
+  const bots = {
+    standards: { id: 'bot-standards', name: 'Standards', role: 'Standards', tasks: [] },
+    spec: { id: 'bot-spec', name: 'Spec', role: 'Spec', tasks: [] },
+  }
+  const recorded = {}
+  await reviewPair(runSession, {
+    title: 'spec-batch', cwd: '/worktree', route: { provider: 'p', model: 'm' }, signal: new AbortController().signal,
+    base: { commit: 'base123', standards: '' }, commit: 'integrated456', diff: 'diff', verification: '$ npm test\nok',
+    scope: 'Approved Spec', record: (role, id) => { recorded[role] = id }, store: async () => {},
+    botFor: role => bots[role],
+    taskFor: role => ({ kind: 'batch', id: 'spec-batch', role }),
+  })
+  for (const role of ['standards', 'spec']) {
+    const [task] = bots[role].tasks
+    assert.equal(task.kind, 'batch')
+    assert.equal(task.id, 'spec-batch')
+    assert.equal(task.role, role)
+    assert.equal(task.attempt, undefined, 'a batch round has no trustworthy attempt number')
+    assert.equal(task.sessionId, recorded[role])
+  }
+})

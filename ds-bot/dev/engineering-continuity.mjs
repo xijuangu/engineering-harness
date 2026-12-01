@@ -263,6 +263,21 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   ])
   for (const load of delivered.ticket.skills) assert.equal(load.session, format.sessions[load.role])
   assert.equal(git(repo, 'rev-parse', format.branch), format.candidate)
+  // Each review axis is a real Bot task: its history binds this Ticket attempt and the
+  // very Session the attempt recorded, and the reviewers loaded the real candidate SHA.
+  const formatRoster = await saved()
+  for (const role of ['standards', 'spec']) {
+    const botId = format.bots?.[role]
+    assert.ok(botId, `the formatter records its ${role} Bot`)
+    const task = (formatRoster.bots[botId].tasks ?? []).find(entry => entry.sessionId === format.sessions[role])
+    assert.ok(task, `${role} Bot history keeps the review Session`)
+    assert.equal(task.kind, 'ticket')
+    assert.equal(task.id, continuity.format)
+    assert.equal(task.attempt, format.number)
+    assert.equal(task.role, role)
+  }
+  const formatReviewCalls = (await modelCalls()).filter(call => /Engineering (standards|spec) Reviewer\./.test(call.last ?? ''))
+  assert.ok(formatReviewCalls.some(call => call.last.includes(`Candidate ${format.candidate}`)), 'the review Sessions loaded the real candidate SHA')
   console.log('PASS continuity kept decisions and accepted a background Ticket receipt across Checkpoint and Handoff')
 
   await turn(commands.batch, 'Continuity receipt ')
@@ -349,6 +364,21 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   assert.equal(batch.integration.failed, 0)
   const integrationTests = await readFile(join(batch.review.evidence, 'integrated-verification.md'), 'utf8')
   assert.match(integrationTests, /^(?:#|ℹ) pass 7$/m)
+  // The batch final review binds the batch and axis in each Bot's history, with the
+  // Session the batch recorded; a batch round carries no invented attempt number.
+  const batchRoster = await saved()
+  for (const role of ['standards', 'spec']) {
+    const botId = batch.bots?.[role]
+    assert.ok(botId, `the batch records its ${role} Bot`)
+    const task = (batchRoster.bots[botId].tasks ?? []).find(entry => entry.sessionId === batch.review.sessions[role])
+    assert.ok(task, `batch ${role} Bot history keeps the review Session`)
+    assert.equal(task.kind, 'batch')
+    assert.equal(task.id, continuity.batch)
+    assert.equal(task.role, role)
+    assert.equal(task.attempt, undefined)
+  }
+  const batchReviewCalls = (await modelCalls()).filter(call => /Engineering (standards|spec) Reviewer\./.test(call.last ?? ''))
+  assert.ok(batchReviewCalls.some(call => call.last.includes(`Candidate ${batch.review.commit}`)), 'the batch review Sessions loaded the real integrated SHA')
   console.log('PASS continuity reopened exact history, recovered the right attempt, and verified the new integrated SHA')
 
   return {
