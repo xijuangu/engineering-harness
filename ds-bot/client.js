@@ -36960,7 +36960,7 @@ var BOT_MODELS_CSS = `
 
 // src/client/task-feed.js
 var import_react51 = require("react");
-var TASK_ROLE_LABEL = { implementer: "Implementer", standards: "Standards", spec: "Spec", verifier: "Verifier", merger: "Merger" };
+var TASK_ROLE_LABEL = { implementer: "Implementer", standards: "Standards", spec: "Spec", verifier: "Verifier", merger: "Merger", researcher: "Researcher", prototyper: "Prototyper", debugger: "Debugger", architect: "Architect" };
 function taskTitle(task) {
   const parts = [];
   if (task.id != null) parts.push(`${task.kind === "batch" ? t("Batch") : t("Ticket")} ${task.id}`);
@@ -37157,7 +37157,10 @@ var ROLE_COPY = {
   architect: { label: "Architect", duty: "Proposes evidence-based structural improvements." }
 };
 function rolePlain(item) {
-  return ROLE_COPY[item.id]?.label ?? item.label ?? item.name;
+  if (item.id === "main") return "Main Bot";
+  const builtin = ROLE_COPY[item.id];
+  if (builtin === void 0) return item.label ?? item.name;
+  return item.label && item.label !== builtin.label ? item.label : builtin.label;
 }
 function roleLabel(item) {
   return t(rolePlain(item));

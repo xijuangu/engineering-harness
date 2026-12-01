@@ -716,23 +716,35 @@ test('engineering state recovers an old nameless review task from the Ticket tha
   const mainId = rt.state.mainBotIds[0]
   const before = await call('engineering-state', { owner: mainId })
   const standards = before.value.roles.items.find(item => item.id === 'standards')
-  // A review task recorded before attribution was bound kept only its Session.
-  rt.state.bots[standards.botId].tasks = [{ sessionId: 'session-standards', kind: 'task', role: 'review', status: 'completed', title: 'replay-ticket standards Reviewer' }]
+  // Review tasks recorded before attribution was bound kept only their Session, across
+  // an earlier rework attempt and the delivered one.
+  rt.state.bots[standards.botId].tasks = [
+    { sessionId: 'session-standards-old', kind: 'task', role: 'review', status: 'completed', title: 'replay-ticket standards Reviewer' },
+    { sessionId: 'session-standards', kind: 'task', role: 'review', status: 'completed', title: 'replay-ticket standards Reviewer' },
+  ]
   await rt.save()
   const ticketDir = join(home, 'engineering', 'replay-ticket')
   mkdirSync(ticketDir, { recursive: true })
   writeFileSync(join(ticketDir, 'state.json'), JSON.stringify({
     id: 'replay-ticket', owner: mainId, project: { repo }, base: { repo, commit: 'base' }, spec: 'Spec', body: 'Ticket',
-    attempts: [{ number: 3, runId: 'r3', status: 'delivered', stage: 'delivered',
-      sessions: { implementer: 'session-impl', standards: 'session-standards', spec: 'session-spec' },
-      reviews: { standards: { verdict: 'pass', findings: [] }, spec: { verdict: 'pass', findings: [] } } }],
+    attempts: [
+      { number: 2, runId: 'r2', status: 'rework', stage: 'review',
+        sessions: { implementer: 'session-impl-old', standards: 'session-standards-old', spec: 'session-spec-old' },
+        reviews: { standards: { verdict: 'rework', findings: ['fix it'] }, spec: { verdict: 'pass', findings: [] } } },
+      { number: 3, runId: 'r3', status: 'delivered', stage: 'delivered',
+        sessions: { implementer: 'session-impl', standards: 'session-standards', spec: 'session-spec' },
+        reviews: { standards: { verdict: 'pass', findings: [] }, spec: { verdict: 'pass', findings: [] } } },
+    ],
   }))
   const after = await call('engineering-state', { owner: mainId })
   const row = after.value.roles.items.find(item => item.id === 'standards')
-  const [task] = row.tasks
-  assert.equal(task.sessionId, 'session-standards', 'the replay entry is kept')
-  assert.equal(task.id, 'replay-ticket')
-  assert.equal(task.attempt, 3)
-  assert.equal(task.role, 'standards')
-  assert.equal(task.kind, 'ticket')
+  const [earlier, latest] = row.tasks
+  assert.equal(earlier.sessionId, 'session-standards-old', 'the replay entry is kept')
+  assert.equal(earlier.id, 'replay-ticket')
+  assert.equal(earlier.attempt, 2, 'an earlier attempt recovers its own number')
+  assert.equal(earlier.role, 'standards')
+  assert.equal(latest.sessionId, 'session-standards')
+  assert.equal(latest.attempt, 3)
+  assert.equal(latest.role, 'standards')
+  assert.equal(latest.kind, 'ticket')
 })

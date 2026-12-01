@@ -391,7 +391,8 @@ export function install(rt) {
         const attempt = ticket.attempts.at(-1)
         if (!attempt) continue
         tickets.push({ id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, batch: ticket.batch,
-          adopt: attempt.adopt !== undefined, bots: attempt.bots ?? {}, sessions: attempt.sessions ?? {}, reviews: attempt.reviews ?? {} })
+          adopt: attempt.adopt !== undefined, bots: attempt.bots ?? {}, sessions: attempt.sessions ?? {}, reviews: attempt.reviews ?? {},
+          sessionHistory: ticket.attempts.flatMap(entry => Object.entries(entry.sessions ?? {}).map(([role, sessionId]) => ({ attempt: entry.number, role, sessionId }))) })
       } catch (error) {
         rt.warn('engineering: could not read %s for the role state: %s', id, error)
       }
@@ -409,8 +410,8 @@ export function install(rt) {
     // Ticket or batch recorded, recover that attribution so the history still reads true.
     const bySession = new Map()
     for (const ticket of tickets) {
-      for (const [role, sessionId] of Object.entries(ticket.sessions ?? {})) {
-        if (typeof sessionId === 'string') bySession.set(sessionId, { kind: ticket.batch === undefined ? 'ticket' : 'batch', id: ticket.id, attempt: ticket.attempt, role })
+      for (const { attempt, role, sessionId } of ticket.sessionHistory ?? []) {
+        if (typeof sessionId === 'string') bySession.set(sessionId, { kind: ticket.batch === undefined ? 'ticket' : 'batch', id: ticket.id, attempt, role })
       }
     }
     for (const batch of batches) {

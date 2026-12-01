@@ -408,7 +408,12 @@ export function install(rt) {
     const sessions = [...new Set([...own, ...(rt.groupSessionsOf?.(botId) ?? []), ...(rt.taskSessionsOf?.(botId) ?? [])])]
     const place = sessionId => {
       const task = rt.taskOf?.(sessionId)?.task
-      if (task !== undefined) return `on ${task.kind === 'batch' ? 'batch' : 'Ticket'} ${task.id} #${task.attempt} as ${task.role}`
+      if (task !== undefined) {
+        const where = task.id != null ? `${task.kind === 'batch' ? 'batch' : 'Ticket'} ${task.id}` : 'an engineering task'
+        const numbered = task.attempt != null ? `${where} #${task.attempt}` : where
+        const axis = task.role && task.role !== 'review' ? ` as ${task.role}` : ''
+        return `on ${numbered}${axis}`
+      }
       const room = rt.roomOf(rt.groupOwners.get(sessionId)?.roomId)
       if (room) return `in group "${room.name}"`
       // The same words the message_bot note uses for a background part.

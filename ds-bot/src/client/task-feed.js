@@ -5,7 +5,7 @@ import { t } from './i18n.js'
 // The work a task Session really did, in the user's language. A settled record keeps
 // its id, attempt and axis; an older record may lack them, so each part is shown only
 // when it is known and the Session stays readable regardless.
-const TASK_ROLE_LABEL = { implementer: 'Implementer', standards: 'Standards', spec: 'Spec', verifier: 'Verifier', merger: 'Merger' }
+const TASK_ROLE_LABEL = { implementer: 'Implementer', standards: 'Standards', spec: 'Spec', verifier: 'Verifier', merger: 'Merger', researcher: 'Researcher', prototyper: 'Prototyper', debugger: 'Debugger', architect: 'Architect' }
 export function taskTitle(task) {
   const parts = []
   if (task.id != null) parts.push(`${task.kind === 'batch' ? t('Batch') : t('Ticket')} ${task.id}`)

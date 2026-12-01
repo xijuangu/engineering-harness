@@ -104,7 +104,11 @@ const ROLE_COPY = {
   architect: { label: 'Architect', duty: 'Proposes evidence-based structural improvements.' },
 }
 function rolePlain(item) {
-  return ROLE_COPY[item.id]?.label ?? item.label ?? item.name
+  if (item.id === 'main') return 'Main Bot'
+  const builtin = ROLE_COPY[item.id]
+  if (builtin === undefined) return item.label ?? item.name
+  // A role label the user changed is their own text; only the built-in default is localized.
+  return item.label && item.label !== builtin.label ? item.label : builtin.label
 }
 function roleLabel(item) {
   return t(rolePlain(item))
