@@ -1,3 +1,4 @@
+# Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 appId: io.github.fei2411.dsbot
 productName: DS Bot
 copyright: Copyright 2026 Fei2411 and the DS Bot contributors
@@ -16,7 +17,7 @@ asarUnpack:
   - node_modules/pnpm/**
   - node_modules/@deepseek-ai/libreoffice-kit/**
   # The payload Node cannot read office.js through the asar.
-  - node_modules/ds-bot/office.js
+  - node_modules/engineering-harness-ds-bot/office.js
   # Automatic unpacking misses versioned Linux libraries such as libvips-cpp.so.8.18.7.
   - node_modules/@img/sharp*/**
   # The signed "DSH Computer Use" helper and the Cua Driver binaries are programs;
@@ -107,10 +108,8 @@ linux:
 # Let apt replace the legacy deb instead of leaving two installed applications.
 deb:
   fpm: ['--replaces', 'deepseek-bot', '--conflicts', 'deepseek-bot'] # legacy package
-# Where the installed app looks for updates (app-update.yml in the package). The build writes
-# latest.yml beside the installer; the release workflow attaches both to the GitHub release,
-# so the build itself never publishes (--publish never).
+# A placeholder for installer metadata tests. Preview builds check only a feed
+# explicitly set by DS_BOT_UPDATE_URL.
 publish:
-  provider: github
-  owner: Fei2411
-  repo: DS-Bot
+  provider: generic
+  url: https://updates.example.invalid/

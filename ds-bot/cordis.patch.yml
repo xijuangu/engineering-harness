@@ -1,12 +1,13 @@
+# Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 # Mounts the Bot team host plugin; the browser half is discovered through the
 # package's dsh.client manifest and ./client export.
 - insert:
     - id: bot
-      name: ds-bot
+      name: engineering-harness-ds-bot
     # Web search with the current conversation route's own key, else a keyless
     # results-page fallback (see README "Web search").
     - id: web-search-auto
-      name: ds-bot/web-search
+      name: engineering-harness-ds-bot/web-search
 
 # A config override replaces the whole entry config, so fetchProvider is
 # restated. A profile patch that names another searchProvider (deepseek-search-api,

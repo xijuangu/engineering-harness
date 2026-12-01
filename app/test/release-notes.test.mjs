@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -128,28 +129,27 @@ test('the script stops when a package is missing, so the release is not marked L
   assert.match(run.stderr, /has no DS-Bot-0\.2\.3-win-x64\.exe$/mu)
 })
 
-// A releases/latest link must never reach a release whose files are still being attached.
-test('the release becomes Latest last, after every job that attaches files', () => {
+test('the preview workflow builds and scans artifacts in a read-only manual run', () => {
   const workflow = YAML.parse(read('../../.github/workflows/release.yml'))
-  const runs = job => (job.steps ?? []).map(step => step.run ?? '').join('\n')
-  const latest = Object.entries(workflow.jobs).filter(([, job]) => /gh release edit "\$TAG" --latest/u.test(runs(job)))
-  assert.equal(latest.length, 1)
-  const [name, job] = latest[0]
-  const before = (jobName, seen = new Set()) => {
-    for (const need of [workflow.jobs[jobName].needs ?? []].flat()) if (!seen.has(need)) before(need, seen.add(need))
-    return seen
-  }
-  const uploaders = Object.keys(workflow.jobs).filter(other => other !== name && /gh release upload/u.test(runs(workflow.jobs[other])))
-  assert.ok(uploaders.length >= 4)
-  for (const uploader of uploaders) assert.ok(before(name).has(uploader), `${name} must come after ${uploader}`)
-  assert.match(job.steps.at(-1).run, /^gh release edit "\$TAG" --latest$/u)
-  assert.match(runs(job), /node scripts\/release-notes\.mjs /u)
+  assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch'])
+  assert.deepEqual(workflow.permissions, { contents: 'read' })
+  const steps = Object.values(workflow.jobs).flatMap(job => {
+    assert.equal(job.permissions, undefined)
+    return job.steps
+  })
+  const pack = steps.findIndex(step => step.run?.includes('node scripts/pack-preview.mjs '))
+  const scan = steps.findIndex(step => step.run?.includes('node scripts/scan.mjs '))
+  const upload = steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'))
+  assert.ok(pack >= 0 && scan > pack && upload > scan)
+  assert.doesNotMatch(steps.map(step => step.run ?? '').join('\n'), /npm publish|gh release|docker push/u)
 })
 
-test('both READMEs link the latest release and do not hard-code release version numbers', () => {
+test('both READMEs describe the exact preview and link its installation instructions', () => {
+  const pkg = JSON.parse(read('../../ds-bot/package.json'))
   for (const file of ['../../README.md', '../../README.zh.md']) {
     const text = read(file)
-    assert.match(text, /\(https:\/\/github\.com\/Fei2411\/DS-Bot\/releases\/latest\)/u, file)
-    assert.doesNotMatch(text, /ds-bot-\d+\.\d+\.\d+\.tgz|DS-Bot#v\d/u, file)
+    assert.ok(text.includes(`${pkg.name}@${pkg.version}`), file)
+    assert.ok(text.includes('(ds-bot/README.md#install)'), file)
+    assert.doesNotMatch(text, /github\.com\/Fei2411\/DS-Bot\/releases\//u, file)
   }
 })

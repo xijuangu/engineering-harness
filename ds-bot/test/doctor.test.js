@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -143,7 +144,7 @@ test('the command runs when npm links the bin with a symlink', { skip: process.p
     // A linked call with no argument prints the usage instead of exiting 0 in silence.
     const usage = spawnSync(process.execPath, [link], { encoding: 'utf8' })
     assert.equal(usage.status, 2)
-    assert.match(usage.stderr, /usage: npx ds-bot doctor/)
+    assert.match(usage.stderr, /usage: npx engineering-harness-ds-bot doctor/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
     rmSync(home, { recursive: true, force: true })

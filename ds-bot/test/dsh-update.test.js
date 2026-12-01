@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
@@ -50,10 +51,6 @@ function fakeChild(code) {
 }
 
 const registryLatest = dsBot => ({ [`https://registry.npmjs.org/${PKG.name}/latest`]: { version: PKG.version, dsBot } })
-const githubLatest = (tag, manifest) => ({
-  'https://api.github.com/repos/Fei2411/DS-Bot/releases/latest': { tag_name: tag },
-  [`https://raw.githubusercontent.com/Fei2411/DS-Bot/${tag}/ds-bot/package.json`]: manifest,
-})
 
 test('the newest released bot declares the verified DSH, offered to an older npm install', async () => {
   const { rt, spawns } = start({ source: `${PKG.name}@^${PKG.version}`, answers: registryLatest({ verifiedDsh: '9.9.9' }) })
@@ -97,15 +94,13 @@ test('a minBot newer than the running bot gates the DSH update until the bot goe
   assert.throws(() => rt.dshUpdateStart(), /No DSH update/)
 })
 
-test('a git or local install asks the public repo\'s latest release for its declaration', async () => {
-  for (const source of ['github:Fei2411/DS-Bot#v0.1.0&path:/ds-bot', 'link:/work/ds-bot', undefined]) {
-    const { rt, fetched } = start({ source, answers: githubLatest('v9.0.0', { dsBot: { verifiedDsh: '8.8.8' } }) })
+test('a git, linked or tarball preview without a release repository offers no DSH update', async () => {
+  for (const source of ['github:example/engineering-harness#main&path:/ds-bot', 'link:/work/ds-bot', 'file:/preview.tgz', undefined]) {
+    const { rt, fetched } = start({ source })
     const view = await rt.dshUpdateCheck()
-    assert.equal(view.verified, '8.8.8')
-    assert.deepEqual(fetched, [
-      'https://api.github.com/repos/Fei2411/DS-Bot/releases/latest',
-      'https://raw.githubusercontent.com/Fei2411/DS-Bot/v9.0.0/ds-bot/package.json',
-    ])
+    assert.equal(view.verified, null)
+    assert.equal(view.available, false)
+    assert.deepEqual(fetched, [])
   }
 })
 

@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // DS Bot: a team of long-lived Bots on top of ordinary dsh root Sessions.
 // Every Bot is one root Session; the roster, rooms, and the bot-to-bot exchange log live
 // in one JSON file under DSH_HOME so they survive restarts without new Session event types.

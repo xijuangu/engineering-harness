@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -85,7 +86,7 @@ test('a registry install finds the newest version on the next registry and insta
   assert.equal(view.latest, '9.0.0')
   assert.equal(view.current, PKG.version)
   assert.equal(view.source, 'registry')
-  assert.equal(view.notesUrl, 'https://github.com/Fei2411/DS-Bot/releases')
+  assert.equal(view.notesUrl, null)
   assert.equal(rt.updateStart().phase, 'installing')
   await flush()
   assert.deepEqual(installs, [[`${PKG.name}@9.0.0`, { registry: 'https://registry.npmmirror.com/' }]])
@@ -165,17 +166,11 @@ test('in the desktop app, which updates as a whole, it never asks the network an
   assert.throws(() => rt.updateStart(), /No DS Bot update/)
 })
 
-test('the star count comes from the repository, is kept for an hour, and survives a failed answer', async () => {
-  const repo = 'https://api.github.com/repos/Fei2411/DS-Bot'
-  const answers = { [repo]: new Error('offline') }
-  const { rt, fetched } = start({ source: `${PKG.name}@^${PKG.version}`, answers })
-  assert.equal(rt.updateView().repoUrl, 'https://github.com/Fei2411/DS-Bot')
+test('a preview without a release repository shows no repository link or star count', async () => {
+  const { rt, fetched } = start({ source: `${PKG.name}@^${PKG.version}` })
+  assert.equal(rt.updateView().repoUrl, null)
   assert.equal(await rt.repoStars(), null)
-  answers[repo] = { stargazers_count: 42 }
-  assert.equal(await rt.repoStars(), 42)
-  answers[repo] = new Error('offline')
-  assert.equal(await rt.repoStars(), 42)
-  assert.deepEqual(fetched, [repo, repo])
+  assert.deepEqual(fetched, [])
 })
 
 test('without a source from the plugin manager, the profile\'s own dependency entry decides', async () => {

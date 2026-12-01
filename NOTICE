@@ -265,3 +265,12 @@ GitHub Copilot (GitHub), Kimi (Moonshot AI), MiniMax (MiniMax), Mistral AI (Mist
 OpenAI (OpenAI). DS Bot is not affiliated with or endorsed by these owners.
 Vector marks from Simple Icons (https://simpleicons.org), CC0-1.0.
 Devin, OpenAI and Antigravity marks from the vendors' application icons.
+
+==============================================================================
+Engineering Harness preview
+==============================================================================
+
+This distribution modifies DS Bot to add ticket-based engineering workflows.
+See FORK_CHANGES.md for the upstream revision and an overview of the changes.
+The npm package includes this NOTICE and THIRD_PARTY_LICENSES.txt, which carries
+license texts for the dependencies embedded in its generated JavaScript.

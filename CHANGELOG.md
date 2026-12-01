@@ -1,8 +1,19 @@
+<!-- Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md. -->
 # Changelog
 
-All notable changes to DS Bot are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor version can contain breaking changes.
+Engineering Harness releases appear before the inherited DS Bot history. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor version can contain breaking changes.
 
 ## [Unreleased]
+
+## [0.1.0-preview.1]
+
+- Chief guides a project from requirements and approval through ticketed implementation, verification, review and authorized merge.
+- Each registered project has nine configurable specialist Bots. Their task sessions support inspection in the main pane and stopping active work.
+- Ticket recovery and external candidate adoption preserve the audit trail. Final reviews and verification are tied to the candidate SHA.
+- This preview ships a source archive and the `engineering-harness-ds-bot` plugin tarball for DSH 0.2.2-rc.1.
+- Updated the plugin's `undici`, `ws` and `cross-spawn` dependencies to address items found in the production dependency audit.
+
+## Inherited DS Bot releases
 
 ## [0.3.8] - 2026-11-16
 

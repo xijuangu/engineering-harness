@@ -1,3 +1,4 @@
+# Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 name: Test
 
 on:
@@ -8,10 +9,7 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request replaces its running checks. A run on main or dev finishes, and
-# of the pushes that wait for it only the newest runs next: a cancelled run never saves the
-# download caches that every pull request restores from dev, and running one at a time keeps the
-# Docker image of an earlier commit from being pushed after a later one.
+# A newer revision cancels the preceding checks for a pull request.
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -475,9 +473,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [test, scan]
-    permissions:
-      contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -490,27 +485,6 @@ jobs:
       - run: node docker/test.mjs ds-bot:test
       - run: docker build -f docker/Dockerfile.dev -t ds-bot:dev-test .
       - run: node docker/test-dev.mjs ds-bot:dev-test ds-bot:test
-      - name: Publish the tested image
-        if: github.event_name == 'push' && github.repository == 'Fei2411/DS-Bot'
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GHCR_ACTOR: ${{ github.actor }}
-          GHCR_REPOSITORY: ${{ github.repository }}
-          GHCR_BRANCH: ${{ github.ref_name }}
-          GHCR_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          image="ghcr.io/${GHCR_REPOSITORY,,}"
-          case "$GHCR_BRANCH" in
-            main) tag=latest ;;
-            dev) tag=dev ;;
-            *) exit 0 ;;
-          esac
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
-          docker tag ds-bot:test "$image:sha-$GHCR_SHA"
-          docker tag ds-bot:test "$image:$tag"
-          docker push "$image:sha-$GHCR_SHA"
-          docker push "$image:$tag"
 
   # The one check that branch rules require. A job whose needs failed is skipped,
   # and GitHub counts a skipped required check as passed, so this job always runs

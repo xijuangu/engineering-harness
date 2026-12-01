@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // Dev supervisor for the Docker deployment.
 //
 // dsh loads a plugin's host code when it starts, so new host code needs a new
@@ -22,6 +23,7 @@ import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 
 const PLUGIN = process.env.DSBOT_PLUGIN_DIR || '/app/ds-bot'
+const PACKAGE_NAME = JSON.parse(readFileSync(join(PLUGIN, 'package.json'), 'utf8')).name
 const PROFILE = process.env.DSH_PROFILE_DIR || '/data/profiles/web'
 const DSH = process.argv.slice(2)
 const RESTART_DELAY_MS = 800
@@ -62,7 +64,7 @@ const linkProfile = () => {
   if (!existsSync(backupPath)) {
     writeFileSync(backupPath, readFileSync(manifestPath, 'utf8'))
     log('kept the release profile manifest as package.json.release')
-    const installed = join(PROFILE, 'node_modules', 'ds-bot')
+    const installed = join(PROFILE, 'node_modules', PACKAGE_NAME)
     if (existsSync(installed)) renameSync(installed, join(PROFILE, 'ds-bot.release'))
   }
   const lockPath = join(PROFILE, 'pnpm-lock.yaml')
@@ -71,13 +73,13 @@ const linkProfile = () => {
     writeFileSync(lockBackupPath, readFileSync(lockPath, 'utf8'))
   }
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  manifest.dependencies = { ...manifest.dependencies, 'ds-bot': `link:${PLUGIN}` }
+  manifest.dependencies = { ...manifest.dependencies, [PACKAGE_NAME]: `link:${PLUGIN}` }
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
 }
 
 const installProfile = async () => {
   log('linking the plugin into the mounted checkout')
-  const installed = join(PROFILE, 'node_modules', 'ds-bot')
+  const installed = join(PROFILE, 'node_modules', PACKAGE_NAME)
   mkdirSync(dirname(installed), { recursive: true })
   rmSync(installed, { recursive: true, force: true })
   symlinkSync(PLUGIN, installed, 'dir')

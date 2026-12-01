@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // Electron main process: a small start window while the app's own DSH Host boots, then one window
 // for the Bot team. The team window loads the Host's loopback address as DSH Web does: DSH's
 // sign-in sends the page's origin as the address the browser comes back to, and accepts only a
@@ -1145,7 +1146,8 @@ async function runMove(to, workspace) {
 function startUpdates() {
   const feed = process.env.DS_BOT_UPDATE_URL || undefined
   const throwaway = Boolean(process.env.DS_BOT_HOME)
-  if (!app.isPackaged || (throwaway && feed === undefined)) return undefined
+  // The preview has no release feed. Source builds can still test an explicit feed.
+  if (!app.isPackaged || feed === undefined) return undefined
   if (process.platform === 'darwin') {
     return watchReleases({
       current: app.getVersion(), arch: process.arch, feed, ask: throwaway ? undefined : (version) => downloadPrompt.prompt(version), open: url => electronShell.openExternal(url),

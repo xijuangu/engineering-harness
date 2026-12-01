@@ -1,7 +1,8 @@
 {
-  "name": "ds-bot",
-  "version": "0.3.8",
-  "description": "DS Bot: a team of long-lived Bots for DeepSeek Harness, with Main Bots, Bot-to-Bot messages and group chats",
+  "name": "engineering-harness-ds-bot",
+  "version": "0.1.0-preview.1",
+  "description": "Engineering Harness preview, a DS Bot fork for ticket-based engineering on DeepSeek Harness",
+  "x-fork-notice": "Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md in the source distribution.",
   "keywords": [
     "dsh-plugin",
     "deepseek-harness",
@@ -11,16 +12,10 @@
     "multi-agent",
     "agents"
   ],
-  "homepage": "https://github.com/Fei2411/DS-Bot#readme",
-  "bugs": {
-    "url": "https://github.com/Fei2411/DS-Bot/issues"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/Fei2411/DS-Bot.git",
-    "directory": "ds-bot"
-  },
   "license": "Apache-2.0",
+  "publishConfig": {
+    "tag": "next"
+  },
   "type": "module",
   "main": "plugin.js",
   "exports": {
@@ -42,7 +37,9 @@
     "web-search.js",
     "cordis.patch.yml",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES.txt"
   ],
   "scripts": {
     "build": "node scripts/build-client.mjs && node scripts/build-link.mjs",
@@ -52,14 +49,14 @@
     "check": "sh dev/check.sh"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "*",
-    "@deepseek-ai/dsh-llm": "*",
-    "@deepseek-ai/dsh-sandbox-policy": "*",
-    "@deepseek-ai/dsh-scope": "*",
-    "@deepseek-ai/dsh-tools": "*",
-    "@deepseek-ai/dsh-typert-protocol": "*",
-    "@deepseek-ai/dsh-user-approval": "*",
-    "@deepseek-ai/dsh-web": "*"
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-sandbox-policy": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-scope": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-user-approval": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-web": "0.2.2-rc.1"
   },
   "dsh": {
     "client": {
@@ -84,10 +81,10 @@
     "playwright-core": "1.64.1",
     "pngjs": "7.0.0",
     "semver": "^7.8.6",
-    "undici": "8.11.2",
-    "ws": "8.18.3"
+    "undici": "8.12.2",
+    "ws": "8.21.3"
   },
   "bin": {
-    "ds-bot": "./bin/ds-bot-doctor.mjs"
+    "engineering-harness-ds-bot": "./bin/ds-bot-doctor.mjs"
   }
 }

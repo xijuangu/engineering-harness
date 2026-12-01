@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // Reading a Bot's own chat: Session history pages, the SQLite FTS5 index, and the
 // search, latest, and around reads behind read_own_chat.
 //

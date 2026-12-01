@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // Builds client.js, the browser half, from the modules in src/client.
 //
 //   node scripts/build-client.mjs           writes client.js
@@ -36,6 +37,7 @@ export async function bundleClient() {
   if (result.warnings.length > 0) throw new Error(`esbuild warnings:\n${result.warnings.map(warning => warning.text).join('\n')}`)
   return [
     '// Generated from src/client by `npm run build` (scripts/build-client.mjs). Do not edit by hand.',
+    '// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.',
     'window.__ModuleLoader__.load({',
     '  id: \'ds-bot\',',
     '  factory: (require) => {',

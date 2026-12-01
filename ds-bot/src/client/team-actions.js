@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import { countCards, heldCardKey } from './sources.js'
 import { noteClientError } from './diagnostics.js'
 

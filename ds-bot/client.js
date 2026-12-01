@@ -1,4 +1,5 @@
 // Generated from src/client by `npm run build` (scripts/build-client.mjs). Do not edit by hand.
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 window.__ModuleLoader__.load({
   id: 'ds-bot',
   factory: (require) => {

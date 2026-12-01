@@ -1,4 +1,5 @@
 # syntax=docker/dockerfile:1
+# Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 
 # Build a template home for fresh data directories. At container start the
 # supervisor replaces the packed plugin with a link to the mounted checkout.
@@ -16,8 +17,8 @@ RUN corepack enable \
 
 COPY ds-bot/ /src/ds-bot/
 RUN cd /src/ds-bot \
-    && npm pack --pack-destination /tmp \
-    && mv /tmp/ds-bot-*.tgz /tmp/ds-bot.tgz \
+    && archive=$(npm pack --silent --pack-destination /tmp) \
+    && mv "/tmp/$archive" /tmp/ds-bot.tgz \
     && DSH_HOME=/opt/dsh-template dsh plugin --profile web add /tmp/ds-bot.tgz \
     && test -d /root/.local/share/pnpm/store
 

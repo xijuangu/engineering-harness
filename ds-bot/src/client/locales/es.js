@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // Spanish (es) localization for DS Bot client and DSH settings namespaces.
 
 export const ES = {

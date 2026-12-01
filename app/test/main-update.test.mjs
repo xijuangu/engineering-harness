@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // The update of the app belongs to the window: while the window is hidden or minimized, the
 // card waits, and the answer the user gives when the window is back does the work itself.
 import assert from 'node:assert/strict'
@@ -13,7 +14,10 @@ await installHooks()
 // Exercise the Windows installer on every runner; macOS and Linux debs open a release page.
 Object.defineProperty(process, 'platform', { value: 'win32' })
 
-before(async () => { await startApp() })
+before(async () => {
+  process.env.DS_BOT_UPDATE_URL = 'https://updates.example.invalid/'
+  await startApp()
+})
 
 test('the update waits for the window and is installed when the window comes back', async () => {
   await waitFor(() => window() !== undefined, 'open the window')

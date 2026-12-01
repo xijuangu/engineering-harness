@@ -1,4 +1,5 @@
 #!/bin/sh
+# Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 # Mock test bench: the scripted mock model (dev/mock-llm.mjs) plus a dsh web whose profile
 # links the plugin to this checkout, so edits need no reinstall (host code needs a restart;
 # src/client needs `npm run build` and a page reload).
@@ -60,6 +61,7 @@ stop_one() {
 }
 
 ensure_profile() {
+  plugin_name=$(node -p 'require(process.argv[1]).name' "$PLUGIN/package.json")
   profile="$HOME_DIR/profiles/web"
   if [ -f "$profile/package.json" ] && grep -q "\"link:$PLUGIN\"" "$profile/package.json"; then return 0; fi
   mkdir -p "$profile"
@@ -67,8 +69,8 @@ ensure_profile() {
 {
   "name": "dsh-profile-web",
   "private": true,
-  "dependencies": { "ds-bot": "link:$PLUGIN" },
-  "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "ds-bot"] } }
+  "dependencies": { "$plugin_name": "link:$PLUGIN" },
+  "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "$plugin_name"] } }
 }
 EOF
   printf 'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n' > "$profile/pnpm-workspace.yaml"

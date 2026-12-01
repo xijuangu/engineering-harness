@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // A start that fails while a new version downloads offers it on the failure page's update banner
 // instead of a message box (start-window §7): the download's progress, 〔重试〕 after a failed
 // download, 「手动下载」, then the install. The Electron parts are test doubles: no display, no
@@ -17,7 +18,9 @@ Object.defineProperty(process, 'platform', { value: 'win32' })
 
 const MB = 1024 * 1024
 
-test('a failed start offers the downloading update on its banner and installs it', async () => {
+test('a failed start offers the downloading update on its banner and installs it', async (t) => {
+  process.env.DS_BOT_UPDATE_URL = 'https://updates.example.invalid/'
+  t.after(() => { delete process.env.DS_BOT_UPDATE_URL })
   // Each check finds 9.9.9 and starts its download, which the test settles.
   const downloads = []
   updater.checkForUpdates = () => {

@@ -1,4 +1,5 @@
 #!/bin/sh
+# Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 # Runs dsh web as the node user. The container is the sandbox boundary, so the
 # image offers only the danger-full-access preset (see docker.patch.yml).
 set -eu
@@ -19,17 +20,18 @@ fi
 # release dependency tree before that mount disappears, keeping the profile data.
 PROFILE=/data/profiles/web
 if [ -f "$PROFILE/package.json.release" ]; then
+  PACKAGE_NAME=$(node -p 'require("/opt/ds-bot/package.json").name')
   cp "$PROFILE/package.json.release" "$PROFILE/package.json"
   if [ -f "$PROFILE/pnpm-lock.yaml.release" ]; then
     cp "$PROFILE/pnpm-lock.yaml.release" "$PROFILE/pnpm-lock.yaml"
   else
     rm -f "$PROFILE/pnpm-lock.yaml"
   fi
-  rm -rf "$PROFILE/node_modules/ds-bot"
+  rm -rf "$PROFILE/node_modules/$PACKAGE_NAME"
   if [ -d "$PROFILE/ds-bot.release" ]; then
-    mv "$PROFILE/ds-bot.release" "$PROFILE/node_modules/ds-bot"
+    mv "$PROFILE/ds-bot.release" "$PROFILE/node_modules/$PACKAGE_NAME"
   else
-    cp -a /opt/dsh-template/profiles/web/node_modules/ds-bot "$PROFILE/node_modules/ds-bot"
+    cp -a "/opt/dsh-template/profiles/web/node_modules/$PACKAGE_NAME" "$PROFILE/node_modules/$PACKAGE_NAME"
   fi
   rm -f "$PROFILE/package.json.release" "$PROFILE/pnpm-lock.yaml.release"
 fi

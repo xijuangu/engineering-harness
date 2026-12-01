@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // Scans a copy of the repository tree for secrets, personal data and private material.
 //
 //   git archive HEAD | tar -x -C /tmp/tree && node scripts/scan.mjs /tmp/tree [--json <file>] [--all]
@@ -119,14 +120,11 @@ if (!files.includes('LICENSE')) add(MUST, 'license', 'LICENSE', 0, 'no LICENSE a
 if (!files.includes('ds-bot/package.json')) add(MUST, 'plugin-folder', '.', 0, 'no ds-bot/package.json')
 else {
   const pkg = JSON.parse(readFileSync(join(root, 'ds-bot/package.json'), 'utf8'))
-  if (pkg.name !== 'ds-bot') add(MUST, 'package', 'ds-bot/package.json', 0, `name is "${pkg.name}", expected "ds-bot"`)
-  if (!files.includes('ds-bot/LICENSE')) add(MUST, 'package', 'ds-bot/LICENSE', 0, 'the package has no LICENSE file')
-  if (!(pkg.files ?? []).includes('LICENSE')) add(MUST, 'package', 'ds-bot/package.json', 0, '"files" does not list LICENSE')
-  for (const field of ['repository', 'homepage', 'bugs']) {
-    if (!pkg[field]) add(MUST, 'package', 'ds-bot/package.json', 0, `no "${field}" field`)
-  }
-  for (const [name, range] of Object.entries(pkg.peerDependencies ?? {})) {
-    if (range !== '*') add(KEEP, 'package', 'ds-bot/package.json', 0, `peer ${name} is "${range}", not "*"`)
+  if (pkg.name !== 'engineering-harness-ds-bot') add(MUST, 'package', 'ds-bot/package.json', 0, 'unexpected preview package name')
+  for (const file of ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.txt']) {
+    if (!files.includes(`ds-bot/${file}`) || !pkg.files?.includes(file)) {
+      add(MUST, 'package', 'ds-bot/package.json', 0, `the package must ship ${file}`)
+    }
   }
 }
 for (const name of ['README.md', 'README.zh.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'AGENTS.md', '.gitignore']) {

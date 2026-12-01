@@ -1,7 +1,8 @@
 {
   "name": "dsbot",
   "productName": "DS Bot",
-  "version": "0.3.8",
+  "version": "0.1.0-preview.1",
+  "x-fork-notice": "Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.",
   "private": true,
   "description": "DS Bot desktop app: the ds-bot team on its own pinned DeepSeek Harness.",
   "author": "Fei2411",
@@ -65,11 +66,11 @@
     "@deepseek-ai/dsh-workflow": "0.2.2-rc.1",
     "@deepseek-ai/libreoffice-kit": "0.1.5",
     "deep-view": "0.1.2",
-    "ds-bot": "file:../ds-bot",
     "electron-updater": "6.8.10",
+    "engineering-harness-ds-bot": "file:../ds-bot",
     "js-yaml": "4.3.2",
     "pnpm": "11.7.0",
-    "ws": "8.18.3",
+    "ws": "8.21.3",
     "yaml": "2.9.1"
   },
   "devDependencies": {

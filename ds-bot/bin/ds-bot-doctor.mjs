@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // ds-bot-doctor: diagnose a DSH home whose profiles pin official DSH runtime packages
 // at a version the running DSH does not satisfy. A pinned copy shadows the new
 // installation's module, DSH disables the rows whose versions do not match its
@@ -7,8 +8,8 @@
 // behind issue #1449.
 //
 // This is a repair tool the user runs by hand; nothing invokes it automatically.
-//   npx ds-bot doctor          report the stale pins
-//   npx ds-bot doctor --fix    remove them and reconcile each profile with pnpm
+//   npx engineering-harness-ds-bot doctor          report the stale pins
+//   npx engineering-harness-ds-bot doctor --fix    remove them and reconcile each profile with pnpm
 //
 // A pin that the running DSH satisfies (an exact version, or a range such as
 // ^0.2.2-rc.2) is kept, and only DSH's own runtime/bundle packages are considered:
@@ -127,7 +128,7 @@ function runningVersion() {
 function main(argv) {
   const [command, ...args] = argv.slice(2)
   if (command !== 'doctor') {
-    console.error('usage: npx ds-bot doctor [--fix] [--home <DSH_HOME>] [--dsh-version <version>]')
+    console.error('usage: npx engineering-harness-ds-bot doctor [--fix] [--home <DSH_HOME>] [--dsh-version <version>]')
     return 2
   }
   const fix = args.includes('--fix')
@@ -181,7 +182,7 @@ function main(argv) {
 
 // npm links a bin with a symlink on Unix (and a shim on Windows): argv[1] can name the
 // link while import.meta.url names the file it points at. Compare the real paths, or an
-// `npx ds-bot doctor` call would find no entry point and exit 0 without doing anything.
+// `npx engineering-harness-ds-bot doctor` call would find no entry point and exit 0 without doing anything.
 function invokedDirectly() {
   if (process.argv[1] === undefined) return false
   try {

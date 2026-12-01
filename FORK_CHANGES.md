@@ -1,0 +1,17 @@
+# Changes from DS Bot
+
+Engineering Harness is a modified distribution of [DS Bot](https://github.com/Fei-Craft/DS-Bot) at `5e9b7da8882da3b68d8a0624342708c2150a9156`. The original copyright, [Apache-2.0 license](LICENSE) and [attributions](NOTICE) accompany this distribution.
+
+- Engineering project registration, project-specific Bots and Chief's ticket and batch orchestration.
+- Isolated implementation worktrees, verification and Skill evidence, independent Standards and Spec review sessions, and approval for the final SHA.
+- Interrupted work recovery, adoption of external candidates, and review of the integrated batch.
+- Main-pane engineering task sessions and stopping a running task from its session.
+- A separate preview package name, exact DSH compatibility pins, launcher and release packaging.
+
+Modified upstream source files carry a fork notice. Package manifests and lockfiles identify the preview package or version. This list also identifies changes to the following inherited configuration and project files.
+
+- `app/package-lock.json` and `ds-bot/package-lock.json` match the preview manifests.
+- `NOTICE` retains the original attributions and adds the preview distribution notice.
+- The release workflow builds source and package archives for the preview. The package also carries [third-party licenses for bundled JavaScript](ds-bot/THIRD_PARTY_LICENSES.txt).
+
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and [Matt Pocock's Skills](https://github.com/mattpocock/skills) are obtained separately. See the DS Bot attributions in [NOTICE](NOTICE) for any code adapted from them.

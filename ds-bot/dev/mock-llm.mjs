@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // Scripted Anthropic-Messages-compatible mock that drives the Bot team flows
 // (Main Bot setup, create_bot, message_bot round trips, group chat relay, questions)
 // without a real model. Usage: node dev/mock-llm.mjs, then point DEEPSEEK_BASE_URL at it.

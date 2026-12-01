@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import { createElement as h, Fragment, useEffect, useRef, useState } from 'react'
 import { NotificationWatcher } from './notifications.js'
 import { createPortal } from 'react-dom'

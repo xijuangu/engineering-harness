@@ -90,7 +90,7 @@ const scopeDraft = '# Normalize issue codes\n\nStatus: draft\n\nProject codes ac
 export const navigation = {
   effort: 'issue-code-scope',
   ask: '这个需求现在进行到哪一步，接下来怎么走，为什么？',
-  correct: '范围纠正：项目代号只接受字母，数字也继续拒绝。请更新规格草稿。',
+  correct: '范围纠正：项目代号只接受字母，数字也继续拒绝。请更新规格初稿。',
   confirm: '我确认刚更新的工单编号规格。',
   draft: scopeDraft,
   revised: scopeDraft.replace('letters and digits', 'letters only'),

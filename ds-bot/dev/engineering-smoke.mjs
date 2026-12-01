@@ -23,6 +23,7 @@ const mattRevision = git(skills, 'rev-parse', 'HEAD')
 git(skills, 'merge-base', '--is-ancestor', mattBaseline, mattRevision)
 const output = evidenceArg && resolve(evidenceArg)
 const plugin = resolve(import.meta.dirname, '..')
+const packageName = JSON.parse(await readFile(join(plugin, 'package.json'), 'utf8')).name
 const sandbox = await realpath(await mkdtemp(join(tmpdir(), 'ds-bot-engineering-')))
 const home = join(sandbox, 'dsh')
 const repo = join(sandbox, 'fixture')
@@ -178,10 +179,10 @@ test('supports valid issue numbers', () => {
 
     const profile = join(home, 'profiles/web')
     await mkdir(join(profile, 'node_modules'), { recursive: true })
-    await symlink(plugin, join(profile, 'node_modules/ds-bot'), 'dir')
+    await symlink(plugin, join(profile, 'node_modules', packageName), 'dir')
     await writeFile(join(profile, 'package.json'), JSON.stringify({
-      name: 'dsh-profile-web', private: true, dependencies: { 'ds-bot': `file:${plugin}` },
-      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'ds-bot'] } },
+      name: 'dsh-profile-web', private: true, dependencies: { [packageName]: `file:${plugin}` },
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', packageName] } },
     }))
   }
   const overlay = join(home, 'engineering.patch.yml')
@@ -216,7 +217,7 @@ test('supports valid issue numbers', () => {
       return null
     })
     assert.equal(installed, join(skills, 'skills', 'engineering', 'codebase-design'), 'The launcher must install codebase-design before Web starts')
-    const loadedPlugin = await realpath(join(home, 'profiles', 'web', 'node_modules', 'ds-bot'))
+    const loadedPlugin = await realpath(join(home, 'profiles', 'web', 'node_modules', packageName))
     assert.equal(loadedPlugin, await realpath(plugin), 'The launcher must load this worktree’s ds-bot')
     const loadedFork = git(loadedPlugin, 'rev-parse', 'HEAD')
     assert.equal(loadedFork, git(plugin, 'rev-parse', 'HEAD'), 'The loaded Fork must be the pinned candidate')

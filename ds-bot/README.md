@@ -1,8 +1,9 @@
-# ds-bot
+<!-- Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md. -->
+# Engineering Harness for DeepSeek Harness
 
-The DS Bot plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (dsh). It turns dsh into a team of long-lived Bots that talk to you, to each other and in group chats. See the [project page](../README.md) for an overview, install steps and screenshots.
+`engineering-harness-ds-bot` is a preview package forked from [DS Bot](https://github.com/Fei-Craft/DS-Bot). It adds an engineering workflow for Git projects on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Chief coordinates specialist Bots, tracks evidence against the final candidate, and asks for approval before merging.
 
-Tested with dsh `0.2.2-rc.1` (Web and Desktop).
+Use DSH `0.2.2-rc.1`. The command-line examples use Node.js 24. See LICENSE, NOTICE and THIRD_PARTY_LICENSES.txt in this package for license terms and attribution.
 
 ## Features
 
@@ -31,38 +32,40 @@ Tested with dsh `0.2.2-rc.1` (Web and Desktop).
 
 ## Install
 
-The [project page](../README.md#install) has the full steps for dsh Desktop and dsh Web. In short:
+Keep the preview in a separate DSH home. The original DS Bot and Engineering Harness share the `bot` plugin ID, so use one of them per profile.
 
-- dsh Desktop: Settings → Plugins → add `ds-bot` (npm), a `.tgz` file, or `github:Fei2411/DS-Bot#v<version>&path:/ds-bot`.
-- Command line: `dsh plugin --profile desktop add ds-bot` (or `--profile web`).
+### Web
 
-To work on the plugin from a checkout, add it to a dsh profile as a linked dependency and a bundle:
-
-```json
-{
-  "dependencies": { "ds-bot": "link:/path/to/ds-bot" },
-  "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "ds-bot"] } }
-}
-```
-
-Run `pnpm install` in the profile folder, then start dsh from the deepseek-harness repository:
+With `dsh` at `0.2.2-rc.1` on your PATH and the preview tarball available locally:
 
 ```sh
-pnpm -s dsh --profile web --no-open
+export DSH_HOME="$HOME/.engineering-harness-preview"
+dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.0-preview.1.tgz
+dsh --profile web --host 127.0.0.1 --port 3080
 ```
 
-The first time the team opens, the plugin creates a Main Bot called Chief.
+The first launch creates Chief. Register a Git repository in **Engineering**, then configure the project Bots before starting a ticket.
 
-**If DSH was upgraded and the Bot team does not start**: a profile can keep its own pinned copies of official DSH packages (for example `@deepseek-ai/dsh-web-app` at the version before the upgrade). DSH then mounts the new installation's rows against those older modules, disables the rows whose versions do not match, and a plugin that injects their services — the Bot team's `sessionController` and `workspaceRegistry` — stays pending. This is a diagnostic/repair tool you run by hand — DS Bot never invokes it on its own. The doctor names the pins the running DSH does not satisfy; `--fix` removes only those (a version range the running DSH satisfies is kept, and only DSH runtime/bundle packages are considered), then runs `pnpm install` in the changed profile so a restart needs no separate manual install. If that install cannot run, it prints the exact command. Chats, settings and credentials are not touched:
+### DSH Desktop
+
+Open Settings → Plugins and select the local preview `.tgz` for your preview profile. Configure your provider in DSH and restart the profile. The source distribution also includes a Web launcher.
+
+### Matt Skills
+
+The engineering Bots load Skill bodies through DSH. In the preview home, make the pinned Skill directories available before starting engineering work.
 
 ```sh
-npx ds-bot doctor
-npx ds-bot doctor --fix
+git clone https://github.com/mattpocock/skills.git mattpocock-skills
+git -C mattpocock-skills checkout --detach d65391149dbb5fe76478e76fa8d5122b2aa5a70e
+mkdir -p "$DSH_HOME/skills"
+for skill in "$PWD"/mattpocock-skills/skills/{engineering,productivity}/*; do
+  if [ -f "$skill/SKILL.md" ]; then
+    ln -s "$skill" "$DSH_HOME/skills/$(basename "$skill")"
+  fi
+done
 ```
 
-The doctor reads the profiles' `package.json` files only. If DSH still does not start after a clean report, an older copy may be a transitive dependency that another plugin brought into the profile; the report names `pnpm why @deepseek-ai/<package>` so you can find the plugin that carries it. The doctor never removes such a copy, because that would break the plugin that needs it.
-
-**Upgrading from the legacy `dsh-bot` package**: earlier builds used the package name `dsh-bot`. Remove `dsh-bot` from the profile before you add `ds-bot`, because both use the plugin id `bot`. Your team, chats and secrets stay where they are (see [Data and backups](#data-and-backups)); saved browser settings, the theme and Bot colors move over the first time DS Bot opens.
+Set `DSH_HOME` to the preview profile's data directory before running these commands. The loop uses Bash or Zsh. Restart the preview profile after adding Skills. The source launcher prepares these links automatically.
 
 ## Configuration
 
@@ -70,7 +73,7 @@ Options go in the profile's `cordis.patch.yml`, under the `bot` entry. All of th
 
 ```yaml
 - id: bot
-  name: ds-bot
+  name: engineering-harness-ds-bot
   config:
     workspace: /path/to/workspace   # where the Bots work; default <home>/workspace
     home: /path/to/bot-data         # where the team is saved; default $DSH_HOME/bot
@@ -127,7 +130,7 @@ A read-only dsh (see [Data and backups](#data-and-backups)) shows memory but can
 
 ## Web search
 
-The package includes a second plugin, `ds-bot/web-search`. It registers the search provider `auto`, and `cordis.patch.yml` makes it the default. Each search goes in this order:
+The package includes a second plugin, `engineering-harness-ds-bot/web-search`. It registers the search provider `auto`, and `cordis.patch.yml` makes it the default. Each search goes in this order:
 
 1. If the profile names another `searchProvider`, that one is used.
 2. The current model route's own search, with that route's key and host. The plugin knows the Anthropic Messages, OpenAI Responses and Gemini protocols, and a few search APIs (Ollama, Kimi, Zhipu, MiMo). Add more with `searchApis`.
@@ -140,7 +143,7 @@ Each result starts with a `Search backend: …` line that names the path it took
 
 ```yaml
 - id: web-search-auto
-  name: ds-bot/web-search
+  name: engineering-harness-ds-bot/web-search
   disabled: true
 - id: web
   name: '@deepseek-ai/dsh-web'

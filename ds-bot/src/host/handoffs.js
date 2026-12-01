@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // Hand-offs: the work Bots give each other, and what each Bot is doing right now.
 //
 // A Bot's request to another Bot is a piece of work. What the recipient hands on while

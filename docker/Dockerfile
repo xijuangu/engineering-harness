@@ -1,4 +1,5 @@
 # syntax=docker/dockerfile:1
+# Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 
 # Build: installs dsh and packs the plugin, then initializes a template DSH_HOME
 # (the web profile with ds-bot installed) that the entrypoint copies into /data
@@ -22,8 +23,8 @@ COPY ds-bot/ /src/ds-bot/
 # and let `dsh plugin add` set up the web profile from dsh's own template.
 RUN cd /src/ds-bot \
     && mkdir -p /opt/ds-bot \
-    && npm pack --pack-destination /opt/ds-bot \
-    && mv /opt/ds-bot/ds-bot-*.tgz /opt/ds-bot/ds-bot.tgz \
+    && archive=$(npm pack --silent --pack-destination /opt/ds-bot) \
+    && mv "/opt/ds-bot/$archive" /opt/ds-bot/ds-bot.tgz \
     && DSH_HOME=/opt/dsh-template dsh plugin --profile web add /opt/ds-bot/ds-bot.tgz
 
 FROM ${NODE_IMAGE}
@@ -39,6 +40,7 @@ RUN apt-get update \
 COPY --from=build /usr/local/ /usr/local/
 COPY --from=build /opt/dsh-template /opt/dsh-template
 COPY --from=build /opt/ds-bot/ds-bot.tgz /opt/ds-bot/ds-bot.tgz
+COPY --from=build /src/ds-bot/package.json /opt/ds-bot/package.json
 # Persisted profiles from earlier images still refer to the old archive path.
 RUN ln -s /opt/ds-bot/ds-bot.tgz /tmp/ds-bot.tgz
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -51,7 +53,6 @@ WORKDIR /workspace
 EXPOSE 3080
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
-LABEL org.opencontainers.image.title="DS Bot" \
-      org.opencontainers.image.description="A team of long-lived Bots on DeepSeek Harness, served by dsh web" \
-      org.opencontainers.image.source="https://github.com/Fei2411/DS-Bot" \
+LABEL org.opencontainers.image.title="Engineering Harness" \
+      org.opencontainers.image.description="Engineering Harness preview on DeepSeek Harness" \
       org.opencontainers.image.licenses="Apache-2.0"
