@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -5,6 +6,7 @@ import { runInNewContext } from 'node:vm'
 import { bundleClient } from '../scripts/build-client.mjs'
 
 const committed = () => readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+const { name: packageName } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
 test('client.js is the build of src/client', async () => {
   assert.equal(await bundleClient(), committed(), 'client.js is stale: run `npm run build` and commit it')
@@ -12,12 +14,12 @@ test('client.js is the build of src/client', async () => {
 
 // dsh runs client.js as a classic script that hands a factory to the module loader; the
 // factory's `require` answers only the shell's platform modules.
-test('client.js registers a factory that exports apply and inject', () => {
+test('client.js registers its factory under the package name and exports apply and inject', () => {
   const registrations = []
   runInNewContext(committed(), { window: { __ModuleLoader__: { load: registration => registrations.push(registration) } } })
   assert.equal(registrations.length, 1)
   const [{ id, factory, ...rest }] = registrations
-  assert.equal(id, 'ds-bot')
+  assert.equal(id, packageName)
   assert.deepEqual(Object.keys(rest), [])
 
   const requested = []

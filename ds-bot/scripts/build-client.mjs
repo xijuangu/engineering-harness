@@ -15,6 +15,7 @@ import { build } from 'esbuild'
 
 const PLUGIN = dirname(dirname(fileURLToPath(import.meta.url)))
 const OUTPUT = join(PLUGIN, 'client.js')
+const { name: packageName } = JSON.parse(readFileSync(join(PLUGIN, 'package.json'), 'utf8'))
 const PLATFORM_MODULES = ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives']
 
 export async function bundleClient() {
@@ -39,7 +40,7 @@ export async function bundleClient() {
     '// Generated from src/client by `npm run build` (scripts/build-client.mjs). Do not edit by hand.',
     '// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.',
     'window.__ModuleLoader__.load({',
-    '  id: \'ds-bot\',',
+    `  id: ${JSON.stringify(packageName)},`,
     '  factory: (require) => {',
     'const module = { exports: {} }',
     result.outputFiles[0].text.trimEnd(),
