@@ -69,7 +69,7 @@
     "electron-updater": "6.8.10",
     "engineering-harness-ds-bot": "file:../ds-bot",
     "js-yaml": "4.3.2",
-    "pnpm": "11.7.0",
+    "pnpm": "11.29.0",
     "ws": "8.21.3",
     "yaml": "2.9.1"
   },
