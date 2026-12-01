@@ -270,6 +270,7 @@ export async function reviewPair(runSession, { title, cwd, route, signal, base, 
 export function sessionRunner(rt, recorded = new Set()) {
   const { ctx } = rt
   const allowedBySession = new Map()
+  const taskCancels = new Map()
   const isTask = id => id?.startsWith(TASK_SESSION_PREFIX) || recorded.has(id) || rt.taskOf?.(id) !== undefined
   const allowedFor = id => allowedBySession.get(id) ?? (isTask(id) ? CLOSED_TOOLS : undefined)
 
@@ -298,7 +299,7 @@ export function sessionRunner(rt, recorded = new Set()) {
     return { ...split, ...(effort === undefined ? {} : { reasoningEffort: effort }) }
   }
 
-  async function startTask({ bot, task, title, cwd, route, role }) {
+  async function startTask({ bot, task, title, cwd, route, role, controller }) {
     if (typeof rt.createSession !== 'function' || typeof rt.taskOwners?.set !== 'function') {
       throw new Error('This Host cannot open an engineering task Session for a Bot.')
     }
@@ -307,11 +308,18 @@ export function sessionRunner(rt, recorded = new Set()) {
     await rt.selectSessionModel(sessionId, selected)
     const record = { sessionId, title, kind: task?.kind ?? 'task', id: task?.id, attempt: task?.attempt,
       role: task?.role ?? role, ...(task?.work === undefined ? {} : { work: task.work }),
+      ...(task?.owner === undefined ? {} : { owner: task.owner }),
       cwd, status: 'running', startedAt: Date.now(), model: `${selected.provider}/${selected.model}` }
     ;(bot.tasks ??= []).unshift(record)
     if (bot.tasks.length > MAX_TASKS) bot.tasks.length = MAX_TASKS
     rt.taskOwners.set(sessionId, { botId: bot.id, task: record })
-    await rt.save()
+    taskCancels.set(sessionId, controller)
+    try {
+      await rt.save()
+    } catch (error) {
+      taskCancels.delete(sessionId)
+      throw error
+    }
     return { sessionId, record }
   }
 
@@ -323,8 +331,10 @@ export function sessionRunner(rt, recorded = new Set()) {
     await rt.save().catch(() => {})
   }
 
-  return async function run({ cwd, title, route, prompt, role = 'implement', tools = [], allowedTools, skill, record, signal,
+  async function run({ cwd, title, route, prompt, role = 'implement', tools = [], allowedTools, skill, record, signal: parentSignal,
     budgetMs, heartbeatMs, onProgress, onSkill, bot, task, onConfig }) {
+    const controller = bot === undefined ? undefined : new AbortController()
+    const signal = controller === undefined ? parentSignal : AbortSignal.any([parentSignal, controller.signal])
     signal.throwIfAborted()
     let requested = bot === undefined ? `${TASK_SESSION_PREFIX}${randomUUID()}` : undefined
     if (bot === undefined) await record(requested)
@@ -335,9 +345,8 @@ export function sessionRunner(rt, recorded = new Set()) {
     if (bot === undefined) {
       ({ sessionId } = await ctx.sessionController.create({ cwd, agentPreset: 'standard', sessionId: requested }))
     } else {
-      ({ sessionId, record: taskRecord } = await startTask({ bot, task, title, cwd, role }))
+      ({ sessionId, record: taskRecord } = await startTask({ bot, task, title, cwd, role, controller }))
       requested = sessionId
-      await record(sessionId)
     }
     const disposers = []
     let stopObserving
@@ -350,6 +359,7 @@ export function sessionRunner(rt, recorded = new Set()) {
     const heartbeat = Math.max(MIN_HEARTBEAT_MS, Math.min(positive(heartbeatMs, DEFAULT_HEARTBEAT_MS), budget))
     let failure
     try {
+      if (bot !== undefined) await record(sessionId)
       if (bot === undefined && sessionId !== requested) {
         recorded.add(sessionId)
         await record(sessionId)
@@ -478,6 +488,7 @@ export function sessionRunner(rt, recorded = new Set()) {
         await onProgress?.({ phase: 'running', budgetMs: budget, elapsedMs: Date.now() - startedAt,
           updatedAt: Date.now(), lastEventAt, ...verificationChecks(commands, skills) })
       }
+      signal.throwIfAborted()
       if (runOutcome === 'timeout') {
         throw sessionFailure(`${title} reached its ${budget}ms run budget before completing.`, 'timeout')
       }
@@ -485,10 +496,12 @@ export function sessionRunner(rt, recorded = new Set()) {
         throw sessionFailure(`${title} did not complete (${reason?.kind ?? result.reason}).`, 'failed')
       }
       await ctx.sessions?.flush?.(agent.session)
+      signal.throwIfAborted()
       answer = (result.output?.records ?? []).map(entry => textOf(entry.event?.data?.message?.content)).find(Boolean) ?? ''
     } catch (error) {
       failure = error
     }
+    taskCancels.delete(sessionId)
     const endReason = failure ? (failure.endReason ?? (signal.aborted ? 'cancelled' : 'failed')) : 'completed'
     const counts = finalizeCommands(commands, endReason)
     const verification = formatVerificationTrace(commands, skills, counts)
@@ -532,4 +545,11 @@ export function sessionRunner(rt, recorded = new Set()) {
     if (failure) throw failure
     return { text: answer, commands, skills, verification, endReason, durationMs: Date.now() - startedAt, budgetMs: budget }
   }
+  run.cancelTask = sessionId => {
+    const controller = taskCancels.get(sessionId)
+    if (controller === undefined || controller.signal.aborted) return false
+    controller.abort()
+    return true
+  }
+  return run
 }

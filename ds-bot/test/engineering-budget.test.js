@@ -165,6 +165,75 @@ test('a healthy Implementer keeps running past the old 300 second boundary insid
   assert.match(result.verification, /\[status: ok\]/)
 })
 
+test('stopping an engineering Session cancels only that task and keeps its recorded evidence', async t => {
+  const waits = new Map()
+  const waiting = Promise.withResolvers()
+  const listeners = new Set()
+  const emit = (id, event) => { for (const listener of listeners) listener({ id }, event) }
+  const rt = {
+    taskOwners: new Map(),
+    save: async () => {},
+    createSession: async title => title,
+    selectSessionModel: async () => {},
+    desiredModel: async () => 'provider/model',
+    warn: assert.fail,
+    resolveAgent: async id => ({
+      session: { id, header: { cwd: '/ticket' }, append() {} },
+      ctx: { tools: { restrict: () => () => {}, guard: () => () => {} } },
+    }),
+    ctx: {
+      on(event, handler) {
+        if (event !== 'session/event') return () => {}
+        listeners.add(handler)
+        return () => listeners.delete(handler)
+      },
+      get(name) {
+        if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'workspace-write' }) }
+        if (name === 'approval') return { overrideOf: () => 'never' }
+      },
+      tools: { get: name => ({ name }), guard: () => () => {} },
+      sessionTitle: { rename: async () => {} },
+      sessionController: {
+        async prompt({ sessionId }) {
+          emit(sessionId, { type: 'tool/call', data: { callId: 'test', name: 'bash', arguments: { command: 'npm test' } } })
+          emit(sessionId, { type: 'tool/result', data: { message: { toolCallId: 'test', content: 'ok\n[exit code: 0]' } } })
+        },
+        wait({ sessionId }, signal) {
+          return new Promise((resolve, reject) => {
+            waits.set(sessionId, resolve)
+            signal.addEventListener('abort', () => reject(aborted()), { once: true })
+            if (waits.size === 2) waiting.resolve()
+          })
+        },
+      },
+      workspaceRegistry: { archiveSession: async () => {} },
+    },
+  }
+  const parent = new AbortController()
+  const run = sessionRunner(rt)
+  const runBot = bot => run({ title: bot.id, bot, cwd: '/ticket', role: 'implement', prompt: 'Go', record: async () => {}, signal: parent.signal })
+  const stopped = { id: 'first' }
+  const other = { id: 'second' }
+  const first = runBot(stopped)
+  const second = runBot(other)
+  t.after(async () => { parent.abort(); await Promise.allSettled([first, second]) })
+  await waiting.promise
+  assert.equal(run.cancelTask('first'), true)
+  assert.equal(run.cancelTask('first'), false)
+  assert.equal(run.cancelTask('unknown'), false)
+  await assert.rejects(first, error => {
+    assert.equal(error.endReason, 'cancelled')
+    assert.match(error.evidence.verification, /\$ npm test \[status: ok\]/)
+    return true
+  })
+  assert.equal(stopped.tasks[0].status, 'cancelled')
+  assert.equal(other.tasks[0].status, 'running')
+  emit('second', { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  waits.get('second')({ reason: 'idle', output: { records: answer('Done') } })
+  assert.equal((await second).endReason, 'completed')
+  assert.equal(run.cancelTask('second'), false)
+})
+
 test('a healthy Ticket keeps working across wait slices inside its budget and delivers', async t => {
   const { home, repo } = await project(t)
   const roleOf = new Map()

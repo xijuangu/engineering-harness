@@ -393,7 +393,7 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, ro
           modelOf(bot, roster) ? null : h('div', { className: 'bt-note' }, t('Pick a model and {name} can start.', { name: bot.name })),
         ),
         h(BotSessions, { key: 'sessions', bot, part, run, useSessions, actions, running: roster.partsRunning }),
-        h(BotTaskList, { key: 'tasks', bot, roster, actions }),
+        h(BotTaskList, { key: 'tasks', bot, actions }),
         h(PermissionRow, { key: 'permission', bot, roster, actions, run }),
         h(BotConnectors, { key: 'connectors', bot, roster, actions, run }),
         h('div', { key: 'folder', className: 'bt-drawer-model' },

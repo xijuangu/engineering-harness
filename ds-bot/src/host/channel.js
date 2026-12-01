@@ -397,6 +397,11 @@ export function install(rt) {
           return ok(await rt.engineering.taskPage({
             owner: engineeringOwner(body), sessionId: body.sessionId, cursor: body.cursor,
           }))
+        case 'engineering-task-stop':
+          await rt.load()
+          return ok(await rt.engineering.stopTask({
+            owner: engineeringOwner(body), sessionId: body.sessionId,
+          }))
         case 'engineering-project-register':
           await rt.load()
           return ok(await rt.engineering.registerProject({

@@ -15230,6 +15230,9 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     engineeringMergeBatch: (payload) => after(call2("engineering-spec-merge", payload)),
     engineeringDiff: (payload) => call2("engineering-diff", payload),
     engineeringTaskPage: (payload) => call2("engineering-task-page", payload),
+    engineeringTaskStop: (payload) => after(call2("engineering-task-stop", payload)),
+    openTaskSession: (task) => ui2.set((state) => ({ ...state, taskView: task, leftDrawer: false })),
+    closeTaskSession: () => ui2.set((state) => ({ ...state, taskView: null })),
     schedules: () => call2("schedules"),
     scheduleCreate: (task) => call2("schedule-create", task),
     scheduleDelete: (sessionId, id) => call2("schedule-delete", { sessionId, id }),
@@ -36970,25 +36973,32 @@ function taskTitle(task) {
 }
 function TaskSessionFeed({ task, roster, actions }) {
   const [view, setView] = (0, import_react51.useState)({ items: [], cursor: null, loading: true, failed: false, pages: 0 });
+  const request = (0, import_react51.useRef)(0);
   const sessionId = task.sessionId;
   const load = (cursor) => {
-    if (typeof actions?.engineeringTaskPage !== "function") return;
+    const token = ++request.current;
     setView((current2) => ({ ...current2, loading: true, failed: false }));
-    Promise.resolve(actions.engineeringTaskPage({ sessionId, cursor })).then((page) => {
+    Promise.resolve(actions.engineeringTaskPage({ owner: task.owner, sessionId, cursor })).then((page) => {
+      if (token !== request.current) return;
       const incoming = Array.isArray(page?.items) ? page.items : [];
       setView((current2) => ({
-        items: [...incoming, ...current2.items],
+        items: cursor === void 0 ? incoming : [...incoming, ...current2.items],
         cursor: page?.cursor ?? null,
         loading: false,
         failed: false,
         pages: current2.pages + 1
       }));
-    }).catch(() => setView((current2) => ({ ...current2, loading: false, failed: true })));
+    }).catch(() => {
+      if (token === request.current) setView((current2) => ({ ...current2, loading: false, failed: true }));
+    });
   };
   (0, import_react51.useEffect)(() => {
     setView({ items: [], cursor: null, loading: true, failed: false, pages: 0 });
     load(void 0);
-  }, [sessionId]);
+    return () => {
+      request.current++;
+    };
+  }, [sessionId, task.status]);
   const viewRoster = {
     ...roster,
     byId: { ...roster?.byId, [sessionId]: roster?.byId?.[task.botId] ?? { id: task.botId, name: task.botName ?? "Bot", color: "gray" } }
@@ -37000,7 +37010,7 @@ function TaskSessionFeed({ task, roster, actions }) {
     (0, import_react51.createElement)(
       "div",
       { className: "bt-eng-meta" },
-      (0, import_react51.createElement)("span", { className: "bt-tag" }, t(status === "running" ? "Running" : status === "completed" ? "Done" : status === "cancelled" ? "Cancelled" : "Failed")),
+      (0, import_react51.createElement)("span", { className: "bt-tag", role: "status" }, t(status === "running" ? "Running" : status === "completed" ? "Done" : status === "cancelled" ? "Cancelled" : "Failed")),
       task.model ? (0, import_react51.createElement)("span", { className: "bt-eng-mono" }, task.model) : null,
       (0, import_react51.createElement)("span", { className: "bt-eng-mono" }, sessionId)
     ),
@@ -37013,12 +37023,66 @@ function TaskSessionFeed({ task, roster, actions }) {
     view.failed ? (0, import_react51.createElement)("div", { className: "bt-eng-err", role: "alert" }, t("Couldn’t load this session.")) : view.loading && view.pages === 0 ? (0, import_react51.createElement)("div", { className: "bt-note" }, t("Loading…")) : view.items.length === 0 ? (0, import_react51.createElement)("div", { className: "bt-note" }, t("This session has no recorded messages yet.")) : (0, import_react51.createElement)("div", { className: "bt-task-log" }, (0, import_react51.createElement)(ChatRows, { items: view.items, sessionId, roster: viewRoster, actions }))
   );
 }
+function TaskSessionView({ task, roster, actions, paneLeft }) {
+  const dialog = (0, import_react51.useRef)(null);
+  const title = (0, import_react51.useId)();
+  const [stopping, setStopping] = (0, import_react51.useState)(false);
+  const [stopError, setStopError] = (0, import_react51.useState)("");
+  const bot = roster.byId?.[task.botId];
+  const live = bot?.tasks?.find((entry) => entry.sessionId === task.sessionId);
+  const current2 = { ...task, status: live?.status ?? task.status, model: live?.model ?? task.model };
+  const canStop = current2.status === "running" && !roster.readOnly;
+  const stop = async () => {
+    setStopping(true);
+    setStopError("");
+    try {
+      const accepted = await actions.engineeringTaskStop({ owner: task.owner, sessionId: task.sessionId });
+      if (!accepted) setStopping(false);
+    } catch (error) {
+      setStopping(false);
+      setStopError(hostText(error?.message ?? String(error)));
+    }
+  };
+  (0, import_react51.useLayoutEffect)(() => {
+    const node = dialog.current;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  return (0, import_react51.createElement)(
+    "dialog",
+    {
+      ref: dialog,
+      className: "bt-task-view",
+      style: { left: paneLeft },
+      "aria-labelledby": title,
+      onCancel: (event) => {
+        event.preventDefault();
+        actions.closeTaskSession();
+      }
+    },
+    (0, import_react51.createElement)(
+      "header",
+      { className: "bt-task-header" },
+      (0, import_react51.createElement)("button", { type: "button", className: "bt-soft", onClick: actions.closeTaskSession }, t("Back to chat")),
+      (0, import_react51.createElement)("h1", { id: title }, `${bot?.name ?? task.botName ?? t("Bot")} · ${taskTitle(task)}`),
+      canStop ? (0, import_react51.createElement)("button", { type: "button", className: "bt-soft", disabled: stopping, onClick: stop }, t("Stop")) : null
+    ),
+    stopError ? (0, import_react51.createElement)("div", { className: "bt-eng-err bt-task-error", role: "alert" }, stopError) : null,
+    (0, import_react51.createElement)(TaskSessionFeed, { task: current2, roster, actions })
+  );
+}
 var TASK_FEED_CSS = `
-.bt-task-feed{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:10px;border:1px dashed var(--bt-line);background:var(--bt-main)}
-.bt-task-log{display:flex;flex-direction:column;gap:6px;max-height:360px;overflow:auto}
+.bt-task-view{position:fixed;inset:var(--dsh-frame-chrome-top,0px) 0 0 0;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;border:0;background:var(--bt-main);color:var(--bt-ink);font-family:var(--bt-font)}
+.bt-task-view[open]{display:flex;flex-direction:column}
+.bt-task-view::backdrop{background:transparent}
+.bt-task-header{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 20px;border-bottom:1px solid var(--bt-line)}
+.bt-task-header h1{flex:1;min-width:120px;margin:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.bt-task-view button:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px}
+.bt-task-error{padding:8px 20px 0}
+.bt-task-feed{display:flex;flex:1;min-height:0;flex-direction:column;gap:8px;padding:12px 20px}
+.bt-task-log{display:flex;flex:1;min-height:0;flex-direction:column;gap:6px;overflow:auto;overscroll-behavior:contain}
 `;
-function BotTaskList({ bot, roster, actions }) {
-  const [open, setOpen] = (0, import_react51.useState)(null);
+function BotTaskList({ bot, actions }) {
   const tasks = (bot?.tasks ?? []).slice(0, 8);
   if (tasks.length === 0) return null;
   return (0, import_react51.createElement)(
@@ -37036,11 +37100,10 @@ function BotTaskList({ bot, roster, actions }) {
           type: "button",
           className: "bt-soft bt-soft-sm",
           "data-session": task.sessionId,
-          onClick: () => setOpen((current2) => current2 === task.sessionId ? null : task.sessionId)
-        }, t(open === task.sessionId ? "Hide session" : "View session"))
+          onClick: () => actions.openTaskSession({ ...task, botId: bot.id, botName: bot.name })
+        }, t("View session"))
       );
-    })),
-    open === null ? null : (0, import_react51.createElement)(TaskSessionFeed, { task: tasks.find((task) => task.sessionId === open) ?? { sessionId: open, botId: bot.id }, roster, actions })
+    }))
   );
 }
 
@@ -37133,15 +37196,15 @@ function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
     ) : null
   );
 }
-function TaskRow3({ task, onOpen, open }) {
+function TaskRow3({ task, onOpen }) {
   const status = task.status ?? "running";
   return (0, import_react52.createElement)(
     "div",
-    { className: `bt-eng-task${open ? " is-open" : ""}` },
+    { className: "bt-eng-task" },
     (0, import_react52.createElement)("span", { className: "bt-eng-mono bt-eng-task-id" }, taskTitle(task)),
     (0, import_react52.createElement)("span", { className: "bt-tag" }, t(status === "running" ? "Running" : status === "completed" ? "Done" : status === "cancelled" ? "Cancelled" : "Failed")),
     task.model ? (0, import_react52.createElement)("span", { className: "bt-eng-mono bt-eng-task-model" }, task.model) : null,
-    (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", "data-session": task.sessionId, onClick: onOpen }, t(open ? "Hide session" : "View session"))
+    (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", "data-session": task.sessionId, onClick: onOpen }, t("View session"))
   );
 }
 var ROLE_COPY = {
@@ -37165,13 +37228,12 @@ function rolePlain(item) {
 function roleLabel(item) {
   return t(rolePlain(item));
 }
-function RoleRow({ item, roster, actions }) {
-  const [open, setOpen] = (0, import_react52.useState)(null);
+function RoleRow({ item, owner, actions }) {
   const working = item.state === "working";
   const duty = ROLE_COPY[item.id] ? t(ROLE_COPY[item.id].duty) : "";
   const tasks = (item.tasks ?? []).slice(0, 4);
   const work = item.work ?? [];
-  const openTask = (task) => setOpen((current2) => current2?.sessionId === task.sessionId ? null : task);
+  const openTask = (task) => actions.openTaskSession({ ...task, owner, botId: task.botId ?? item.botId, botName: item.name });
   return (0, import_react52.createElement)(
     "div",
     {
@@ -37214,10 +37276,8 @@ function RoleRow({ item, roster, actions }) {
     tasks.length > 0 ? (0, import_react52.createElement)("div", { className: "bt-eng-tasks" }, tasks.map((task) => (0, import_react52.createElement)(TaskRow3, {
       key: task.sessionId,
       task,
-      open: open?.sessionId === task.sessionId,
       onOpen: () => openTask(task)
-    }))) : null,
-    open !== null ? (0, import_react52.createElement)(TaskSessionFeed, { task: open, roster, actions }) : null
+    }))) : null
   );
 }
 function EngineeringSection({ owner, roster, actions, run: run2 }) {
@@ -37302,7 +37362,7 @@ function EngineeringSection({ owner, roster, actions, run: run2 }) {
         (0, import_react52.createElement)("div", { className: "bt-section-title" }, t("Engineering roles")),
         (0, import_react52.createElement)("span", { className: "bt-eng-mono bt-eng-role-project" }, roles.section?.name ?? (roles.name || roles.repo))
       ),
-      roles.items.map((item) => (0, import_react52.createElement)(RoleRow, { key: item.id, item, roster, actions })),
+      roles.items.map((item) => (0, import_react52.createElement)(RoleRow, { key: item.id, item, owner, actions })),
       (0, import_react52.createElement)("div", { className: "bt-note" }, t("These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity."))
     ) : null,
     (0, import_react52.createElement)("div", { className: "bt-section-title bt-eng-sub" }, t("Tickets & Batches")),
@@ -42795,7 +42855,7 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, roster, a
           modelOf(bot, roster) ? null : (0, import_react70.createElement)("div", { className: "bt-note" }, t("Pick a model and {name} can start.", { name: bot.name }))
         ),
         (0, import_react70.createElement)(BotSessions, { key: "sessions", bot, part, run: run2, useSessions, actions, running: roster.partsRunning }),
-        (0, import_react70.createElement)(BotTaskList, { key: "tasks", bot, roster, actions }),
+        (0, import_react70.createElement)(BotTaskList, { key: "tasks", bot, actions }),
         (0, import_react70.createElement)(PermissionRow, { key: "permission", bot, roster, actions, run: run2 }),
         (0, import_react70.createElement)(BotConnectors, { key: "connectors", bot, roster, actions, run: run2 }),
         (0, import_react70.createElement)(
@@ -43984,6 +44044,7 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
     (0, import_react73.createElement)(NotificationWatcher, { key: "ds-bot:notifications", useSessions, useSessionStatus, useRoster, useWork, actions }),
     opening ? (0, import_react_dom12.createPortal)((0, import_react73.createElement)(OpeningCover, { model: opening, column: layout.column }), document.body) : null,
     pane ? (0, import_react_dom12.createPortal)((0, import_react73.createElement)(BotPanel, { pane, leaving: shown === null, room: layout.room, overlay: layout.panel === "overlay", roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds }), document.body) : null,
+    ui2.taskView ? (0, import_react_dom12.createPortal)((0, import_react73.createElement)(TaskSessionView, { key: ui2.taskView.sessionId, task: ui2.taskView, paneLeft: layout.column, roster, actions }), document.body) : null,
     ui2.newChat ? (0, import_react_dom12.createPortal)((0, import_react73.createElement)(NewChat, { key: `${ui2.newChat}:${ui2.newChatSection ?? ""}`, mode: ui2.newChat, sectionId: ui2.newChatSection ?? null, paneLeft: layout.column, roster, actions }), document.body) : null,
     ui2.palette ? (0, import_react_dom12.createPortal)((0, import_react73.createElement)(CommandPalette, { key: ui2.palette.token, start: ui2.palette.query, token: ui2.palette.token, roster, actions, useSessions }), document.body) : null,
     ui2.groupSearch && roster.roomsById[ui2.groupSearch.roomId] ? (0, import_react_dom12.createPortal)((0, import_react73.createElement)(GroupSearch, { key: ui2.groupSearch.token, room: roster.roomsById[ui2.groupSearch.roomId], roster, token: ui2.groupSearch.token, actions }), document.body) : null,
@@ -46639,7 +46700,7 @@ function apply(ctx) {
     isAgentSession: (id) => isAgentSessionId(id),
     openSession: (id) => {
       if (isAgentSessionId(id)) return actions.openAgentSession(id);
-      ui2.set((state) => state.newChat || state.exchange || state.menu || state.palette || state.groupSearch ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null } : state);
+      ui2.set((state) => state.newChat || state.exchange || state.menu || state.palette || state.groupSearch || state.taskView ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, taskView: null } : state);
       setPlain(false);
       const target = partFor(id);
       show2(target);
@@ -46647,7 +46708,7 @@ function apply(ctx) {
     // The conversation replacements withdraw for a plain Session; set the surface
     // before the navigation so the Bot skin never flashes.
     openAgentSession: (sessionId) => {
-      ui2.set((state) => ({ ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, details: null, view: "details", renaming: false, tab: null }));
+      ui2.set((state) => ({ ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, details: null, view: "details", renaming: false, tab: null, taskView: null }));
       setPlain(true);
       show2(sessionId);
     },

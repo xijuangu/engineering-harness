@@ -1,5 +1,5 @@
 import { createElement as h, useEffect, useState } from 'react'
-import { TaskSessionFeed, taskTitle } from './task-feed.js'
+import { taskTitle } from './task-feed.js'
 import { hostText, t } from './i18n.js'
 
 const shortSha = sha => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '')
@@ -80,13 +80,13 @@ function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
 
 // The task a Bot worked, read back from its own Session: the real work behind a role,
 // not a copy kept in this panel.
-function TaskRow({ task, onOpen, open }) {
+function TaskRow({ task, onOpen }) {
   const status = task.status ?? 'running'
-  return h('div', { className: `bt-eng-task${open ? ' is-open' : ''}` },
+  return h('div', { className: 'bt-eng-task' },
     h('span', { className: 'bt-eng-mono bt-eng-task-id' }, taskTitle(task)),
     h('span', { className: 'bt-tag' }, t(status === 'running' ? 'Running' : status === 'completed' ? 'Done' : status === 'cancelled' ? 'Cancelled' : 'Failed')),
     task.model ? h('span', { className: 'bt-eng-mono bt-eng-task-model' }, task.model) : null,
-    h('button', { type: 'button', className: 'bt-soft bt-soft-sm', 'data-session': task.sessionId, onClick: onOpen }, t(open ? 'Hide session' : 'View session')))
+    h('button', { type: 'button', className: 'bt-soft bt-soft-sm', 'data-session': task.sessionId, onClick: onOpen }, t('View session')))
 }
 
 // The built-in role's own label and a one-line duty, in the user's language. The Bot's
@@ -116,13 +116,12 @@ function roleLabel(item) {
 
 // One engineering role: the real Bot behind it, the model it runs with, what it is
 // doing now, and the Sessions of its work, readable here as they really ran.
-function RoleRow({ item, roster, actions }) {
-  const [open, setOpen] = useState(null)
+function RoleRow({ item, owner, actions }) {
   const working = item.state === 'working'
   const duty = ROLE_COPY[item.id] ? t(ROLE_COPY[item.id].duty) : ''
   const tasks = (item.tasks ?? []).slice(0, 4)
   const work = item.work ?? []
-  const openTask = (task) => setOpen(current => current?.sessionId === task.sessionId ? null : task)
+  const openTask = task => actions.openTaskSession({ ...task, owner, botId: task.botId ?? item.botId, botName: item.name })
   return h('div', {
     className: `bt-eng-role ${working ? 'bt-eng-role-working' : ''}`.trim(),
     'data-role': item.id, 'data-state': item.state,
@@ -146,11 +145,8 @@ function RoleRow({ item, roster, actions }) {
       : null,
     tasks.length > 0
       ? h('div', { className: 'bt-eng-tasks' }, tasks.map(task => h(TaskRow, {
-          key: task.sessionId, task, open: open?.sessionId === task.sessionId, onOpen: () => openTask(task),
+          key: task.sessionId, task, onOpen: () => openTask(task),
         })))
-      : null,
-    open !== null
-      ? h(TaskSessionFeed, { task: open, roster, actions })
       : null)
 }
 
@@ -217,7 +213,7 @@ export function EngineeringSection({ owner, roster, actions, run }) {
           h('div', { className: 'bt-eng-head' },
             h('div', { className: 'bt-section-title' }, t('Engineering roles')),
             h('span', { className: 'bt-eng-mono bt-eng-role-project' }, roles.section?.name ?? (roles.name || roles.repo))),
-          roles.items.map(item => h(RoleRow, { key: item.id, item, roster, actions })),
+          roles.items.map(item => h(RoleRow, { key: item.id, item, owner, actions })),
           h('div', { className: 'bt-note' }, t('These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.')))
       : null,
     h('div', { className: 'bt-section-title bt-eng-sub' }, t('Tickets & Batches')),

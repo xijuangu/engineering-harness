@@ -608,7 +608,7 @@ export function apply(ctx) {
     openSession: (id) => {
       // A DSH Agent Session id lands on the plain surface, not the Bot skin.
       if (isAgentSessionId(id)) return actions.openAgentSession(id)
-      ui.set(state => (state.newChat || state.exchange || state.menu || state.palette || state.groupSearch ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null } : state))
+      ui.set(state => (state.newChat || state.exchange || state.menu || state.palette || state.groupSearch || state.taskView ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, taskView: null } : state))
       setPlain(false)
       const target = partFor(id)
       show(target)
@@ -616,7 +616,7 @@ export function apply(ctx) {
     // The conversation replacements withdraw for a plain Session; set the surface
     // before the navigation so the Bot skin never flashes.
     openAgentSession: (sessionId) => {
-      ui.set(state => ({ ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, details: null, view: 'details', renaming: false, tab: null }))
+      ui.set(state => ({ ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, details: null, view: 'details', renaming: false, tab: null, taskView: null }))
       setPlain(true)
       show(sessionId)
     },

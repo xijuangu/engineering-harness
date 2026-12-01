@@ -261,7 +261,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       const mergerBot = batch.bots?.merger === undefined ? undefined : rt.botOf(batch.bots.merger)
       const merger = await runSession({
         title: `${batch.id} Merger`, cwd: path, route: batch.route, role: 'verify', signal,
-        ...(mergerBot === undefined ? {} : { bot: mergerBot, task: { kind: 'batch', id: batch.id, attempt: 1, role: 'merger' } }),
+        ...(mergerBot === undefined ? {} : { bot: mergerBot, task: { kind: 'batch', id: batch.id, owner: batch.owner, attempt: 1, role: 'merger' } }),
         record: async (sessionId) => { batch.integration.session = sessionId; await persist() },
         onConfig: (config) => { batch.integration.config = config; void persist().catch(() => {}) },
         onSkill: (entry) => {
@@ -322,7 +322,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         scope: `Approved Spec\n${batch.spec}\n\nApproved Tickets\n${batch.tickets.map(member => member.ticket).join('\n\n')}`,
         record: async (role, id) => { batch.review.sessions[role] = id; await persist() },
         botFor: role => (batch.bots?.[role] === undefined ? undefined : rt.botOf(batch.bots[role])),
-        taskFor: role => ({ kind: 'batch', id: batch.id, role }),
+        taskFor: role => ({ kind: 'batch', id: batch.id, owner: batch.owner, role }),
         onAxis: (role, text) => settleReviewWork(holder, reviewWorks, role, text),
         onConfig: (role, config) => {
           batch.review.config = { ...batch.review.config, [role]: config }
@@ -422,7 +422,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         break
       }
     } catch (error) {
-      batch.status = signal.aborted ? 'interrupted' : 'blocked'
+      batch.status = signal.aborted || error?.endReason === 'cancelled' ? 'interrupted' : 'blocked'
       batch.error = errorText(error)
       await Promise.allSettled(workers.values())
     }

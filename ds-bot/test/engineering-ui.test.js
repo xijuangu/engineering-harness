@@ -166,6 +166,13 @@ test('api/bot engineering state prepares every roster role as a real Bot of the 
   assert.equal(stateB.value.roles.section.name, 'roles-b')
   assert.notEqual(stateB.value.roles.items[1].botId, firstIds[1])
   assert.equal(Object.keys(rt.state.bots).length, botCount + 18)
+  const settledTask = { sessionId: 'settled-task-a', status: 'completed' }
+  rt.state.bots[firstIds[1]].tasks = [settledTask]
+  rt.taskOwners.set(settledTask.sessionId, { botId: firstIds[1], task: settledTask })
+  await rt.save()
+  const outsideProject = await call('engineering-task-stop', { owner: mainId, sessionId: 'settled-task-a' })
+  assert.equal(outsideProject.ok, false)
+  assert.match(outsideProject.error.message, /task of this project/)
 
   // Switching back shows the first project's Bots again.
   await call('engineering-project-select', { repo: repoA })
@@ -173,6 +180,8 @@ test('api/bot engineering state prepares every roster role as a real Bot of the 
   assert.equal(back.value.roles.repo, repoA)
   assert.deepEqual(back.value.roles.items.map(item => item.botId), firstIds)
   assert.equal(Object.keys(rt.state.bots).length, botCount + 18)
+  const alreadySettled = await call('engineering-task-stop', { owner: mainId, sessionId: 'settled-task-a' })
+  assert.deepEqual(alreadySettled, { ok: true, value: false })
 })
 
 test('api/bot serves pinned plain-text diffs for delivered tickets and batches in the active project', async t => {
@@ -529,7 +538,7 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
 // task record without an id or attempt still reads neutrally and stays openable.
 test('Chinese engineering panel and Bot details localize dynamic role copy, task axes, session buttons and roster problems', async () => {
   const { outputFiles } = await build({
-    stdin: { contents: "export { EngineeringSection } from './src/client/engineering-panel.js'\nexport { BotTaskList } from './src/client/task-feed.js'\nexport { installLocale, DICTIONARY } from './src/client/i18n.js'", resolveDir: PLUGIN },
+    stdin: { contents: "export { EngineeringSection } from './src/client/engineering-panel.js'\nexport { BotTaskList, TaskSessionView } from './src/client/task-feed.js'\nexport { installLocale, DICTIONARY } from './src/client/i18n.js'", resolveDir: PLUGIN },
     bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
     external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
   })
@@ -580,7 +589,7 @@ test('Chinese engineering panel and Bot details localize dynamic role copy, task
     module: mod, exports: mod.exports, document: dom.window.document, window: dom.window,
     require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: n => n } : {}),
   })
-  const { EngineeringSection, BotTaskList, installLocale, DICTIONARY } = mod.exports
+  const { EngineeringSection, BotTaskList, TaskSessionView, installLocale, DICTIONARY } = mod.exports
   const collect = (match, root = concrete, out = []) => {
     const walk = (node) => {
       if (node === null || node === undefined || typeof node !== 'object') return
@@ -620,7 +629,12 @@ test('Chinese engineering panel and Bot details localize dynamic role copy, task
     },
     tickets: [], batches: [],
   }
-  const actions = { engineeringState: async () => state, engineeringTaskPage: async () => ({ items: [], cursor: null }) }
+  const openedTasks = []
+  const actions = {
+    engineeringState: async () => state,
+    engineeringTaskPage: async () => ({ items: [], cursor: null }),
+    openTaskSession: task => openedTasks.push(task),
+  }
   const off = installLocale({
     bind: () => (key, params) => {
       const txt = DICTIONARY.zh[key] ?? key
@@ -664,30 +678,13 @@ test('Chinese engineering panel and Bot details localize dynamic role copy, task
     assert.match(text(rowOf('standards')), /这个 Bot 还没有设置模型。/)
     assert.match(text(rowOf('verifier')), /deepseek\/deepseek-flash 当前不可用。/)
 
-    // View/Hide session is a conditional button the literal scan misses.
     const viewBtn = collect(n => n.type === 'button' && n.props?.['data-session'] === 'session-standards', rowOf('standards'))[0]
     assert.equal(text(viewBtn), '查看会话')
-
-    // Expand and collapse a task Session in place. A single-role panel keeps the fake
-    // React's hook order stable while the feed mounts and unmounts.
-    hookStores.clear()
-    const soloState = { ...state, roles: { ...state.roles, items: [state.roles.items.find(item => item.id === 'standards')] } }
-    const soloActions = { engineeringState: async () => soloState, engineeringTaskPage: async () => ({ items: [], cursor: null }) }
-    renderFn = () => expand({ type: EngineeringSection, props: { owner: 'main-1', roster: { readOnly: false }, actions: soloActions, run: p => Promise.resolve(p).then(() => true) } }, '0')
-    rerender()
-    await settle()
-    const soloView = collect(n => n.type === 'button' && n.props?.['data-session'] === 'session-standards')[0]
-    assert.equal(text(soloView), '查看会话')
-    soloView.props.onClick()
-    await settle()
-    const openedRow = collect(n => n.type === 'div' && n.props?.['data-role'] === 'standards')[0]
-    const hideBtn = collect(n => n.type === 'button' && n.props?.['data-session'] === 'session-standards', openedRow)[0]
-    assert.equal(text(hideBtn), '收起会话')
-    assert.ok(collect(n => n.props?.className === 'bt-task-feed', openedRow)[0], 'the task Session log opens in place')
-    hideBtn.props.onClick()
-    await settle()
-    const closedRow = collect(n => n.type === 'div' && n.props?.['data-role'] === 'standards')[0]
-    assert.equal(text(collect(n => n.type === 'button' && n.props?.['data-session'] === 'session-standards', closedRow)[0]), '查看会话')
+    viewBtn.props.onClick()
+    assert.equal(openedTasks.at(-1)?.sessionId, 'session-standards', 'the panel opens its original task in the main view')
+    assert.equal(openedTasks.at(-1).botId, 'bot-stand')
+    assert.equal(openedTasks.at(-1).owner, 'main-1')
+    assert.equal(collect(n => n.props?.className === 'bt-task-feed').length, 0)
 
     // Bot details render the same task attribution and session buttons from the Bot's own history.
     hookStores.clear()
@@ -700,9 +697,38 @@ test('Chinese engineering panel and Bot details localize dynamic role copy, task
     const detailView = collect(n => n.type === 'button' && n.props?.['data-session'] === 'session-standards')[0]
     assert.equal(text(detailView), '查看会话')
     detailView.props.onClick()
+    assert.equal(openedTasks.length, 2)
+    assert.equal(openedTasks.at(-1).sessionId, 'session-standards', 'Bot details open the same task in the main view')
+    assert.equal(openedTasks.at(-1).botId, 'bot-stand')
+    assert.equal(collect(n => n.props?.className === 'bt-task-feed').length, 0)
+
+    hookStores.clear()
+    const stopRequests = []
+    const selectedTask = { ...openedTasks[0], status: 'running' }
+    let open = true
+    const viewActions = {
+      ...actions,
+      engineeringTaskStop: async request => { stopRequests.push(request); return true },
+      closeTaskSession: () => { open = false; rerender() },
+    }
+    const observed = { ...selectedTask }
+    const team = { byId: { 'bot-stand': { name: 'Standards', tasks: [observed] } } }
+    renderFn = () => open ? expand({ type: TaskSessionView, props: { task: selectedTask, roster: team, actions: viewActions, paneLeft: 280 } }, '0') : null
+    rerender()
     await settle()
-    assert.equal(text(collect(n => n.type === 'button' && n.props?.['data-session'] === 'session-standards')[0]), '收起会话')
-    assert.ok(collect(n => n.props?.className === 'bt-task-feed')[0], 'Bot details open the task Session log')
+    assert.match(text(collect(n => n.type === 'h1')[0]), /Standards.*doc-review.*#1/)
+    assert.equal(collect(n => n.type === 'input' || n.type === 'textarea').length, 0)
+    const button = label => collect(n => n.type === 'button' && text(n) === label)[0]
+    const stop = button('停止')
+    assert.ok(stop, 'an active task offers a stop control in the main view')
+    await stop.props.onClick()
+    assert.deepEqual(stopRequests.map(request => [request.owner, request.sessionId]), [['main-1', 'session-standards']])
+    assert.equal(button('停止').props.disabled, true)
+    observed.status = 'cancelled'
+    rerender()
+    assert.equal(button('停止'), undefined)
+    button('返回对话').props.onClick()
+    assert.equal(concrete, null)
   } finally {
     off()
   }

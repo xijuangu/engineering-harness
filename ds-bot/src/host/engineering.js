@@ -621,7 +621,7 @@ export function install(rt) {
       if (bot === undefined) throw new Error(`The ${label} Bot of this attempt is no longer on the team. Prepare the project roster and start a new attempt.`)
       return bot
     }
-    const taskOf = (role) => ({ kind: ticket.batch === undefined ? 'ticket' : 'batch', id: ticket.id,
+    const taskOf = (role) => ({ kind: ticket.batch === undefined ? 'ticket' : 'batch', id: ticket.id, owner: ticket.owner,
       attempt: attempt.number, role, ...(attempt.work === undefined ? {} : { work: attempt.work }) })
     try {
       await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -1155,6 +1155,17 @@ export function install(rt) {
       else rt.onWorkAbandoned = previous
     }
   }, 'ds-bot: engineering abandoned work')
+
+  async function projectTask(owner, sessionId) {
+    const projectState = await projects.listState(owner)
+    const roster = projectState.active?.rosters?.[owner]
+    const entry = rt.taskOf?.(sessionId)
+    if (entry === undefined || roster === undefined || !Object.values(roster.bots ?? {}).includes(entry.botId)) {
+      throw new Error('That Session is not an engineering task of this project.')
+    }
+    return entry.task
+  }
+
   rt.engineering = {
     prepareRosters,
     async recover() {
@@ -1182,17 +1193,15 @@ export function install(rt) {
     selectProject,
     removeProject: args => projects.remove(args),
     diff: (args, signal) => diff(args, signal),
-    // The read-only log of one of this project's task Sessions, for the panel and the
-    // Bot's details. Only a Session this project's roster Bot really worked is served.
     async taskPage({ owner, sessionId, cursor }) {
-      const projectState = await projects.listState(owner)
-      const roster = projectState.active?.rosters?.[owner]
-      const task = rt.taskOf?.(sessionId)
-      if (task === undefined || roster === undefined || !Object.values(roster.bots ?? {}).includes(task.botId)) {
-        throw new Error('That Session is not an engineering task of this project.')
-      }
+      await projectTask(owner, sessionId)
       if (typeof rt.taskPage !== 'function') throw new Error('This Host cannot read a task Session.')
       return rt.taskPage(sessionId, cursor)
+    },
+    async stopTask({ owner, sessionId }) {
+      const task = await projectTask(owner, sessionId)
+      checkWrite()
+      return task?.status === 'running' && runSession.cancelTask(sessionId)
     },
     async mergeTicket(args, signal) {
       if (typeof args?.id !== 'string' || !ticketId.test(args.id)) throw new Error('Use a lowercase Ticket slug of at most 40 characters.')

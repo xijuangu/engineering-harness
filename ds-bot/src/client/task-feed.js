@@ -1,6 +1,6 @@
-import { createElement as h, useEffect, useState } from 'react'
+import { createElement as h, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ChatRows } from './cells.js'
-import { t } from './i18n.js'
+import { hostText, t } from './i18n.js'
 
 // The work a task Session really did, in the user's language. A settled record keeps
 // its id, attempt and axis; an older record may lack them, so each part is shown only
@@ -16,22 +16,27 @@ export function taskTitle(task) {
 
 // A task Session's own log, read-only: what a Bot really did on one Ticket or batch.
 // Pages come from the host, newest first; the viewer never writes to the Session.
-export function TaskSessionFeed({ task, roster, actions }) {
+function TaskSessionFeed({ task, roster, actions }) {
   const [view, setView] = useState({ items: [], cursor: null, loading: true, failed: false, pages: 0 })
+  const request = useRef(0)
   const sessionId = task.sessionId
   const load = (cursor) => {
-    if (typeof actions?.engineeringTaskPage !== 'function') return
+    const token = ++request.current
     setView(current => ({ ...current, loading: true, failed: false }))
-    Promise.resolve(actions.engineeringTaskPage({ sessionId, cursor })).then((page) => {
+    Promise.resolve(actions.engineeringTaskPage({ owner: task.owner, sessionId, cursor })).then((page) => {
+      if (token !== request.current) return
       const incoming = Array.isArray(page?.items) ? page.items : []
-      setView(current => ({ items: [...incoming, ...current.items], cursor: page?.cursor ?? null,
+      setView(current => ({ items: cursor === undefined ? incoming : [...incoming, ...current.items], cursor: page?.cursor ?? null,
         loading: false, failed: false, pages: current.pages + 1 }))
-    }).catch(() => setView(current => ({ ...current, loading: false, failed: true })))
+    }).catch(() => {
+      if (token === request.current) setView(current => ({ ...current, loading: false, failed: true }))
+    })
   }
   useEffect(() => {
     setView({ items: [], cursor: null, loading: true, failed: false, pages: 0 })
     load(undefined)
-  }, [sessionId])
+    return () => { request.current++ }
+  }, [sessionId, task.status])
   // The Bot speaks for this Session in the log, so its own rows carry its name.
   const viewRoster = {
     ...roster,
@@ -40,7 +45,7 @@ export function TaskSessionFeed({ task, roster, actions }) {
   const status = task.status ?? 'running'
   return h('div', { className: 'bt-task-feed', 'data-session': sessionId },
     h('div', { className: 'bt-eng-meta' },
-      h('span', { className: 'bt-tag' }, t(status === 'running' ? 'Running' : status === 'completed' ? 'Done' : status === 'cancelled' ? 'Cancelled' : 'Failed')),
+      h('span', { className: 'bt-tag', role: 'status' }, t(status === 'running' ? 'Running' : status === 'completed' ? 'Done' : status === 'cancelled' ? 'Cancelled' : 'Failed')),
       task.model ? h('span', { className: 'bt-eng-mono' }, task.model) : null,
       h('span', { className: 'bt-eng-mono' }, sessionId)),
     h('div', { className: 'bt-eng-actions' },
@@ -55,15 +60,57 @@ export function TaskSessionFeed({ task, roster, actions }) {
           : h('div', { className: 'bt-task-log' }, h(ChatRows, { items: view.items, sessionId, roster: viewRoster, actions })))
 }
 
+export function TaskSessionView({ task, roster, actions, paneLeft }) {
+  const dialog = useRef(null)
+  const title = useId()
+  const [stopping, setStopping] = useState(false)
+  const [stopError, setStopError] = useState('')
+  const bot = roster.byId?.[task.botId]
+  const live = bot?.tasks?.find(entry => entry.sessionId === task.sessionId)
+  const current = { ...task, status: live?.status ?? task.status, model: live?.model ?? task.model }
+  const canStop = current.status === 'running' && !roster.readOnly
+  const stop = async () => {
+    setStopping(true)
+    setStopError('')
+    try {
+      const accepted = await actions.engineeringTaskStop({ owner: task.owner, sessionId: task.sessionId })
+      if (!accepted) setStopping(false)
+    } catch (error) {
+      setStopping(false)
+      setStopError(hostText(error?.message ?? String(error)))
+    }
+  }
+  useLayoutEffect(() => {
+    const node = dialog.current
+    node.showModal()
+    return () => node.close()
+  }, [])
+  return h('dialog', {
+    ref: dialog, className: 'bt-task-view', style: { left: paneLeft }, 'aria-labelledby': title,
+    onCancel: event => { event.preventDefault(); actions.closeTaskSession() },
+  },
+  h('header', { className: 'bt-task-header' },
+    h('button', { type: 'button', className: 'bt-soft', onClick: actions.closeTaskSession }, t('Back to chat')),
+    h('h1', { id: title }, `${bot?.name ?? task.botName ?? t('Bot')} · ${taskTitle(task)}`),
+    canStop ? h('button', { type: 'button', className: 'bt-soft', disabled: stopping, onClick: stop }, t('Stop')) : null),
+  stopError ? h('div', { className: 'bt-eng-err bt-task-error', role: 'alert' }, stopError) : null,
+  h(TaskSessionFeed, { task: current, roster, actions }))
+}
+
 export const TASK_FEED_CSS = `
-.bt-task-feed{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:10px;border:1px dashed var(--bt-line);background:var(--bt-main)}
-.bt-task-log{display:flex;flex-direction:column;gap:6px;max-height:360px;overflow:auto}
+.bt-task-view{position:fixed;inset:var(--dsh-frame-chrome-top,0px) 0 0 0;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;border:0;background:var(--bt-main);color:var(--bt-ink);font-family:var(--bt-font)}
+.bt-task-view[open]{display:flex;flex-direction:column}
+.bt-task-view::backdrop{background:transparent}
+.bt-task-header{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 20px;border-bottom:1px solid var(--bt-line)}
+.bt-task-header h1{flex:1;min-width:120px;margin:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.bt-task-view button:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px}
+.bt-task-error{padding:8px 20px 0}
+.bt-task-feed{display:flex;flex:1;min-height:0;flex-direction:column;gap:8px;padding:12px 20px}
+.bt-task-log{display:flex;flex:1;min-height:0;flex-direction:column;gap:6px;overflow:auto;overscroll-behavior:contain}
 `
 
-// The engineering tasks one Bot worked, newest first, each readable in place. Shown
-// in the Bot's own details, so the work can be opened from the Bot it belongs to.
-export function BotTaskList({ bot, roster, actions }) {
-  const [open, setOpen] = useState(null)
+// The engineering tasks one Bot worked, newest first.
+export function BotTaskList({ bot, actions }) {
   const tasks = (bot?.tasks ?? []).slice(0, 8)
   if (tasks.length === 0) return null
   return h('div', { className: 'bt-drawer-model' },
@@ -75,8 +122,7 @@ export function BotTaskList({ bot, roster, actions }) {
         h('span', { className: 'bt-tag' }, t(status === 'running' ? 'Running' : status === 'completed' ? 'Done' : status === 'cancelled' ? 'Cancelled' : 'Failed')),
         h('button', {
           type: 'button', className: 'bt-soft bt-soft-sm', 'data-session': task.sessionId,
-          onClick: () => setOpen(current => current === task.sessionId ? null : task.sessionId),
-        }, t(open === task.sessionId ? 'Hide session' : 'View session')))
-    })),
-    open === null ? null : h(TaskSessionFeed, { task: tasks.find(task => task.sessionId === open) ?? { sessionId: open, botId: bot.id }, roster, actions }))
+        onClick: () => actions.openTaskSession({ ...task, botId: bot.id, botName: bot.name }),
+      }, t('View session')))
+    })))
 }
