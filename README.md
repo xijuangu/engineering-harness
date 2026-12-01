@@ -14,6 +14,8 @@ Engineering Harness is a preview of ticket-based engineering on [DeepSeek Harnes
 
 The preview package is `engineering-harness-ds-bot@0.1.0-preview.1`. Use DSH **0.2.2-rc.1** and Node.js **24** for the Web instructions below. Start with a separate DSH home for the preview. The original DS Bot and the preview share a plugin ID, so use one of them per profile.
 
+Our audit of the pinned DSH host found 11 dependency advisories, five high and six moderate. Read the affected versions and upstream records before installing. [DSH runtime advisories](ds-bot/README.md#dsh-runtime-advisories)
+
 See [package installation and Skill setup](ds-bot/README.md#install) for Web and DSH Desktop. The first launch creates Chief. Register a Git repository in **Engineering**, then configure the specialist Bots' models and instructions before approving the first ticket.
 
 ## Run from source

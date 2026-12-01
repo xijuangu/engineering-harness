@@ -14,6 +14,8 @@ Engineering Harness 是基于 [DS Bot](https://github.com/Fei-Craft/DS-Bot) 的�
 
 首发包名为 `engineering-harness-ds-bot@0.1.0-preview.1`。Web 安装使用 **DSH 0.2.2-rc.1** 和 **Node.js 24**。为预览版准备独立 DSH 数据目录。原版 DS Bot 与预览版使用同一插件 ID，每个 profile 只装其中一个。
 
+本次审计在固定的 DSH 宿主中发现 11 条依赖公告，其中 5 条高危、6 条中危。请在安装前查看受影响的版本及上游公告。[DSH 宿主依赖公告](ds-bot/README.md#dsh-runtime-advisories)
+
 按[插件安装说明](ds-bot/README.md#install)加载预览版 `.tgz` 并准备 Matt Skills。首次打开后会出现 Chief。在 **Engineering** 中登记 Git 仓库，再给专项 Bot 配置各自的模型与说明，然后开始第一张工单。
 
 ## 从源码启动
