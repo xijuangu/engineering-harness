@@ -112,6 +112,35 @@ test('api/bot engineering endpoints manage projects and require confirmation for
   assert.equal(removed.value.projects.length, 1)
 })
 
+test('an engineering batch checks the current model catalog after a settings update', async t => {
+  const { root, rt, ctx, call } = bootHost(t)
+  let served = true
+  ctx.llm.listProviders = () => [{ id: 'mock' }]
+  ctx.llm.listModels = async () => served ? [{ id: 'model' }] : []
+  await rt.bootstrap()
+  const repo = makeGitRepo(root, 'model-catalog')
+  const owner = rt.state.mainBotIds[0]
+  const registered = await call('engineering-project-register', { repo })
+  assert.equal(registered.ok, true, registered.error?.message)
+  const sessionId = rt.chatOf(owner)
+  const start = id => ctx.registeredTools.get('engineering_spec').execute({
+    action: 'start', id, spec: 'Approved Spec', review: false,
+    tickets: [{ id: `${id}-ticket`, ticket: 'Approved Ticket', blockedBy: [] }],
+  }, {
+    signal: new AbortController().signal,
+    agent: { id: sessionId, session: { requestHeader: () => ({ config: { provider: 'mock', model: 'model' } }) } },
+  })
+
+  await ctx.emitAsync('settings/document-updated')
+  assert.equal(rt.isUsable('mock/model'), false, 'the cached catalog is empty before the next read')
+  const accepted = JSON.parse(await start('catalog-reloaded'))
+  assert.equal(accepted.status, 'running')
+
+  served = false
+  await ctx.emitAsync('settings/document-updated')
+  await assert.rejects(start('model-removed'), /Merger Bot .* uses mock\/model, which is not served/)
+})
+
 test('api/bot engineering state prepares every roster role as a real Bot of the project', async t => {
   const { root, rt, ctx, call } = bootHost(t)
   await rt.bootstrap()

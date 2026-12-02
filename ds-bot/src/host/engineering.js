@@ -177,14 +177,19 @@ export function install(rt) {
   }
   // A role this work needs must be a live Bot whose model is served, or the start
   // names the role and Bot that must be fixed first.
-  function checkRoles(owner, roster, roles) {
+  async function checkRoles(owner, roster, roles) {
     if (roster === undefined) return
+    // A settings change clears the cached catalog before its next read. Use the
+    // returned snapshot so the check never treats that gap as an unavailable model.
+    const models = await rt.catalog?.()
     for (const role of roles) {
       const entry = ROSTER_ROLES.find(item => item.role === role)
       const bot = rosterBot(rt, { owner, roster, role })
       if (bot === undefined) throw new Error(`The ${entry.label} Bot is missing from this project. Select the project again to prepare the roster.`)
       if (!bot.model) throw new Error(`The ${entry.label} Bot ${bot.name} has no model. Set one in its Bot settings before starting this work.`)
-      if (rt.isUsable?.(bot.model) === false) throw new Error(`The ${entry.label} Bot ${bot.name} uses ${bot.model}, which is not served right now. Set a served model in its Bot settings before starting this work.`)
+      const usable = models === undefined ? rt.isUsable?.(bot.model)
+        : models.some(model => model.ref === bot.model && model.needsKey !== true)
+      if (usable === false) throw new Error(`The ${entry.label} Bot ${bot.name} uses ${bot.model}, which is not served right now. Set a served model in its Bot settings before starting this work.`)
     }
   }
 
@@ -907,7 +912,7 @@ export function install(rt) {
     const project = await projectOfTicket(ticket.owner, ticket.project, signal)
     const roster = await rosterFor(ticket.owner, project, { create: true })
     if (roster !== undefined) {
-      checkRoles(ticket.owner, roster, [workRoleOf(attempt), ...(wantsReview(ticket) ? REVIEW_AXES : [])])
+      await checkRoles(ticket.owner, roster, [workRoleOf(attempt), ...(wantsReview(ticket) ? REVIEW_AXES : [])])
       attempt.bots = roleBots(ticket.owner, roster)
       if (ticket.batch !== undefined) {
         const batchWork = batchWorkId(ticket.batch)

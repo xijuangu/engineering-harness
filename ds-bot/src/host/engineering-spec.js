@@ -469,7 +469,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     const roster = await rosterFor(batch.owner, batch.project, { create: true })
     if (roster !== undefined) {
       const reviewers = wantsFinalReview(batch) || batch.tickets.some(ticket => ticket.review) ? REVIEW_AXES : []
-      checkRoles(batch.owner, roster, ['merger', 'implementer', ...reviewers])
+      await checkRoles(batch.owner, roster, ['merger', 'implementer', ...reviewers])
       batch.bots = roleBots(batch.owner, roster)
       openBatchWork(batch, roster)
     }
