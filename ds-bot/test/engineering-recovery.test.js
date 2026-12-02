@@ -480,6 +480,36 @@ test('accepting a reviewed candidate preserves its rework finding in the merged 
   await assert.rejects(fixture.call({ action: 'rework', id: 'accepted-finding', attempt: 1 }), /already has a delivered candidate/)
 })
 
+test('large changes and base standards stay readable without injecting the whole evidence into reviews', async t => {
+  const changed = `${'x'.repeat(140_000)}\nLast changed line.\n`
+  const standards = `${'Follow the public interface.\n'.repeat(1_500)}Last standard.\n`
+  const fixture = await harness(t, async ({ title, cwd }) => {
+    if (title.endsWith('Reviewer')) return pass
+    await writeFile(join(cwd, 'large.txt'), changed)
+    return { text: 'Finished.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
+  })
+  await writeFile(join(fixture.repo, 'CODING_STANDARDS.md'), standards)
+  git(fixture.repo, 'add', 'CODING_STANDARDS.md')
+  git(fixture.repo, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'Add full standards')
+  await fixture.call({ action: 'start', id: 'large-evidence', spec: 'Approved Spec', ticket: 'Approved Ticket' })
+  const attempt = await fixture.settle('large-evidence', 1)
+  assert.equal(attempt.status, 'delivered', attempt.error)
+  const receipt = JSON.parse(await fixture.call({ action: 'status', id: 'large-evidence' }))
+  const standardsPath = join(receipt.attemptEvidence, 'base-standards.md')
+  const diffPath = join(receipt.attemptEvidence, 'candidate.diff')
+  const standardsPrompt = fixture.prompts.get(attempt.sessions.standards)
+  const specPrompt = fixture.prompts.get(attempt.sessions.spec)
+  assert.ok(standardsPrompt.includes(standardsPath))
+  assert.ok(!standardsPrompt.includes('Last standard.'))
+  assert.ok(!specPrompt.includes(standardsPath))
+  assert.ok([standardsPrompt, specPrompt].every(prompt => prompt.includes(diffPath) && !prompt.includes('Last changed line.')))
+  assert.ok((await readFile(standardsPath, 'utf8')).includes('Last standard.'))
+  const diff = await fixture.runtime.engineering.diff({ owner: 'main', kind: 'ticket', id: 'large-evidence' })
+  assert.equal(diff.sha, attempt.candidate)
+  assert.equal(diff.diff, await readFile(diffPath, 'utf8'))
+  assert.match(diff.diff, /Last changed line\./)
+})
+
 test('a delivered Ticket takes a post-review branch tip through adopt, re-verification, fresh dual axes, and merge', async t => {
   const testHarness = await harness(t, async ({ title, cwd }) => {
     if (title === 'drift-ticket Implementer') {

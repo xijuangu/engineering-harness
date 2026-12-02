@@ -8,7 +8,7 @@ import { branchTip, manualCandidate, mergeDelivered, openAdoptedCheckout, openCh
 import { reviewPair, reviewResult, sessionRunner, verificationRecord } from './engineering-sessions.js'
 import { ensureRoster, ROSTER_ROLES, rosterBot, rosterView } from './engineering-roster.js'
 import { installSpec } from './engineering-spec.js'
-import { atomicWrite, inOrder, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
+import { atomicWrite, inOrder, promptEvidence, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
 import { output } from './tools.js'
 
 const MAIN_GUIDANCE = [
@@ -637,7 +637,11 @@ export function install(rt) {
     try {
       await mkdir(directory, { recursive: true, mode: 0o700 })
       signal.throwIfAborted()
-      const standardsText = base.standards ? `Pinned repository standards\n${base.standards}` : 'No repository standards file was present in the pinned commit.'
+      const standardsPath = join(directory, 'base-standards.md')
+      if (base.standards) await evidence('base-standards.md', `${base.standards}\n`)
+      const standardsText = base.standards
+        ? `Pinned repository standards\n${promptEvidence(base.standards, standardsPath)}`
+        : 'No repository standards file was present in the pinned commit.'
       const prior = ticket.attempts.at(-2)
       const priorFindings = prior === undefined ? '' : `\nPrevious attempt to address\n${JSON.stringify({ reviews: prior.reviews, error: prior.error, integration: attempt.retryReason })}`
       let verification = ''
@@ -772,6 +776,7 @@ export function install(rt) {
         const reviewWorks = openReviewWorks(attempt)
         await reviewPair(runSession, { title: ticket.id, cwd: reviewerCwd, route: attempt.route, signal,
           base, commit: candidate.commit, diff: candidate.diff, verification,
+          diffPath: join(directory, 'candidate.diff'), standardsPath,
           scope: `Approved Spec\n${ticket.spec}\n\nApproved Ticket\n${ticket.body}`,
           record: (role, id) => recordSession(role)(id),
           onSkill: saveSkill,

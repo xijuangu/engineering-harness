@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { headOf } from './text.js'
 
 export const ticketId = /^[a-z0-9][a-z0-9-]{0,39}$/
-const MAX_DIFF = 128_000
+const INLINE_EVIDENCE = 16_000
 export const textParam = description => ({ type: 'string', description })
 
 export function requiredText(value, label) {
@@ -29,8 +30,12 @@ export async function recordedDiff(file) {
     if (error.code === 'ENOENT') throw new Error('No recorded diff for this delivery.')
     throw error
   }
-  if (diff.length > MAX_DIFF) throw new Error('The recorded delivery diff is too large to show.')
   return diff
+}
+
+export function promptEvidence(text, file) {
+  if (!file || text.length <= INLINE_EVIDENCE) return text
+  return `${headOf(text, INLINE_EVIDENCE)}\n…\nRead the full saved evidence with the read tool at ${file}.`
 }
 
 export async function readState(directory) {

@@ -246,11 +246,14 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     const memberVerification = batch.tickets.map(({ id }) => {
       const text = current.get(id)?.attempts.at(-1)?.verification?.trim()
       return `### Ticket ${id}\n${text || 'No shell verification commands recorded.'}`
-    }).join('\n\n').slice(0, 12_000)
+    }).join('\n\n')
 
     await inspectIntegration(batch.project, batch.base, { tip, signal }, async ({ path, commit, diff, verifyUnchanged }) => {
       const patch = await diff()
-      await atomicWrite(join(evidence, 'integrated.diff'), patch)
+      const diffPath = join(evidence, 'integrated.diff')
+      const standardsPath = join(evidence, 'base-standards.md')
+      await atomicWrite(diffPath, patch)
+      if (batch.base.standards) await atomicWrite(standardsPath, `${batch.base.standards}\n`)
       await atomicWrite(join(evidence, 'members-verification.md'), `${memberVerification}\n`)
       // The Merger's own task: run the project's verification on the integrated SHA
       // in the integration worktree, with its own model and role description. Git
@@ -320,7 +323,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       batch.stage = 'review'
       await save(batch)
       await reviewPair(runSession, { title: batch.id, cwd: path, route: batch.route, signal,
-        base: batch.base, commit, diff: patch, verification,
+        base: batch.base, commit, diff: patch, diffPath, standardsPath, verification,
         scope: `Approved Spec\n${batch.spec}\n\nApproved Tickets\n${batch.tickets.map(member => member.ticket).join('\n\n')}`,
         record: async (role, id) => { batch.review.sessions[role] = id; await persist() },
         botFor: role => (batch.bots?.[role] === undefined ? undefined : rt.botOf(batch.bots[role])),

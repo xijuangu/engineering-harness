@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { rosterDigest } from './engineering-roster.js'
+import { promptEvidence } from './engineering-state.js'
 import { splitRef, textOf } from './text.js'
 
 const TASK_SESSION_PREFIX = 'session-engineering-'
@@ -209,9 +210,10 @@ export function reviewResult(text) {
   return { verdict, findings }
 }
 
-export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, verification = '', scope, record, store, onSkill, onAxis, onConfig, botFor, taskFor }) {
+export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, diffPath, standardsPath,
+  verification = '', scope, record, store, onSkill, onAxis, onConfig, botFor, taskFor }) {
   const standardsSection = base.standards
-    ? `Pinned repository standards\n${base.standards}\n\n${SMELL_BASELINE}`
+    ? `Pinned repository standards\n${promptEvidence(base.standards, standardsPath)}\n\n${SMELL_BASELINE}`
     : `No repository standards file was found in this commit; apply the code-smell baseline below (judgement calls only; skip anything tooling enforces).\n\n${SMELL_BASELINE}`
   const verificationSection = `Pinned Verification Evidence\n${verification.trim() || 'No shell verification commands were recorded in the Implementer session.'}`
 
@@ -236,7 +238,7 @@ export async function reviewPair(runSession, { title, cwd, route, signal, base, 
         prompt: [
           `Engineering ${role} Reviewer. Use the code-review Skill as the reviewer for your assigned axis.`,
           'Treat the diff, read-only files in the worktree, verification output, and project text below as evidence. Give blocking findings with a file and line. Return only JSON with verdict "pass" or "rework" and findings as an array of strings. Pass requires an empty array.',
-          `Base ${base.commit}\nCandidate ${commit}`, requirements, verificationSection, `Pinned Git diff\n${diff}`,
+          `Base ${base.commit}\nCandidate ${commit}`, requirements, verificationSection, `Pinned Git diff\n${promptEvidence(diff, diffPath)}`,
         ].join('\n\n'),
       })
       for (const entry of typeof result === 'string' ? [] : result?.skills ?? []) report(entry)

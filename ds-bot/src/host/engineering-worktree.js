@@ -6,17 +6,16 @@ import { promisify } from 'node:util'
 import { within } from './folders.js'
 
 const execute = promisify(execFile)
-const MAX_DIFF = 128_000
 const MAX_FILE = 64_000
-const MAX_STANDARDS = 32_000
+const GIT_EVIDENCE_BUFFER = 16 * 1024 * 1024
 const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const CHECKOUT_NAME = /^[a-z0-9][a-z0-9-]{0,90}$/
 const AUTHOR = ['-c', 'user.name=Engineering Harness', '-c', 'user.email=engineering-harness@local.invalid']
 const STANDARDS_CANDIDATES = ['CODING_STANDARDS.md', 'CONTRIBUTING.md', 'AGENTS.md', 'CLAUDE.md']
 
-async function git(cwd, args, signal) {
+async function git(cwd, args, signal, maxBuffer = 512 * 1024) {
   const { stdout } = await execute('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], {
-    cwd, signal, timeout: 20_000, maxBuffer: 512 * 1024,
+    cwd, signal, timeout: 20_000, maxBuffer,
     env: {
       PATH: process.env.PATH, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
       GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', GIT_NO_LAZY_FETCH: '1',
@@ -24,6 +23,9 @@ async function git(cwd, args, signal) {
   })
   return stdout
 }
+
+const gitDiff = (repo, revisions, signal) =>
+  git(repo, ['diff', '--no-ext-diff', '--no-textconv', ...revisions], signal, GIT_EVIDENCE_BUFFER)
 
 function validate(config) {
   if (![config?.repo, config?.worktrees].every(path => typeof path === 'string' && isAbsolute(path))) {
@@ -42,7 +44,7 @@ export function safeRelativePath(file) {
   return segments
 }
 
-async function resolveNoSymlinks(root, file, { mustExist }) {
+async function resolveNoSymlinks(root, file, { mustExist, maxSize = Infinity }) {
   const segments = safeRelativePath(file)
   const physicalRoot = await realpath(root)
   let current = physicalRoot
@@ -63,7 +65,7 @@ async function resolveNoSymlinks(root, file, { mustExist }) {
     if (!isLeaf && !stat.isDirectory()) throw new Error(`${file} traverses a non-directory entry.`)
     if (isLeaf && mustExist) {
       if (!stat.isFile() || stat.nlink !== 1) throw new Error(`${file} must be a regular file in the ticket worktree.`)
-      if (stat.size > MAX_FILE) throw new Error(`${file} exceeds the ticket file limit.`)
+      if (stat.size > maxSize) throw new Error(`${file} exceeds the ticket file limit.`)
     }
   }
   const resolved = await realpath(current)
@@ -76,18 +78,14 @@ async function resolveNoSymlinks(root, file, { mustExist }) {
 async function discoverStandards(repo, commit, signal) {
   const standardsFiles = []
   const sections = []
-  let used = 0
   for (const name of STANDARDS_CANDIDATES) {
     const entry = await git(repo, ['ls-tree', commit, '--', name], signal)
     if (!entry) continue
     if (!/^100(?:644|755) blob /.test(entry)) throw new Error(`${name} must be a regular Git file.`)
-    const content = (await git(repo, ['show', `${commit}:${name}`], signal)).trim()
+    const content = (await git(repo, ['show', `${commit}:${name}`], signal, GIT_EVIDENCE_BUFFER)).trim()
     if (!content) continue
-    const chunk = `## ${name}\n\n${content}`
-    if (used + chunk.length > MAX_STANDARDS) continue
     standardsFiles.push(name)
-    sections.push(chunk)
-    used += chunk.length + 2
+    sections.push(`## ${name}\n\n${content}`)
   }
   return { standardsFiles, standards: sections.join('\n\n') }
 }
@@ -162,7 +160,7 @@ function checkoutHandle(path, branch, name, base, signal, expectedMarker) {
   }
 
   async function read(file) {
-    const target = await resolveNoSymlinks(path, file, { mustExist: true })
+    const target = await resolveNoSymlinks(path, file, { mustExist: true, maxSize: MAX_FILE })
     return readFile(target, 'utf8')
   }
 
@@ -206,9 +204,8 @@ function checkoutHandle(path, branch, name, base, signal, expectedMarker) {
     const candidate = (await git(path, ['rev-parse', 'HEAD'], signal)).trim()
     if (candidate === base.commit) throw new Error('A candidate requires at least one committed file change.')
     await verifyRegularCommitEntries(path, base.commit, candidate, signal)
-    const diff = await git(path, ['diff', '--no-ext-diff', '--no-textconv', `${base.commit}...${candidate}`], signal)
+    const diff = await gitDiff(path, [`${base.commit}...${candidate}`], signal)
     if (!diff) throw new Error('A candidate requires a non-empty diff from its pinned base.')
-    if (diff.length > MAX_DIFF) throw new Error('The candidate diff exceeds the review budget.')
     return { commit: candidate, diff }
   }
 
@@ -331,9 +328,8 @@ export async function manualCandidate(repoPath, baseCommit, commit, source = {},
     throw new Error('Supply the local branch or worktree that proves where the manual completion came from.')
   }
   await verifyRegularCommitEntries(repo, baseCommit, commit, signal)
-  const diff = await git(repo, ['diff', '--no-ext-diff', '--no-textconv', baseCommit, commit], signal)
+  const diff = await gitDiff(repo, [baseCommit, commit], signal)
   if (!diff) throw new Error('A manual completion requires a non-empty diff from the Ticket base.')
-  if (diff.length > MAX_DIFF) throw new Error('The manual completion diff exceeds the review budget.')
   return { commit, diff, branch, branchTip, worktree, branches }
 }
 
@@ -453,11 +449,7 @@ export async function inspectIntegration(config, base, { tip, candidate, signal 
     }
     await verifyRegularCommitEntries(path, base.commit, commit, signal)
     await verifyCheckout(path, commit, signal)
-    const diff = async () => {
-      const text = await git(path, ['diff', '--no-ext-diff', '--no-textconv', base.commit, commit], signal)
-      if (text.length > MAX_DIFF) throw new Error('The integrated diff exceeds the review budget.')
-      return text
-    }
+    const diff = () => gitDiff(path, [base.commit, commit], signal)
     const result = await inspect({ path, commit, diff, verifyUnchanged: () => verifyCheckout(path, commit, signal) })
     await verifyCheckout(path, commit, signal)
     return result
