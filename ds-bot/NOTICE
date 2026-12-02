@@ -274,3 +274,7 @@ This distribution modifies DS Bot to add ticket-based engineering workflows.
 See FORK_CHANGES.md for the upstream revision and an overview of the changes.
 The npm package includes this NOTICE and THIRD_PARTY_LICENSES.txt, which carries
 license texts for the dependencies embedded in its generated JavaScript.
+
+Matt Pocock's engineering and productivity Skills
+https://github.com/mattpocock/skills, commit d65391149dbb5fe76478e76fa8d5122b2aa5a70e
+Copyright (c) 2026 Matt Pocock. MIT license in src/host/skills/matt/LICENSE.

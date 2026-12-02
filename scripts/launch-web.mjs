@@ -15,8 +15,8 @@ function usage() {
 Options:
   --repo <path>          Optional initial Git repository path to register
   --worktrees <path>     Optional external worktrees root for --repo
-  --skills <path>        Matt Skills checkout path (default: ./skills-vendor or $MATT_SKILLS_DIR)
-  --home <path>          Preview DSH_HOME path (default: ./.dsh-home)
+  --skills <path>        Optional additional Matt Skills checkout (or $MATT_SKILLS_DIR)
+  --home <path>          Engineering Harness DSH_HOME path (default: ./.dsh-home)
   --patch <path>         Optional additional DSH patch file
   --host <host>          Listen host (default: 127.0.0.1 or $DSH_HOST)
   --port <port>          Listen port (default: 3080 or $DSH_PORT)
@@ -29,7 +29,7 @@ function parseArgs(argv) {
   const opts = {
     repo: undefined,
     worktrees: undefined,
-    skills: process.env.MATT_SKILLS_DIR || join(ROOT, 'skills-vendor'),
+    skills: process.env.MATT_SKILLS_DIR || undefined,
     home: join(ROOT, '.dsh-home'),
     patch: process.env.DSH_PATCH || undefined,
     host: process.env.DSH_HOST || '127.0.0.1',
@@ -151,10 +151,10 @@ const home = resolve(opts.home)
 mkdirSync(home, { recursive: true })
 const canonicalHome = realpathSync(home)
 const agentsHome = join(canonicalHome, 'agents')
-const skillsSource = realpathSync(resolve(opts.skills))
+const skillsSource = opts.skills === undefined ? null : realpathSync(resolve(opts.skills))
 
 prepareProfile(canonicalHome)
-const skillsCount = syncSkills(skillsSource, join(canonicalHome, 'skills'))
+const skillsCount = skillsSource === null ? 0 : syncSkills(skillsSource, join(canonicalHome, 'skills'))
 
 const initial = initialProject(opts.repo, opts.worktrees)
 const patchPath = opts.patch ? resolve(opts.patch) : null

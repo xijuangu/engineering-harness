@@ -11,19 +11,18 @@ import { adopted, beforeSource, beforeTests, dialogue, example, fixedSource, int
 import { noStandardsStart } from './engineering-mock.mjs'
 import { batchCommands, finalReviewFinding, specFiles } from './engineering-spec-fixture.mjs'
 
-const { values: { continuity, launcher: launcherArg }, positionals: [skillsArg, evidenceArg] } = parseArgs({
-  options: { continuity: { type: 'boolean' }, launcher: { type: 'string' } }, allowPositionals: true,
+const { values: { continuity, launcher: launcherArg, evidence: evidenceOption }, positionals: [skillsArg, evidenceArg] } = parseArgs({
+  options: { continuity: { type: 'boolean' }, launcher: { type: 'string' }, evidence: { type: 'string' } },
+  allowPositionals: true,
 })
-if (!skillsArg) throw new Error('Usage: node dev/engineering-smoke.mjs /path/to/Matt-Skills [new-evidence-directory] [--continuity] [--launcher /path/to/start-web.sh]')
 const launcher = launcherArg && await realpath(launcherArg)
-const skills = await realpath(skillsArg)
+const skills = skillsArg && await realpath(skillsArg)
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'core.hooksPath=/dev/null', ...args], { encoding: 'utf8' }).trim()
-const mattBaseline = 'abeeaf95660ba9e8b7c753eb38f441ca707a8823'
-const mattRevision = git(skills, 'rev-parse', 'HEAD')
-git(skills, 'merge-base', '--is-ancestor', mattBaseline, mattRevision)
-const output = evidenceArg && resolve(evidenceArg)
+const destination = evidenceOption ?? evidenceArg
+const output = destination && resolve(destination)
 const plugin = resolve(import.meta.dirname, '..')
 const packageName = JSON.parse(await readFile(join(plugin, 'package.json'), 'utf8')).name
+const mattRevision = (await readFile(join(plugin, 'src/host/skills/matt/REVISION'), 'utf8')).trim()
 const sandbox = await realpath(await mkdtemp(join(tmpdir(), 'ds-bot-engineering-')))
 const home = join(sandbox, 'dsh')
 const repo = join(sandbox, 'fixture')
@@ -166,7 +165,7 @@ test('supports valid issue numbers', () => {
   const base = git(repo, 'rev-parse', 'HEAD')
   const targetBranch = git(repo, 'symbolic-ref', '--short', 'HEAD')
 
-  if (!launcher) {
+  if (!launcher && skills) {
     const skillRoot = join(home, 'skills')
     await mkdir(skillRoot)
     for (const [category, names] of [
@@ -177,6 +176,8 @@ test('supports valid issue numbers', () => {
       for (const name of names) await symlink(join(skills, 'skills', category, name), join(skillRoot, name), 'dir')
     }
 
+  }
+  if (!launcher) {
     const profile = join(home, 'profiles/web')
     await mkdir(join(profile, 'node_modules'), { recursive: true })
     await symlink(plugin, join(profile, 'node_modules', packageName), 'dir')
@@ -206,7 +207,7 @@ test('supports valid issue numbers', () => {
     ...(patches.length ? ['--patch', overlay] : []), '--no-open', '--host', '127.0.0.1', '--port', '0',
   ]
   const boot = () => start(launcher ?? process.execPath, launcher
-    ? ['--home', home, '--skills', skills, ...webArgs]
+    ? ['--home', home, ...(skills ? ['--skills', skills] : []), ...webArgs]
     : ['--import', join(plugin, 'test/harness-resolve.mjs'), join(plugin, 'dev/harness/node_modules/.bin/dsh'), '--profile', 'web', ...webArgs],
   { DEEPSEEK_BASE_URL: mock.url, DEEPSEEK_API_KEY: 'mock-key', DSH_NODE: process.execPath, DSH_PATCH: '' },
   /dsh web: (http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Za-z0-9_-]+)\s/)
@@ -216,7 +217,7 @@ test('supports valid issue numbers', () => {
       if (error.code !== 'ENOENT') throw error
       return null
     })
-    assert.equal(installed, join(skills, 'skills', 'engineering', 'codebase-design'), 'The launcher must install codebase-design before Web starts')
+    assert.equal(installed, skills ? join(skills, 'skills', 'engineering', 'codebase-design') : null)
     const loadedPlugin = await realpath(join(home, 'profiles', 'web', 'node_modules', packageName))
     assert.equal(loadedPlugin, await realpath(plugin), 'The launcher must load this worktree’s ds-bot')
     const loadedFork = git(loadedPlugin, 'rev-parse', 'HEAD')
@@ -769,7 +770,7 @@ test('supports valid issue numbers', () => {
         await copyFile(join(evidence, folder, name), join(output, folder, name))
       }
     }
-    const result = { upstream: '5e9b7da8882da3b68d8a0624342708c2150a9156', dsh: '0.2.2-rc.1', mattBaseline, mattRevision, node: process.version,
+    const result = { upstream: '5e9b7da8882da3b68d8a0624342708c2150a9156', dsh: '0.2.2-rc.1', mattRevision, node: process.version,
       fork: git(plugin, 'rev-parse', 'HEAD'), workingTreeChanges: Boolean(git(plugin, 'status', '--porcelain')),
       base, ticket: example.id, mainStableAfterRestart: true, isolatedTaskSessions: sessions.length,
       attempts: [first, second].map(({ number, candidate, branch, checks, reviews, status }) => ({ number, candidate, branch, checks, reviews, status })) }

@@ -14,4 +14,4 @@ Modified upstream source files carry a fork notice. Package manifests and lockfi
 - `NOTICE` retains the original attributions and adds the preview distribution notice.
 - The release workflow builds source and package archives for the preview. The package also carries [third-party licenses for bundled JavaScript](ds-bot/THIRD_PARTY_LICENSES.txt).
 
-[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and [Matt Pocock's Skills](https://github.com/mattpocock/skills) are obtained separately. See the DS Bot attributions in [NOTICE](NOTICE) for any code adapted from them.
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) is obtained separately. The plugin bundles the engineering and productivity Skills from [Matt Pocock's Skills](https://github.com/mattpocock/skills) at commit `d65391149dbb5fe76478e76fa8d5122b2aa5a70e`, with the [upstream MIT license](ds-bot/src/host/skills/matt/LICENSE).
