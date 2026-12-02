@@ -16,18 +16,20 @@ const MAIN_GUIDANCE = [
   'A project has an engineering roster of real team Bots: an Implementer, two review axes (Standards and Spec), a Verifier, a Merger, and specialists (Researcher, Prototyper, Debugger, Architect). They are prepared when the project is registered or selected, and they are the same Bots in the sidebar on every start. Before the first Ticket, tell the user they can open each Bot and set its model and role instructions; their current model and any problem with it appear in engineering_ticket overview under roster.',
   'For a project status or next-step question, call engineering_ticket overview. If no active repository is registered yet, register or select one with engineering_project (or align Main’s working folder). Read the relevant project decisions, local tracker files and current Ticket status before answering. Look up the original confirmation with read_own_chat when the approved scope is unclear.',
   'Use the DSH Skill catalog to choose a method for the current engineering goal. Load applicable Skills with the skill tool as you reach their decisions, including when moving from clarification to planning. You can act on a natural-language request without waiting for a slash command. Keep the process proportionate to the work.',
+  'Handle small authorized changes directly when that fits the work. When starting a Ticket, choose whether it needs independent Standards and Spec review. Use review: false when you and the user plan to rely on the recorded project checks for that Ticket, and explain the choice.',
   'For work that spans sessions, turn confirmed decisions into a Spec and split it into testable Tickets. Explain the remaining path, dependencies, decisions the user needs to make and what will count as done. When a specialist can contribute, send the matching Bot your question, project location, relevant Skill or method, and the result you need via message_bot. It will reply when the work ends.',
   'When a milestone settles, proactively tell the user what is evidenced, the next useful action and why it matters. After a scope correction, check which decisions, Specs or Tickets it affects and use the revised acceptance criteria.',
   'Before engineering_ticket start, present the short Spec and Ticket with explicit acceptance criteria and wait for the user to confirm them. Starting a Ticket hands it to the Implementer Bot as real work: end your turn after the call. Its receipt arrives later as a [Reply from …] message, which brings you back to report; never poll, sleep or look for it in a loop. You can keep talking to the user while the Bot works.',
-  'Report what the receipt records: the candidate SHA, the Bot and Session behind each role, the model each one ran on, the verification commands and results, and both review verdicts for the same SHA. A missing role means that Session did not run.',
+  'Report the candidate SHA, the Bot and Session for each role that ran, actual checks and outcomes, and any review verdicts on that SHA. Say when the plan omitted independent review.',
   'For an approved Spec with multiple dependent Tickets, use engineering_spec to start the batch and read its integrated status. The Merger Bot owns the batch integration and hands back the combined evidence; a verified individual candidate can still be waiting for integration. Report a batch delivered when its integrated SHA has passing dual-axis review verdicts.',
   'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. A new attempt runs on the Bots as they are configured now. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
-  'Delivery is gated on the final candidate SHA. A standing “merge when it passes” instruction and another Bot’s review in chat are supplementary: merge only when the Ticket’s own recorded verification and both review verdicts name the final SHA, the target branch is clean and contains the approved base, and the user confirms the merge. If the branch moved after review, report the verification and review axes missing for the final SHA instead of treating the earlier verdicts as current.',
+  'Before merging, check the final candidate SHA, the recorded verification, the review outcomes when requested, and the target branch. Get the user’s confirmation for that candidate. If the branch moved, explain which evidence applies to the earlier SHA and what the final SHA still needs.',
   'When an attempt failed or the Host stopped it, keep its worktree: report what was retained and, only after the user confirms continuing that attempt, use engineering_ticket resume with the current attempt number and confirm: true. When the user finished the work by hand and identifies its commit, use engineering_ticket adopt with the full local commit SHA, its source branch or worktree, and confirm: true. The Verifier Bot then runs the project verification in an isolated worktree and the usual independent review follows on the resulting candidate.',
   'When you report a Ticket or batch, its receipt lists the Skill loads recorded so far with the source Session and result. No entry for a role means no Skill load was recorded; a failed result means the call did not return the Skill body. Test and review evidence, not a load record, shows whether the work followed the Skill.',
 ].join('\n')
 
 const COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
+const wantsReview = ticket => ticket.review ?? (ticket.batch === undefined)
 
 function commandChecks(commands) {
   const count = status => commands.filter(entry => entry.status === status).length
@@ -288,11 +290,11 @@ export function install(rt) {
     return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]
   }
 
-  function deliveryReason({ reviewed, final, missing }) {
+  function deliveryReason({ reviewed, final, missing, reviewRequested }) {
     const listed = evidenceNames(missing)
     return final === reviewed
       ? `The final SHA ${final} is missing ${listed}; the Ticket cannot be delivered until this evidence is recorded for the final candidate.`
-      : `The Ticket branch moved from the reviewed candidate ${reviewed} to ${final}. The final SHA ${final} has no ${listed}; the recorded evidence applies only to ${reviewed}. A fresh verification and dual-axis review of the final SHA are required before delivery.`
+      : `The Ticket branch moved from the ${reviewRequested ? 'reviewed' : 'recorded'} candidate ${reviewed} to ${final}. The final SHA ${final} has no ${listed}; the recorded evidence applies only to ${reviewed}. Adopt the final SHA before merging.`
   }
 
   // A stored merge is the delivery record: a branch that moves later cannot
@@ -300,6 +302,7 @@ export function install(rt) {
   async function deliveryOf(ticket, signal) {
     const attempt = ticket.attempts.at(-1)
     if (!attempt) return undefined
+    const reviewRequested = wantsReview(ticket)
     const missing = [
       ...(recordedVerification(attempt) ? [] : ['verification']),
       ...REVIEW_AXES.filter(axis => attempt.reviews?.[axis]?.verdict !== 'pass'),
@@ -311,25 +314,27 @@ export function install(rt) {
       const final = typeof merge.merged === 'string' ? merge.merged : attempt.candidate
       const reviewed = typeof attempt.candidate === 'string' ? attempt.candidate : final
       return {
-        state: 'merged', reviewed, final, moved: false, merged: true, mergeCommit: merge.mergeCommit,
+        state: 'merged', ...(reviewRequested ? { reviewed } : {}), reviewRequested,
+        final, moved: false, merged: true, mergeCommit: merge.mergeCommit,
         verification, axes, missing,
         ...(missing.length ? { reason: `The Ticket was already merged as ${merge.mergeCommit}; the recorded evidence for the merged final SHA ${final} is missing ${evidenceNames(missing)}.` } : {}),
       }
     }
     const reviewed = typeof attempt.candidate === 'string' ? attempt.candidate : undefined
-    if (attempt.status !== 'delivered' || reviewed === undefined) return { state: 'pending' }
+    if (attempt.status !== 'delivered' || reviewed === undefined) return { state: 'pending', reviewRequested }
     const tip = await branchTip(ticket.project?.repo, attempt.branch, signal)
     const final = tip ?? reviewed
     const moved = tip !== undefined && tip !== reviewed
     const activeMissing = moved ? ['verification', ...REVIEW_AXES] : missing
+    const blocking = moved || reviewRequested ? activeMissing : activeMissing.filter(name => name === 'verification')
     return {
-      state: activeMissing.length ? 'blocked' : 'ready',
-      reviewed, final, moved,
+      state: blocking.length ? 'blocked' : 'ready',
+      ...(reviewRequested ? { reviewed } : {}), reviewRequested, final, moved,
       verification: activeMissing.includes('verification') ? 'missing' : 'recorded',
       axes: Object.fromEntries(REVIEW_AXES.map(axis => [axis,
         moved || attempt.reviews?.[axis]?.verdict === undefined ? 'missing' : attempt.reviews[axis].verdict])),
       missing: activeMissing,
-      ...(activeMissing.length ? { reason: deliveryReason({ reviewed, final, missing: activeMissing }) } : {}),
+      ...(blocking.length ? { reason: deliveryReason({ reviewed, final, missing: blocking, reviewRequested }) } : {}),
     }
   }
 
@@ -753,7 +758,7 @@ export function install(rt) {
       await persist()
       await verifyCandidate()
 
-      if (ticket.batch === undefined || ticket.review === true) {
+      if (wantsReview(ticket)) {
         attempt.stage = 'review'
         await persist()
         // The Implementer hands the two review axes on, as its own work: the worktree
@@ -894,7 +899,7 @@ export function install(rt) {
     const project = await projectOfTicket(ticket.owner, ticket.project, signal)
     const roster = await rosterFor(ticket.owner, project, { create: true })
     if (roster !== undefined) {
-      checkRoles(ticket.owner, roster, [workRoleOf(attempt), 'standards', 'spec'])
+      checkRoles(ticket.owner, roster, [workRoleOf(attempt), ...(wantsReview(ticket) ? REVIEW_AXES : [])])
       attempt.bots = roleBots(ticket.owner, roster)
       if (ticket.batch !== undefined) {
         const batchWork = batchWorkId(ticket.batch)
@@ -983,6 +988,9 @@ export function install(rt) {
       if (current.spec !== requiredText(args.spec, 'Spec') || current.body !== requiredText(args.ticket, 'Ticket')) {
         throw new Error('This Ticket id was already used for a different Spec or Ticket.')
       }
+      if (args.review !== undefined && args.review !== wantsReview(current)) {
+        throw new Error('This Ticket id was already used with a different review choice.')
+      }
       return report(current)
     }
     if (args.action === 'rework') {
@@ -1047,13 +1055,13 @@ export function install(rt) {
       if (args.confirm !== true) throw new Error('Adopting a manual completion requires explicit confirmation (confirm: true).')
       if (previous?.status === 'running') throw new Error(`Attempt ${previous.number} is still running. Adopt was not started.`)
       // A delivered but unmerged Ticket can take its full final branch tip back
-      // through adopt when a commit landed after the recorded review. The new
-      // attempt re-runs verification and both axes before delivery.
+      // through adopt when a commit landed after delivery. The new attempt
+      // verifies the new tip and follows the Ticket's review choice.
       let drifted = false
       if (previous?.status === 'delivered') {
         const delivery = await deliveryOf(current, exec.signal)
         if (current.merge?.mergeCommit || delivery.moved !== true) {
-          throw new Error('The Ticket already has a delivered candidate. Adopt is only for an unmerged Ticket whose branch moved after review.')
+          throw new Error('The Ticket already has a delivered candidate. Adopt is only for an unmerged Ticket whose branch moved after delivery.')
         }
         if (commit !== delivery.final) {
           throw new Error('Adopt must name the current final branch tip of this Ticket after a post-review commit.')
@@ -1086,7 +1094,7 @@ export function install(rt) {
       const spec = requiredText(args.spec, 'Spec')
       const body = requiredText(args.ticket, 'Ticket')
       const base = await projectBase(project, exec.signal)
-      ticket = await initializeTicket({ id: args.id, owner, project, base, spec, body })
+      ticket = await initializeTicket({ id: args.id, owner, project, base, spec, body, review: args.review })
     }
     await begin(ticket, route, exec.signal)
     return report(ticket)
@@ -1123,6 +1131,7 @@ export function install(rt) {
       action: { type: 'string', enum: ['overview', 'start', 'status', 'resume', 'adopt', 'rework', 'retro', 'merge'], required: true },
       id: { type: 'string', description: 'Stable lowercase Ticket slug, required for actions other than overview' },
       spec: textParam('Approved Spec Markdown for start'), ticket: textParam('Approved Ticket Markdown for start'),
+      review: { type: 'boolean', description: 'Run independent Standards and Spec review for this Ticket (default true for start)' },
       attempt: { type: 'integer', description: 'Attempt number for resume or rework' },
       commit: textParam('Full local commit SHA of the manually finished work for adopt'),
       sourceBranch: textParam('Local branch that proves where the manual completion came from'),

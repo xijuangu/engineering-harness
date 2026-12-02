@@ -404,6 +404,34 @@ test('adopt verifies a manually finished local commit and attaches it to the Tic
   assert.equal(diff.diff, `${git(testHarness.repo, 'diff', `${testHarness.base}...${manual}`)}\n`)
 })
 
+test('an approved Ticket can skip review and reports the actual evidence before a confirmed merge', async t => {
+  const fixture = await harness(t, async ({ title, cwd }) => {
+    assert.equal(title, 'small-ticket Implementer')
+    await writeFile(join(cwd, 'small.mjs'), 'export const small = true\n')
+    return { text: 'Finished.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
+  })
+
+  await fixture.call({ action: 'start', id: 'small-ticket', spec: 'Approved Spec', ticket: 'Approved Ticket', review: false })
+  const attempt = await fixture.settle('small-ticket', 1)
+  assert.equal(attempt.status, 'delivered', attempt.error)
+  assert.deepEqual(Object.keys(attempt.sessions), ['implementer'])
+  const receipt = JSON.parse(await fixture.call({ action: 'status', id: 'small-ticket' }))
+  assert.equal(receipt.delivery.state, 'ready')
+  assert.equal(receipt.delivery.reviewRequested, false)
+  assert.equal(receipt.delivery.final, attempt.candidate)
+  assert.equal(receipt.delivery.reviewed, undefined)
+  assert.equal(receipt.delivery.verification, 'recorded')
+  assert.deepEqual(receipt.delivery.axes, { standards: 'missing', spec: 'missing' })
+  assert.deepEqual(receipt.delivery.missing, ['standards', 'spec'])
+  await assert.rejects(fixture.call({ action: 'merge', id: 'small-ticket' }), /explicit confirmation/)
+  const merged = JSON.parse(await fixture.call({ action: 'merge', id: 'small-ticket', confirm: true }))
+  assert.equal(merged.delivery.state, 'merged')
+  assert.equal(merged.delivery.reviewRequested, false)
+  assert.equal(merged.delivery.final, attempt.candidate)
+  assert.deepEqual(merged.delivery.missing, ['standards', 'spec'])
+  assert.equal(git(fixture.repo, 'rev-parse', 'HEAD^2'), attempt.candidate)
+})
+
 test('a delivered Ticket takes a post-review branch tip through adopt, re-verification, fresh dual axes, and merge', async t => {
   const testHarness = await harness(t, async ({ title, cwd }) => {
     if (title === 'drift-ticket Implementer') {
