@@ -34,10 +34,10 @@ git clone --branch v0.1.0-preview.1 https://github.com/xijuangu/engineering-harn
 cd engineering-harness
 npm ci --prefix ds-bot
 npm run harness --prefix ds-bot
-./start-web.sh --skills "$MATT_SKILLS_DIR"
+./start-web.sh --skills "$MATT_SKILLS_DIR" --home "$HOME/.engineering-harness-web-source"
 ```
 
-Data goes into `.dsh-home/` in the checkout. Use `--home /path/to/data` for a separate location or add `--repo /path/to/git-project` to register a Git project at startup.
+This command stores data in `$HOME/.engineering-harness-web-source`. Use `--home /path/to/data` to choose a location or add `--repo /path/to/git-project` to register a Git project at startup.
 
 ### Run from the plugin package
 
