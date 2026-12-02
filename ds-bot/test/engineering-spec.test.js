@@ -216,6 +216,23 @@ test('a batch merges onto an advanced integration branch tip and passes combined
   assert.equal(git('rev-parse', 'HEAD'), base)
 })
 
+test('a batch can keep its combined verification and omit independent final review', async t => {
+  const { git, base, candidate, call, settled, reviews } = await openBatch(t)
+  await candidate(a.id, 'project.mjs', "export const code = 'API'\n", '$ npm test\nok 1')
+  await call({ action: 'start', id: 'combined-checks', spec: 'Change the project code to API.', tickets: [a], review: false })
+  const result = await settled
+  assert.equal(result.status, 'delivered', result.error)
+  assert.equal(result.reviewRequested, false)
+  assert.equal(result.integration.verificationCommit, result.commit)
+  assert.equal(result.integration.failed, 0)
+  assert.deepEqual(result.reviews, {})
+  assert.deepEqual(reviews, [])
+  await assert.rejects(call({ action: 'merge', id: 'combined-checks' }), /explicit confirmation/)
+  assert.equal(git('rev-parse', 'HEAD'), base)
+  const merged = JSON.parse(await call({ action: 'merge', id: 'combined-checks', confirm: true }))
+  assert.equal(merged.merge.merged, result.commit)
+})
+
 test('a batch keeps each review axis Skill body when one axis Session fails', async t => {
   const runSession = async ({ title, record, onSkill }) => {
     const axis = title.endsWith('standards Reviewer') ? 'standards' : 'spec'

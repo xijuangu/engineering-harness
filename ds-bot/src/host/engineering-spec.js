@@ -49,6 +49,7 @@ const errorText = error => String(error.message ?? error).slice(0, 1500)
 const byTicket = entries => Object.assign(Object.create(null), entries)
 const REWORK_REQUIRED = 'Final review requested changes. Rework the relevant Ticket using its current attempt.'
 const reviewRejected = review => ['standards', 'spec'].some(role => review?.reviews?.[role]?.verdict === 'rework')
+const wantsFinalReview = batch => batch.reviewRequested !== false
 
 function blockForReview(batch) {
   batch.status = 'blocked'
@@ -149,7 +150,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       tip: await tipOf(batch), commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
       merge: batch.merge, error: batch.error, reviews: batch.review?.reviews,
       sessions: batch.review?.sessions, bots: batch.bots, config: batch.review?.config, receipt: batch.receipt, integration: batch.integration,
-      skills: batch.review?.skills ?? [], evidence: join(directory, batch.id),
+      skills: batch.review?.skills ?? [], reviewRequested: wantsFinalReview(batch), evidence: join(directory, batch.id),
       tickets: batch.tickets.map(({ id, blockedBy }) => {
         const attempt = current.get(id)?.attempts.at(-1)
         const integrated = batch.integrated[id]
@@ -316,6 +317,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         return
       }
       if (await tipOf(batch, signal) !== tip) throw new Error('The integration branch changed during the combined verification.')
+      if (!wantsFinalReview(batch)) return
       // Both axes review the same integrated SHA as the Merger's own sub-work.
       const holder = { work: batch.work, bots: batch.bots }
       const reviewWorks = openReviewWorks(holder)
@@ -349,7 +351,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       })
     })
     if (batch.status === 'blocked') return
-    if (!['standards', 'spec'].every(role => batch.review.reviews[role]?.verdict === 'pass')) {
+    if (wantsFinalReview(batch) && !['standards', 'spec'].every(role => batch.review.reviews[role]?.verdict === 'pass')) {
       blockForReview(batch)
       return
     }
@@ -461,7 +463,8 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     // status and the receipt belong to a real Bot rather than to a nameless runner.
     const roster = await rosterFor(batch.owner, batch.project, { create: true })
     if (roster !== undefined) {
-      checkRoles(batch.owner, roster, ['merger', 'implementer', 'standards', 'spec'])
+      const reviewers = wantsFinalReview(batch) || batch.tickets.some(ticket => ticket.review) ? ['standards', 'spec'] : []
+      checkRoles(batch.owner, roster, ['merger', 'implementer', ...reviewers])
       batch.bots = roleBots(batch.owner, roster)
       openBatchWork(batch, roster)
     }
@@ -480,6 +483,9 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     const tickets = approvedTickets(args.tickets)
     if (current) {
       if (current.spec !== spec || JSON.stringify(current.tickets) !== JSON.stringify(tickets)) throw new Error('This Spec id was used for a different approved batch.')
+      if (args.review !== undefined && args.review !== wantsFinalReview(current)) {
+        throw new Error('This Spec id was already used with a different final review choice.')
+      }
       return report(current)
     }
     const claims = new Set((await manifests()).flatMap(batch => batch.tickets.map(member => member.id)))
@@ -490,7 +496,8 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     if (!activeProject) throw new Error('No active engineering project. Register or select a Git repository with engineering_project first.')
     const route = routeOf(exec)
     const base = await projectBase(activeProject, exec.signal)
-    const batch = { id: args.id, owner, project: activeProject, base, route, spec, tickets, integrated: byTicket(), failures: byTicket(),
+    const batch = { id: args.id, owner, project: activeProject, base, route, spec, tickets, reviewRequested: args.review,
+      integrated: byTicket(), failures: byTicket(),
       branch: `engineering/spec-${args.id}-${randomUUID()}` }
     await mkdir(join(directory, batch.id), { recursive: true, mode: 0o700 })
     await atomicWrite(pathOf(batch.id, 'spec.md'), `${spec}\n`)
@@ -562,6 +569,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       action: { type: 'string', enum: ['start', 'status', 'rework', 'resume', 'merge'], required: true },
       id: { type: 'string', required: true, description: 'Stable lowercase Spec slug' },
       spec: textParam('Approved Spec for start'), tickets: { type: 'array', items: memberSchema },
+      review: { type: 'boolean', description: 'Run independent final review after combined verification (default true for start)' },
       ticketId: textParam('Batch Ticket id for rework'), attempt: { type: 'integer', description: 'Current Ticket attempt for rework' },
       confirm: { type: 'boolean', description: 'Explicit user confirmation for merge' },
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },
