@@ -3,62 +3,130 @@
 
 [English](README.md)
 
-Engineering Harness 是面向本地 Git 项目的多 Bot 工程协作工具。你在 **Chief** 的聊天里讨论需求、确认验收条件、决定何时开工和合入。专项 Bot 负责实现、验证和评审。交付时，你可以看到候选提交、实际跑过的检查，以及评审员分别给出的结论。
+**从一句话许愿开始，交付人和 AI 都能继续维护的代码。**
 
-Chief 会结合你确认过的决策和工单进展，告诉你项目走到哪一步、接下来做什么、为什么。它按需要选用 Matt Skills，例如先澄清尚未定下的设计，把范围明确的改动写成一张小工单，或把跨会话的工作拆成有依赖关系的多张工单。项目基于 DS Bot，运行在 DeepSeek Harness（DSH）上。 [DS Bot](https://github.com/Fei-Craft/DS-Bot) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Matt Skills](https://github.com/mattpocock/skills)
+Engineering Harness 把 Vibe Coding（许愿式编程）带到本地 Git 项目。你可以先说「我想要一个能暂停、继续和重置的桌面计时器」，再和 Chief 一起定清楚行为、验收条件和优先级。实现者、验证者和评审员各做自己的工作。交付留下规格、工单、测试结果、评审意见和对应的 Git 提交，后来接手的人或 AI 都能弄清楚当时为什么这样改、如何验证它，以及还剩什么要做。
+
+Chief 根据你确认过的决策和实际工单状态，说明项目走到哪一步、接下来做什么、为什么。它按需选用 Matt Skills，从澄清设计、小工单到有依赖关系的批次。Engineering Harness 基于 DS Bot，运行在 DeepSeek Harness（DSH）上。 [DS Bot](https://github.com/Fei-Craft/DS-Bot) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Matt Skills](https://github.com/mattpocock/skills)
+
+[Web 启动（推荐）](#web-启动推荐) · [Electron 启动（不推荐）](#electron-启动不推荐) · [第一次使用](#第一次使用) · [工单示例](#一张工单怎么走完)
+
+## 启动前准备
+
+下面的终端示例使用 macOS 或 Linux，需安装 Git、Node.js 24（至少 24.9）和 npm。Web 预览固定使用 DSH **0.2.2-rc.1**。对这个版本的宿主审计发现 11 条依赖公告，其中 5 条高危、6 条中危。 [受影响版本及上游公告](ds-bot/README.md#dsh-runtime-advisories)
+
+在一个工作目录里下载固定版本的 Matt Skills。后面的命令沿用同一终端中设置的 `MATT_SKILLS_DIR`。
+
+```sh
+git clone https://github.com/mattpocock/skills.git mattpocock-skills
+git -C mattpocock-skills checkout --detach d65391149dbb5fe76478e76fa8d5122b2aa5a70e
+export MATT_SKILLS_DIR="$(pwd)/mattpocock-skills"
+```
+
+## Web 启动（推荐）
+
+### 从源码启动
+
+源码启动器会准备独立的 DSH 数据目录和 Skill 链接，并默认打开 `http://127.0.0.1:3080`。
+
+```sh
+git clone --branch v0.1.0-preview.1 https://github.com/xijuangu/engineering-harness.git
+cd engineering-harness
+npm ci --prefix ds-bot
+npm run harness --prefix ds-bot
+./start-web.sh --skills "$MATT_SKILLS_DIR"
+```
+
+数据在源码目录的 `.dsh-home/`。用 `--home /path/to/data` 指定独立的数据目录，或加 `--repo /path/to/git-project` 预先登记 Git 项目。
+
+### 用发布包启动
+
+已有 DSH 的用户也可以下载插件包。为预览版使用单独的 DSH 数据目录，每个 profile 选择一个 Bot 插件。 [预览版下载](https://github.com/xijuangu/engineering-harness/releases/tag/v0.1.0-preview.1)
+
+```sh
+npm install -g @deepseek-ai/dsh@0.2.2-rc.1
+curl -fLO https://github.com/xijuangu/engineering-harness/releases/download/v0.1.0-preview.1/engineering-harness-ds-bot-0.1.0-preview.1.tgz
+
+export DSH_HOME="$HOME/.engineering-harness-preview"
+mkdir -p "$DSH_HOME/skills"
+for skill in "$MATT_SKILLS_DIR"/skills/engineering/* "$MATT_SKILLS_DIR"/skills/productivity/*; do
+  target="$DSH_HOME/skills/$(basename "$skill")"
+  if [ -f "$skill/SKILL.md" ] && [ ! -e "$target" ] && [ ! -L "$target" ]; then
+    ln -s "$skill" "$target"
+  fi
+done
+
+dsh plugin --profile web add "$PWD/engineering-harness-ds-bot-0.1.0-preview.1.tgz"
+dsh --profile web --host 127.0.0.1 --port 3080
+```
+
+服务启动后，浏览器打开 `http://127.0.0.1:3080`。
+
+## Electron 启动（不推荐）
+
+日常使用请选择 Web。Electron 主要供桌面联调，需要从源码安装额外的 Electron 依赖，并使用独立的数据和窗口配置。先按上面的源码步骤取得同一版本的仓库，然后在仓库根目录运行。
+
+```sh
+npm ci --prefix app
+# 如果 npm 没有下载 Electron，补跑这一行
+test -d app/node_modules/electron/dist || (cd app && node node_modules/electron/install.js)
+# Linux 需要先运行 npm run runtime --prefix app
+
+export DS_BOT_HOME="$HOME/.engineering-harness-electron/data"
+export DS_BOT_SHELL_DATA="$HOME/.engineering-harness-electron/shell"
+mkdir -p "$DS_BOT_HOME/skills"
+for skill in "$MATT_SKILLS_DIR"/skills/engineering/* "$MATT_SKILLS_DIR"/skills/productivity/*; do
+  target="$DS_BOT_HOME/skills/$(basename "$skill")"
+  if [ -f "$skill/SKILL.md" ] && [ ! -e "$target" ] && [ ! -L "$target" ]; then
+    ln -s "$skill" "$target"
+  fi
+done
+npm start --prefix app
+```
+
+Windows 可在源码根目录用 PowerShell 执行 `.\start.ps1`。启动器默认把数据保存在 `.ds-bot-local/data`，用 `-DataRoot` 可以另选目录。开工前将固定版本 Matt Skills 中带 `SKILL.md` 的目录放进该数据目录的 `skills/`。
+
+## 第一次使用
+
+1. 在设置中配置你实际要用的模型服务，再给左侧的 **Chief** 选模型。
+2. 打开 **Engineering**，登记一个本地 Git 仓库。项目的专项 Bot 会出现在侧栏，可以逐个配置模型和职责说明。
+3. 告诉 Chief 想实现的结果。比如「给这个计时器增加暂停和继续，关闭重开后应该保留上次的设置。先和我确认边界和验收条件。」
+4. 确认工单后开始执行。派工期间可以继续和 Chief 聊，也可以打开任务会话查看进展。结果会主动回到 Chief 的原聊天。
 
 ## 一张工单怎么走完
 
-比如，要给项目里的命令行工具加 JSON 导出。
-
-1. **确认要做什么。** 和 Chief 定下导出的字段，以及没有数据时返回 `[]` 等验收条件。Chief 把这些决定写进规格与工单，由你确认开工。
-2. **实现并验证。** 系统为 Implementer 开一个任务会话，由它在隔离的 Git worktree（独立工作目录）里改代码、跑项目检查。你可以继续在原聊天里和 Chief 讨论，也可以从 Bot 详情或工程面板打开任务会话，在主区查看进展或停止正在运行的任务。
-3. **独立评审同一个提交。** Standards 核对仓库的工程规范，Spec 核对批准的需求，例如空结果是否真输出 `[]`。两者各自在新的只读会话中评审。如果候选提交在评审后变了，新的提交需要自己的验证和评审。
-4. **收到结果，再决定合入。** 工单结束后，回执会主动回到 Chief 的原聊天，记录候选 SHA、检查结果、实际加载的 Skill 和评审结论。你可以在工程面板查看 Diff，确认最终提交后再授权合入。
-
-## 项目里有哪些 Bot
-
-登记项目后，专项 Bot 会出现在该项目的侧栏分区里。开工前可以逐个设置模型和职责说明，也可以直接打开它们的聊天和任务记录。除上面单票流程中的 Implementer、Standards 和 Spec 外，还有这些角色。
+以计时器的「暂停后可以继续」为例。你和 Chief 先约定暂停期间时间不流逝、继续时接着原来的计时。**Implementer** 在独立 Git worktree 中改代码、跑测试。**Standards** 核对仓库的工程标准，**Spec** 核对暂停和继续的行为，两位评审各用只读会话查看同一个候选提交。你看过 Diff、实际检查和评审结果后再批准合入。评审过的候选如果有新提交，验证和评审也需要对应新的 SHA。
 
 | Bot | 什么时候用 |
 | --- | --- |
-| Verifier | 你或其他 Agent 已经写好一个本地提交时，把它接回工单，由 Verifier 在隔离目录里重跑项目检查，再进入双轴评审。 |
-| Merger | 几张有依赖的工单需要一起交付时，按依赖顺序集成候选并运行组合验证，评审针对最终集成提交。 |
-| Researcher | 需要查证技术事实或比较方案时，查资料并带来源交回结论。 |
-| Prototyper | 需要先看到交互或行为再定方案时，做一个可试用的原型。 |
-| Debugger | 遇到故障或性能回退时，建立可重复的复现并定位问题。 |
-| Architect | 模块难改或边界不清时，读相关代码并提出有依据的改进。 |
+| Verifier | 将你或其他 Agent 做好的本地提交接回工单，重跑项目检查，再进入正式评审。 |
+| Merger | 按依赖顺序集成一批工单，对最终集成提交跑组合检查。 |
+| Researcher、Prototyper | 查证事实，或先做出一个能试用的方案。 |
+| Debugger、Architect | 复现和定位故障，或从代码结构中找出具体的维护难点。 |
 
-工单中断后，可以从保留的 worktree 接着做。Chief 的长会话会自动换段，你仍在原聊天继续，并可以回查之前批准过的需求和决策。
+工单中断后，可从保留的 worktree 接续。Chief 的长会话会自动换段，你仍能在原聊天回查已批准的需求与决策。
 
-## 安装预览版
+## 开发与反馈
 
-首发包名为 `engineering-harness-ds-bot@0.1.0-preview.1`。Web 安装使用 **DSH 0.2.2-rc.1** 和 **Node.js 24**。为预览版准备独立 DSH 数据目录。原版 DS Bot 与预览版使用同一插件 ID，每个 profile 只装其中一个。
-
-本次审计在固定的 DSH 宿主中发现 11 条依赖公告，其中 5 条高危、6 条中危。请在安装前查看受影响的版本及上游公告。[DSH 宿主依赖公告](ds-bot/README.md#dsh-runtime-advisories)
-
-从预览版发布页下载 `.tgz`，按插件安装说明加载并准备 Matt Skills。首次打开后会出现 Chief。在 **Engineering** 中登记 Git 仓库，再给专项 Bot 配置各自的模型与说明，然后开始第一张工单。 [预览版下载](https://github.com/xijuangu/engineering-harness/releases/tag/v0.1.0-preview.1) · [插件安装说明](ds-bot/README.md#install)
-
-## 从源码启动
-
-在 macOS 或 Linux 的源码目录中执行：
+在源码根目录运行，先完成上面的 Web 依赖安装。
 
 ```sh
-npm ci --prefix ds-bot
-npm run harness --prefix ds-bot
-git clone https://github.com/mattpocock/skills.git ../mattpocock-skills
-git -C ../mattpocock-skills checkout --detach d65391149dbb5fe76478e76fa8d5122b2aa5a70e
-./start-web.sh --skills ../mattpocock-skills --repo /path/to/git-project
+npm ci --prefix link
+npm run build --prefix ds-bot
+node ds-bot/scripts/build-client.mjs --check
+npm run lint --prefix ds-bot
+npm test --prefix ds-bot
 ```
 
-启动器使用源码内的浏览器 bundle，默认启用独立数据目录并监听本机。可以用 `--home /path/to/preview-data` 选择存放位置。第一次试用可登记一个临时的本地 Git 仓库。
+脚本模型的工程验收使用临时 Git 仓库和独立数据目录。
 
-## 开发与兼容性
+```sh
+node ds-bot/dev/engineering-smoke.mjs "$MATT_SKILLS_DIR" /tmp/engineering-preview-evidence \
+  --continuity --launcher ./start-web.sh
+```
 
-[开发和打包命令](README.md#development)包含单测、lint、bundle 检查及脚本模型的工程流程回归。首发提供源码归档和 DSH 插件包。DSH 与 Matt Skills 分开安装。升级依赖时，先在独立数据目录复跑工程流程。
-
-预览版问题可提交到本 Fork 的 Issues。请附版本或提交号、DSH 版本、操作系统和复现步骤。分享前请删除凭证、本机路径和聊天内容。
+发布反馈请带上版本、DSH 版本、操作系统和复现步骤。分享前去除凭证、本机路径和聊天内容。 [提交反馈](https://github.com/xijuangu/engineering-harness/issues/new)
 
 ## 许可
 
-Apache-2.0。见 [LICENSE](LICENSE)、[NOTICE](NOTICE)、[打包依赖许可](ds-bot/THIRD_PARTY_LICENSES.txt)和[相对上游的变更](FORK_CHANGES.md)。
+Apache-2.0。 [许可证](LICENSE) · [署名与许可声明](NOTICE) · [打包依赖许可](ds-bot/THIRD_PARTY_LICENSES.txt) · [相对上游的变更](FORK_CHANGES.md)

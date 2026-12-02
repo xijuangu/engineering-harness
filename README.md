@@ -3,57 +3,112 @@
 
 [简体中文](README.zh.md)
 
-Engineering Harness helps you run a team of Bots on a local Git project. Discuss the work with **Chief**, agree on acceptance criteria, and decide when to start and merge. Specialist Bots implement, verify, and review the change. At delivery you can see the candidate commit, the checks that ran, and each reviewer's findings.
+**Start with a wish. Ship code people and AI can maintain.**
 
-Chief uses your confirmed decisions and ticket progress to explain the project's current stage, what to do next, and why. It chooses the Matt Skills that fit the work, whether that means clarifying an open design decision, writing a small ticket, or planning dependent tickets for work spanning several sessions. Engineering Harness is built on DS Bot and runs on DeepSeek Harness (DSH). [DS Bot](https://github.com/Fei-Craft/DS-Bot) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Matt Skills](https://github.com/mattpocock/skills)
+Engineering Harness brings vibe coding to local Git projects. Start with “I want a desktop timer I can pause, resume, and reset.” Work out the behavior and acceptance criteria with Chief. Specialist Bots implement, verify, and review the change. Specs, tickets, test results, review findings, and Git commits let the next person or AI understand what changed, why, and how to check it.
 
-## Follow a ticket from request to merge
+Chief uses your confirmed decisions and ticket status to explain where the project stands, what comes next, and why. It applies the Matt Skills that fit the work, from clarifying a design to writing a small ticket or planning a batch of dependent changes. Engineering Harness builds on DS Bot and runs on DeepSeek Harness (DSH). [DS Bot](https://github.com/Fei-Craft/DS-Bot) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Matt Skills](https://github.com/mattpocock/skills)
 
-Suppose you want to add JSON export to a command-line tool.
+[Web (recommended)](#web-recommended) · [Electron (not recommended)](#electron-not-recommended) · [First use](#first-use) · [Ticket example](#follow-a-ticket)
 
-1. **Agree on the change.** Decide with Chief which fields to export and what counts as a passing result, such as returning `[]` when there is no data. Chief captures the decisions in a spec and ticket for you to approve.
-2. **Implement and verify.** In a dedicated task session, Implementer changes the code and runs the project's checks in an isolated Git worktree. You can keep talking to Chief in the original chat. Open the task from the Bot's details or the Engineering panel to inspect its progress or stop a running task in the main pane.
-3. **Review the same commit independently.** Standards checks the repository's documented practices. Spec checks the approved behavior, such as whether the empty result actually returns `[]`. Each reviews in a fresh, read-only session. If the candidate changes after review, the new commit needs its own verification and reviews.
-4. **Read the receipt and approve the merge.** When the ticket settles, the result comes back to Chief's original chat with the candidate SHA, check results, Skill loads, and review verdicts. You can inspect the diff in the Engineering panel and authorize merging the final commit.
+## Prerequisites
 
-## Meet the project Bots
+The commands below use macOS or Linux with Git, Node.js 24 (at least 24.9), and npm. The Web preview pins DSH **0.2.2-rc.1**. The audit of that host found 11 dependency advisories, five high and six moderate. [Affected versions and upstream records](ds-bot/README.md#dsh-runtime-advisories)
 
-Register a project to see its specialist Bots in the sidebar. Set each Bot's model and instructions before work starts. Open an individual Bot to see its chat and task history. Alongside Implementer, Standards, and Spec in the single-ticket flow above, the team includes these roles.
+Fetch the pinned Matt Skills from a working directory. The startup instructions use `MATT_SKILLS_DIR` from the same terminal.
+
+```sh
+git clone https://github.com/mattpocock/skills.git mattpocock-skills
+git -C mattpocock-skills checkout --detach d65391149dbb5fe76478e76fa8d5122b2aa5a70e
+export MATT_SKILLS_DIR="$(pwd)/mattpocock-skills"
+```
+
+## Web (recommended)
+
+### Run from source
+
+The launcher sets up a separate DSH home and Skill links. It opens `http://127.0.0.1:3080` by default.
+
+```sh
+git clone --branch v0.1.0-preview.1 https://github.com/xijuangu/engineering-harness.git
+cd engineering-harness
+npm ci --prefix ds-bot
+npm run harness --prefix ds-bot
+./start-web.sh --skills "$MATT_SKILLS_DIR"
+```
+
+Data goes into `.dsh-home/` in the checkout. Use `--home /path/to/data` for a separate location or add `--repo /path/to/git-project` to register a Git project at startup.
+
+### Run from the plugin package
+
+Use a separate DSH home for the preview and select one Bot plugin per profile. [Preview downloads](https://github.com/xijuangu/engineering-harness/releases/tag/v0.1.0-preview.1)
+
+```sh
+npm install -g @deepseek-ai/dsh@0.2.2-rc.1
+curl -fLO https://github.com/xijuangu/engineering-harness/releases/download/v0.1.0-preview.1/engineering-harness-ds-bot-0.1.0-preview.1.tgz
+
+export DSH_HOME="$HOME/.engineering-harness-preview"
+mkdir -p "$DSH_HOME/skills"
+for skill in "$MATT_SKILLS_DIR"/skills/engineering/* "$MATT_SKILLS_DIR"/skills/productivity/*; do
+  target="$DSH_HOME/skills/$(basename "$skill")"
+  if [ -f "$skill/SKILL.md" ] && [ ! -e "$target" ] && [ ! -L "$target" ]; then
+    ln -s "$skill" "$target"
+  fi
+done
+
+dsh plugin --profile web add "$PWD/engineering-harness-ds-bot-0.1.0-preview.1.tgz"
+dsh --profile web --host 127.0.0.1 --port 3080
+```
+
+Open `http://127.0.0.1:3080` in your browser.
+
+## Electron (not recommended)
+
+Use Web for regular work. The Electron source build is for desktop testing. It has extra dependencies and separate data and window settings. Obtain the same source checkout as above, then run these commands from its root.
+
+```sh
+npm ci --prefix app
+# Run this line to finish downloading Electron if npm skipped it.
+test -d app/node_modules/electron/dist || (cd app && node node_modules/electron/install.js)
+# On Linux, run npm run runtime --prefix app first.
+
+export DS_BOT_HOME="$HOME/.engineering-harness-electron/data"
+export DS_BOT_SHELL_DATA="$HOME/.engineering-harness-electron/shell"
+mkdir -p "$DS_BOT_HOME/skills"
+for skill in "$MATT_SKILLS_DIR"/skills/engineering/* "$MATT_SKILLS_DIR"/skills/productivity/*; do
+  target="$DS_BOT_HOME/skills/$(basename "$skill")"
+  if [ -f "$skill/SKILL.md" ] && [ ! -e "$target" ] && [ ! -L "$target" ]; then
+    ln -s "$skill" "$target"
+  fi
+done
+npm start --prefix app
+```
+
+On Windows, run `.\start.ps1` in PowerShell from the checkout root. Data defaults to `.ds-bot-local/data`. Use `-DataRoot` to choose another location. Put the pinned Matt Skill directories containing `SKILL.md` in the data directory's `skills/` before starting an engineering ticket.
+
+## First use
+
+1. In Settings, configure your model provider and select a model for **Chief**.
+2. Open **Engineering** and register a local Git repository. The specialist Bots appear in the project section of the sidebar. Set each Bot's model and instructions before starting.
+3. Tell Chief the result you want. For example, “Add pause and resume to the timer and keep the last settings across restarts. Agree on the scope and checks with me first.”
+4. Approve the ticket when it is ready. You can keep talking to Chief while the work runs or open a task to follow its progress. Results come back to Chief's original chat.
+
+## Follow a ticket
+
+For the timer's pause-and-resume ticket, agree with Chief that time stops while paused and resumes where it left off. **Implementer** writes code and runs tests in an isolated Git worktree. **Standards** checks the repository's engineering standards and **Spec** checks the agreed behavior. They review the same candidate commit in separate read-only sessions. Inspect the diff, checks, and findings before approving the merge. A new candidate commit needs its own checks and reviews.
 
 | Bot | When to use it |
 | --- | --- |
-| Verifier | Bring in a local commit you or another agent prepared. Verifier runs the project's checks in an isolated worktree before the candidate enters both reviews. |
-| Merger | Deliver dependent tickets as a batch. Merger integrates the candidates in dependency order and runs combined checks. Review addresses the final integrated commit. |
-| Researcher | Check technical facts or evaluate options and return findings with sources. |
-| Prototyper | Try a prototype when you need to see how a proposed design behaves. |
-| Debugger | Reproduce a bug or a performance regression and diagnose it. |
-| Architect | Read the relevant code and propose changes when module boundaries or structure make work difficult. |
+| Verifier | Bring in a local commit from you or another agent, run the project checks, and send it through formal review. |
+| Merger | Integrate dependent tickets in order and run combined checks on the final integrated commit. |
+| Researcher and Prototyper | Verify facts or try a working prototype before deciding. |
+| Debugger and Architect | Reproduce and diagnose a failure or identify concrete problems in the code's structure. |
 
-Resume an interrupted ticket from its retained worktree. Chief handles long chats through automatic handoffs, so you can keep talking in the same chat and look up earlier approvals and decisions.
+An interrupted ticket can resume from its retained worktree. Chief hands off its context automatically in long chats and can look up earlier approvals and decisions in the same chat.
 
-## Install the preview
+## Development and feedback
 
-The preview package is `engineering-harness-ds-bot@0.1.0-preview.1`. Use DSH **0.2.2-rc.1** and Node.js **24** for the Web instructions below. Start with a separate DSH home for the preview. The original DS Bot and the preview share a plugin ID, so use one of them per profile.
-
-Our audit of the pinned DSH host found 11 dependency advisories, five high and six moderate. Read the affected versions and upstream records before installing. [DSH runtime advisories](ds-bot/README.md#dsh-runtime-advisories)
-
-Download the `.tgz` from the preview release and follow the package and Skill setup instructions for Web or DSH Desktop. The first launch creates Chief. Register a Git repository in **Engineering**, then configure the specialist Bots' models and instructions before approving the first ticket. [Preview downloads](https://github.com/xijuangu/engineering-harness/releases/tag/v0.1.0-preview.1) · [Package installation and Skill setup](ds-bot/README.md#install)
-
-## Run from source
-
-On macOS or Linux, from the extracted source or a checkout:
-
-```sh
-npm ci --prefix ds-bot
-npm run harness --prefix ds-bot
-git clone https://github.com/mattpocock/skills.git ../mattpocock-skills
-git -C ../mattpocock-skills checkout --detach d65391149dbb5fe76478e76fa8d5122b2aa5a70e
-./start-web.sh --skills ../mattpocock-skills --repo /path/to/git-project
-```
-
-The launcher uses the included client bundle, a separate DSH home under the source directory and a loopback address. Use `--home /path/to/preview-data` to choose its data location. For the first run, try a disposable local Git repository.
-
-## Development
+With the Web dependencies installed, run these from the checkout root.
 
 ```sh
 npm ci --prefix link
@@ -63,21 +118,15 @@ npm run lint --prefix ds-bot
 npm test --prefix ds-bot
 ```
 
-Run the same local engineering flow from a checkout with Git history. It creates temporary repositories and uses a scripted model.
+The engineering smoke flow uses a scripted model, temporary Git repositories, and an isolated DSH home.
 
 ```sh
-node ds-bot/dev/engineering-smoke.mjs ../mattpocock-skills /tmp/engineering-preview-evidence \
+node ds-bot/dev/engineering-smoke.mjs "$MATT_SKILLS_DIR" /tmp/engineering-preview-evidence \
   --continuity --launcher ./start-web.sh
 ```
 
-Use `node scripts/pack-preview.mjs /path/to/artifacts` to produce a source archive, plugin tarball and SHA-256 checksums from the checked-out commit. The preview build workflow also produces these files.
-
-## Compatibility and feedback
-
-The preview includes source and a DSH plugin tarball. DSH and Matt Pocock's Skills are separate dependencies. When updating either dependency, check its version against the preview's pinned versions and use a separate DSH home to verify the update.
-
-Report preview issues in this fork's issue tracker. Include the preview version or commit, DSH version, OS and reproduction steps. Remove credentials, local paths and chat contents before sharing evidence.
+Include the preview version, DSH version, OS, and reproduction steps in a report. Remove credentials, local paths, and chat contents before sharing. [Report an issue](https://github.com/xijuangu/engineering-harness/issues/new)
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE), [bundled dependencies](ds-bot/THIRD_PARTY_LICENSES.txt) and [changes from upstream](FORK_CHANGES.md).
+Apache-2.0. [License](LICENSE) · [Notice and attribution](NOTICE) · [Bundled dependency licenses](ds-bot/THIRD_PARTY_LICENSES.txt) · [Changes from upstream](FORK_CHANGES.md)
