@@ -34,10 +34,10 @@ git clone --branch v0.1.0-preview.1 https://github.com/xijuangu/engineering-harn
 cd engineering-harness
 npm ci --prefix ds-bot
 npm run harness --prefix ds-bot
-./start-web.sh --skills "$MATT_SKILLS_DIR"
+./start-web.sh --skills "$MATT_SKILLS_DIR" --home "$HOME/.engineering-harness-web-source"
 ```
 
-数据在源码目录的 `.dsh-home/`。用 `--home /path/to/data` 指定独立的数据目录，或加 `--repo /path/to/git-project` 预先登记 Git 项目。
+这条命令把数据放在 `$HOME/.engineering-harness-web-source`。可用 `--home /path/to/data` 换一个数据目录，或加 `--repo /path/to/git-project` 预先登记 Git 项目。
 
 ### 用发布包启动
 
