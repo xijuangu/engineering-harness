@@ -427,6 +427,7 @@ export function install(rt) {
           await rt.load()
           return ok(await rt.engineering.mergeBatch({
             owner: engineeringOwner(body), id: body.id, confirm: body.confirm, targetBranch: body.targetBranch,
+            acceptEvidenceFor: body.acceptEvidenceFor,
           }, signal))
         case 'group-rows': {
           await rt.load()

@@ -284,6 +284,7 @@ export function install(rt) {
       && commands > 0
       && (checks.unknownCommands ?? 0) === 0
       && (checks.abortedCommands ?? 0) === 0
+      && (attempt.adopt === undefined || (checks.failedCommands ?? 0) === 0)
       && (checks.failedCommands ?? 0) + (checks.stoppedCommands ?? 0) < commands
   }
 
@@ -696,12 +697,9 @@ export function install(rt) {
         if (checks.length > 0) attempt.verificationCommit = source.commit
         const notOk = checks.filter(entry => entry.status !== 'ok')
         if (checks.length === 0) {
-          await evidence('candidate.diff', source.diff)
-          throw new Error('The manual completion has no project verification command; delivery needs completed evidence.')
-        }
-        if (notOk.length > 0) {
-          await evidence('candidate.diff', source.diff)
-          throw new Error(`The manual completion did not pass the project verification: ${notOk.length} of ${checks.length} check(s) were not ok. See attempt-${attempt.number}/verification.md.`)
+          attempt.error = 'The manual completion has no project verification command. The candidate is available for a delivery decision.'
+        } else if (notOk.length > 0) {
+          attempt.error = `The manual completion did not pass the project verification: ${notOk.length} of ${checks.length} check(s) were not ok. See attempt-${attempt.number}/verification.md.`
         }
         candidate = { commit: source.commit, diff: source.diff }
         verifyCandidate = () => adopted.verifyUnchanged()
@@ -767,7 +765,7 @@ export function install(rt) {
       await persist()
       await verifyCandidate()
 
-      if (wantsReview(ticket)) {
+      if (attempt.error === undefined && wantsReview(ticket)) {
         attempt.stage = 'review'
         await persist()
         // The Implementer hands the two review axes on, as its own work: the worktree

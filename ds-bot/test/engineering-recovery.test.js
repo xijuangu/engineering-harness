@@ -937,13 +937,15 @@ test('rework still starts a fresh attempt from the Ticket base without the retai
   assert.match(git(testHarness.repo, 'show', `${second.candidate}:fresh.mjs`), /fresh = true/)
 })
 
-test('adopt refuses a foreign commit, a wrong base, missing provenance, and failed verification', async t => {
+test('adopt checks local provenance and retains a candidate with failed verification for explicit acceptance', async t => {
   const verifier = { fail: false }
   const testHarness = await harness(t, async ({ title }) => {
     if (title === 'adopt-ticket Implementer') throw new Error('The Implementer stopped before committing.')
     if (title === 'adopt-ticket Verifier') {
-      return { text: 'Verification done.', commandResults: [{ command: 'npm test',
-        output: verifier.fail ? 'fail 1\n[exit code: 1]' : 'ok\n[exit code: 0]' }] }
+      return { text: 'Verification done.', commandResults: [
+        { command: 'npm test', output: verifier.fail ? 'fail 1\n[exit code: 1]' : 'ok\n[exit code: 0]' },
+        { command: 'npm run lint', output: 'ok\n[exit code: 0]' },
+      ] }
     }
     if (title.endsWith('Reviewer')) return { text: pass }
     throw new Error(`Unexpected Session ${title}`)
@@ -992,8 +994,8 @@ test('adopt refuses a foreign commit, a wrong base, missing provenance, and fail
   const receipt = JSON.parse(await testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: failing, sourceBranch: 'manual-fail', confirm: true }))
   assert.equal(receipt.attempt, 2)
   const failed = await testHarness.settle('adopt-ticket', 2)
-  assert.equal(failed.status, 'failed')
-  assert.equal(failed.candidate, undefined)
+  assert.equal(failed.status, 'delivered')
+  assert.equal(failed.candidate, failing)
   assert.equal(failed.adopt.commit, failing)
   assert.match(failed.error, /did not pass the project verification/)
   assert.deepEqual(failed.reviews, {})
@@ -1004,8 +1006,16 @@ test('adopt refuses a foreign commit, a wrong base, missing provenance, and fail
 
   const replay = JSON.parse(await testHarness.call({ action: 'adopt', id: 'adopt-ticket', commit: failing, sourceBranch: 'manual-fail' }))
   assert.equal(replay.attempt, 2)
-  assert.equal(replay.status, 'failed')
+  assert.equal(replay.status, 'delivered')
+  assert.equal(replay.verificationCommit, failing)
+  assert.equal(replay.delivery.state, 'blocked')
   assert.equal((await testHarness.state('adopt-ticket')).attempts.length, 2)
   await assert.rejects(testHarness.call({ action: 'adopt', id: 'missing-ticket', commit: failing, sourceBranch: 'manual-fail' }),
     /No engineering Ticket/)
+  await assert.rejects(testHarness.call({ action: 'merge', id: 'adopt-ticket', confirm: true }), /project verification/)
+  const accepted = JSON.parse(await testHarness.call({
+    action: 'merge', id: 'adopt-ticket', confirm: true, acceptEvidenceFor: failing,
+  }))
+  assert.equal(accepted.merge.acceptedEvidence.candidate, failing)
+  assert.equal(git(testHarness.repo, 'rev-parse', 'HEAD^2'), failing)
 })

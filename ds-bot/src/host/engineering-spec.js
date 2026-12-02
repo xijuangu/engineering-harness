@@ -48,8 +48,11 @@ export async function reconcileIntegration(batch, tip, includes) {
 const errorText = error => String(error.message ?? error).slice(0, 1500)
 const byTicket = entries => Object.assign(Object.create(null), entries)
 const REWORK_REQUIRED = 'Final review requested changes. Rework the relevant Ticket using its current attempt.'
-const reviewRejected = review => ['standards', 'spec'].some(role => review?.reviews?.[role]?.verdict === 'rework')
+const REVIEW_AXES = ['standards', 'spec']
+const reviewRejected = review => REVIEW_AXES.some(role => review?.reviews?.[role]?.verdict === 'rework')
 const wantsFinalReview = batch => batch.reviewRequested !== false
+const checkedIntegrationCommit = batch => batch.integration?.integrityChecked === true
+  && batch.integration.commit === batch.review?.commit ? batch.integration.commit : undefined
 
 function blockForReview(batch) {
   batch.status = 'blocked'
@@ -148,6 +151,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     const current = await records(batch)
     return JSON.stringify({ id: batch.id, repo: batch.project?.repo, status: batch.status, stage: batch.stage, branch: batch.branch, base: batch.base.commit,
       tip: await tipOf(batch), commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
+      candidate: checkedIntegrationCommit(batch),
       merge: batch.merge, error: batch.error, reviews: batch.review?.reviews,
       sessions: batch.review?.sessions, bots: batch.bots, config: batch.review?.config, receipt: batch.receipt, integration: batch.integration,
       skills: batch.review?.skills ?? [], reviewRequested: wantsFinalReview(batch), evidence: join(directory, batch.id),
@@ -296,8 +300,9 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       batch.integration.commands = commands.length
       batch.integration.failed = checks.filter(entry => entry.status !== 'ok').length
       batch.integration.verification = verification
-      batch.integration.finishedAt = Date.now()
       await verifyUnchanged()
+      batch.integration.integrityChecked = true
+      batch.integration.finishedAt = Date.now()
       if (checks.length > 0) batch.integration.verificationCommit = commit
       await save(batch)
       // No run, or a command that did not pass, means the combined candidate has no
@@ -351,7 +356,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       })
     })
     if (batch.status === 'blocked') return
-    if (wantsFinalReview(batch) && !['standards', 'spec'].every(role => batch.review.reviews[role]?.verdict === 'pass')) {
+    if (wantsFinalReview(batch) && !REVIEW_AXES.every(role => batch.review.reviews[role]?.verdict === 'pass')) {
       blockForReview(batch)
       return
     }
@@ -463,7 +468,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     // status and the receipt belong to a real Bot rather than to a nameless runner.
     const roster = await rosterFor(batch.owner, batch.project, { create: true })
     if (roster !== undefined) {
-      const reviewers = wantsFinalReview(batch) || batch.tickets.some(ticket => ticket.review) ? ['standards', 'spec'] : []
+      const reviewers = wantsFinalReview(batch) || batch.tickets.some(ticket => ticket.review) ? REVIEW_AXES : []
       checkRoles(batch.owner, roster, ['merger', 'implementer', ...reviewers])
       batch.bots = roleBots(batch.owner, roster)
       openBatchWork(batch, roster)
@@ -504,7 +509,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     return launch(batch)
   }
 
-  async function merge({ owner, id, confirm, targetBranch }, signal) {
+  async function merge({ owner, id, confirm, targetBranch, acceptEvidenceFor }, signal) {
     if (typeof id !== 'string' || !ticketId.test(id)) throw new Error('Use a lowercase Spec slug of at most 40 characters.')
     return inOrder(commands, id, async () => {
       const wasActive = active.has(id)
@@ -516,17 +521,32 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       checkWrite()
       if (wasActive || active.has(batch.id)) throw new Error('This Spec is still running.')
       if (confirm !== true) throw new Error('Merging a delivered Spec batch requires explicit confirmation (confirm: true).')
-      if (batch.status !== 'delivered' || !batch.review?.commit) throw new Error('Merge requires a delivered Spec batch.')
+      const commit = batch.review?.commit
+      if (acceptEvidenceFor !== undefined && acceptEvidenceFor !== commit) {
+        throw new Error('Acceptance must name the exact integrated candidate in the current Spec receipt.')
+      }
+      const accepted = batch.status === 'blocked' && commit !== undefined && acceptEvidenceFor === commit
+        && checkedIntegrationCommit(batch) === commit
+      if ((batch.status !== 'delivered' && !accepted) || !commit) throw new Error('Merge requires a delivered Spec batch or an explicitly accepted integrated candidate.')
       if (batch.merge?.mergeCommit) return report(batch)
-      const result = await mergeDelivered(batch.project.repo, { branch: batch.branch, commit: batch.review.commit, base: batch.base, targetBranch }, signal)
+      const result = await mergeDelivered(batch.project.repo, { branch: batch.branch, commit, base: batch.base, targetBranch }, signal)
       batch.merge = { ...result, mergedAt: Date.now() }
+      if (accepted) {
+        const verified = batch.integration.verificationCommit === commit && batch.integration.failed === 0
+        const axes = Object.fromEntries(REVIEW_AXES.map(role => [role, batch.review.reviews[role]?.verdict ?? 'missing']))
+        batch.merge.acceptedEvidence = { candidate: commit, verification: verified ? 'recorded' : 'missing', axes,
+          missing: [...(verified ? [] : ['verification']), ...REVIEW_AXES.filter(role => axes[role] !== 'pass')], error: batch.error }
+        batch.status = batch.stage = 'delivered'
+        delete batch.error
+      }
       await save(batch)
       return report(batch)
     })
   }
 
   async function handle(args, exec, owner) {
-    if (args.action === 'merge') return merge({ owner, id: args.id, confirm: args.confirm, targetBranch: args.targetBranch }, exec.signal)
+    if (args.action === 'merge') return merge({ owner, id: args.id, confirm: args.confirm,
+      targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal)
     const wasActive = active.has(args.id)
     const batch = await load(args.id)
     if (batch && batch.owner !== owner) throw new Error('This Spec belongs to another Main Bot.')
@@ -572,6 +592,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       review: { type: 'boolean', description: 'Run independent final review after combined verification (default true for start)' },
       ticketId: textParam('Batch Ticket id for rework'), attempt: { type: 'integer', description: 'Current Ticket attempt for rework' },
       confirm: { type: 'boolean', description: 'Explicit user confirmation for merge' },
+      acceptEvidenceFor: textParam('Exact integrated SHA for merge when the user explicitly accepts its recorded evidence gaps'),
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },
     }, output,
     async execute(args, exec) {
@@ -579,7 +600,8 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       const owner = ownerOf(exec.agent)
       if (owner === undefined) throw new Error('Only a Main Bot can manage engineering Specs in its own chat.')
       if (!ticketId.test(args.id)) throw new Error('Use a lowercase Spec slug of at most 40 characters.')
-      if (args.action === 'merge') return merge({ owner, id: args.id, confirm: args.confirm, targetBranch: args.targetBranch }, exec.signal)
+      if (args.action === 'merge') return merge({ owner, id: args.id, confirm: args.confirm,
+        targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal)
       const request = () => handle(args, exec, owner)
       return inOrder(commands, args.id, args.action === 'start' ? () => admit(request) : request)
     },

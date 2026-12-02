@@ -302,7 +302,7 @@ test('a batch without a combined verification command is blocked before any revi
   assert.equal(stored.stage, 'integration')
 })
 
-test('a batch whose combined verification fails is blocked and not reviewed', async t => {
+test('failed combined verification leaves a specific batch candidate available for explicit acceptance', async t => {
   const merger = async ({ record }) => {
     await record('merger-session')
     return { text: 'One check failed.', verification: '$ npm test [status: failed]',
@@ -314,6 +314,7 @@ test('a batch whose combined verification fails is blocked and not reviewed', as
   const result = await settled
   assert.equal(result.status, 'blocked')
   assert.match(result.error, /did not pass the project verification: 1 of 1/)
+  assert.equal(result.candidate, result.integration.commit)
   assert.equal(result.commit, undefined)
   assert.equal(result.integration.commands, 1)
   assert.equal(result.integration.failed, 1)
@@ -321,6 +322,15 @@ test('a batch whose combined verification fails is blocked and not reviewed', as
   const stored = JSON.parse(await readFile(join(home, 'engineering', '.specs', 'failed-combined-check', 'state.json'), 'utf8'))
   const evidence = await readFile(join(stored.review.evidence, 'integrated-verification.md'), 'utf8')
   assert.match(evidence, /\$ npm test \[status: failed\]/)
+  await assert.rejects(call({ action: 'merge', id: 'failed-combined-check', confirm: true }), /delivered Spec/)
+  await assert.rejects(call({ action: 'merge', id: 'failed-combined-check', acceptEvidenceFor: result.candidate }), /explicit confirmation/)
+  const merged = JSON.parse(await call({
+    action: 'merge', id: 'failed-combined-check', confirm: true, acceptEvidenceFor: result.candidate,
+  }))
+  assert.equal(merged.commit, result.candidate)
+  assert.equal(merged.integration.failed, 1)
+  assert.equal(merged.merge.acceptedEvidence.candidate, result.candidate)
+  assert.deepEqual(merged.merge.acceptedEvidence.missing, ['verification', 'standards', 'spec'])
 })
 
 test('a batch integrates an independent Ticket after another Ticket hits a merge conflict', { timeout: 90_000 }, async t => {
