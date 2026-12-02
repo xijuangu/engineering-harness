@@ -33,18 +33,18 @@ runInNewContext(bundle.outputFiles[0].text, {
 })
 const { AboutPage, ownAppRow } = module.exports
 
-// The DS Bot row in Settings → About, with the row's hint and its buttons' text, class
+// The Engineering Harness row in Settings → About, with the row's hint and its buttons' text, class
 // and clicks. `update` is the value the update source holds.
 function page(update) {
   const calls = []
   const actions = new Proxy({ repoStars: async () => null }, {
-    get: (target, name) => target[name] ?? (() => calls.push(name)),
+    get: (target, name) => target[name] ?? (async () => { calls.push(name); return true }),
   })
   const run = promise => promise
   const tree = AboutPage({ useUpdate: select => select(update), actions, run, Section: 'section', Row: 'row' })
   const find = (node, pick) => (Array.isArray(node) ? node.flatMap(one => find(one, pick))
     : node && typeof node === 'object' ? [...pick(node), ...find(node.children, pick)] : [])
-  const [row] = find(tree, node => (node.props?.label === 'DS Bot' ? [node] : []))
+  const [row] = find(tree, node => (node.props?.label === 'Engineering Harness' ? [node] : []))
   const buttons = find(row?.children ?? [], node => (node.type === 'button' ? [node] : []))
   return {
     hint: row?.props?.hint,
@@ -53,15 +53,14 @@ function page(update) {
   }
 }
 
-// 公开#499: in the desktop app the DS Bot row shows the app's own update state.
-test('the six app update states set the DS Bot row\'s hint and button', () => {
+test('the six app update states set the Engineering Harness row\'s hint and button', () => {
   const cases = [
     [{ phase: 'checking' }, 'Checking for updates…', []],
     [{ phase: 'current' }, 'Up to date', [{ text: 'Check for updates', className: 'bt-soft bt-soft-sm', action: 'checkOwnApp' }]],
     [{ phase: 'downloading', version: '0.2.2' }, 'Downloading 0.2.2…', []],
     [{ phase: 'downloaded', version: '0.2.2' }, '0.2.2 is ready; it installs when you restart',
       [{ text: 'Restart to update', className: 'bt-fb-primary', action: 'installOwnApp' }]],
-    [{ phase: 'available', version: '0.2.2', page: 'https://github.com/Fei2411/DS-Bot/releases/tag/v0.2.2' }, '0.2.2 is available',
+    [{ phase: 'available', version: '0.2.2', page: 'https://github.com/xijuangu/engineering-harness/releases/tag/v0.2.2' }, '0.2.2 is available',
       [{ text: 'Download', className: 'bt-soft bt-soft-sm', action: 'openOwnApp' }]],
     [{ phase: 'failed' }, 'Could not check for updates.', [{ text: 'Check for updates', className: 'bt-soft bt-soft-sm', action: 'checkOwnApp' }]],
   ]
@@ -79,11 +78,13 @@ test('the six app update states set the DS Bot row\'s hint and button', () => {
   }
 })
 
-test('without an app update state the row keeps today\'s text and no button', () => {
+test('without an app update state the row can check the preview release', () => {
   for (const ownApp of [undefined, null, 'checking', {}]) {
     const view = page({ source: 'app', ownApp })
-    assert.equal(view.hint, 'Updates come with the DS Bot app.')
-    assert.deepEqual(view.buttons, [])
+    assert.equal(view.buttons.length, 1)
+    assert.equal(view.buttons[0].text, 'Check for updates')
+    view.buttons[0].click()
+    assert.deepEqual(view.calls, ['checkUpdate'])
   }
 })
 

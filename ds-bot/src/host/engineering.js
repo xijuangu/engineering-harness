@@ -1198,9 +1198,9 @@ export function install(rt) {
     diff: (args, signal) => diff(args, signal),
     async openTask({ owner, sessionId }) {
       await projectTask(owner, sessionId)
-      if (ctx.workspaceRegistry?.archivedSessionIds?.includes(sessionId)) {
+      if (ctx.workspaceRegistry?.archivedSessionIds?.includes(sessionId) || (rt.readOnly() === undefined && rt.ownsHomeLock())) {
         checkWrite()
-        await ctx.workspaceRegistry.unarchiveSession(sessionId)
+        await runSession.openTask(sessionId)
       }
       return sessionId
     },

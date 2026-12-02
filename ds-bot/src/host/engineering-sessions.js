@@ -275,6 +275,7 @@ export function sessionRunner(rt, recorded = new Set()) {
   const { ctx } = rt
   const allowedBySession = new Map()
   const taskCancels = new Map()
+  const openedTasks = new Set()
   const isTask = id => id?.startsWith(TASK_SESSION_PREFIX) || recorded.has(id) || rt.taskOf?.(id) !== undefined
   const followUpRole = id => {
     const task = rt.taskOf?.(id)?.task
@@ -530,7 +531,6 @@ export function sessionRunner(rt, recorded = new Set()) {
     } catch (error) {
       failure = error
     }
-    taskCancels.delete(sessionId)
     const endReason = failure ? (failure.endReason ?? (signal.aborted ? 'cancelled' : 'failed')) : 'completed'
     const counts = finalizeCommands(commands, endReason)
     const verification = formatVerificationTrace(commands, skills, counts)
@@ -555,27 +555,34 @@ export function sessionRunner(rt, recorded = new Set()) {
       }
       failure.evidence = { commands, skills, verification, durationMs: Date.now() - startedAt, budgetMs: budget }
     }
-    // The user can keep the native conversation open after the formal run settles.
+    // An opened conversation must stay visible as the formal run settles. Other
+    // tasks still go to the archive and return when the user opens them.
+    const keepOpen = openedTasks.delete(sessionId)
+    taskCancels.delete(sessionId)
     allowedBySession.delete(sessionId)
     stopObserving?.()
     try {
-      if (bot === undefined) await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true })
+      if (!keepOpen) await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true })
       else if (failure) await ctx.sessionController.cancel({ sessionId })
     } catch (error) {
-      if (bot === undefined) await ctx.sessionController.cancel({ sessionId }).catch(() => {})
+      if (!keepOpen) await ctx.sessionController.cancel({ sessionId }).catch(() => {})
       if (failure) {
-        const action = bot === undefined ? 'Archiving' : 'Stopping the Session'
+        const action = keepOpen ? 'Stopping the Session' : 'Archiving'
         const aggregate = new AggregateError([failure, error], `${failure.message} ${action} also failed: ${error.message}`)
         aggregate.endReason = failure.endReason
         aggregate.evidence = failure.evidence
         throw aggregate
       }
       throw error
-    } finally {
-      for (const dispose of disposers.reverse()) dispose?.()
     }
+    for (const dispose of disposers.reverse()) dispose?.()
     if (failure) throw failure
     return { text: answer, commands, skills, verification, endReason, durationMs: Date.now() - startedAt, budgetMs: budget }
+  }
+  run.openTask = async sessionId => {
+    if (taskCancels.has(sessionId)) openedTasks.add(sessionId)
+    // DSH queues this behind an archive in flight and does nothing for a live Session.
+    await ctx.workspaceRegistry?.unarchiveSession?.(sessionId)
   }
   run.cancelTask = sessionId => {
     const controller = taskCancels.get(sessionId)

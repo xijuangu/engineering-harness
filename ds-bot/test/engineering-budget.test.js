@@ -220,6 +220,7 @@ test('stopping an engineering Session cancels only that task and keeps its recor
   const second = runBot(other)
   t.after(async () => { parent.abort(); await Promise.allSettled([first, second]) })
   await waiting.promise
+  await run.openTask('first')
   assert.equal(run.cancelTask('first'), true)
   assert.equal(run.cancelTask('first'), false)
   assert.equal(run.cancelTask('unknown'), false)
