@@ -7,6 +7,8 @@ description: Build a throwaway prototype to answer a design question. Use when t
 
 A prototype is **throwaway code that answers a question**. The question decides the shape.
 
+When a Bot has already delegated the prototype to you, start from the decision it needs to make. Use the assigned disposable location or a separate scratch workspace. Return the runnable artifact, what it showed, and any question the user still needs to answer.
+
 ## Pick a branch
 
 Identify which question is being answered, using the user's prompt, the surrounding code, or by asking if the user is around:

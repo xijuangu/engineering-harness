@@ -11,39 +11,39 @@ import { normalize } from './text.js'
 export const ROSTER_ROLES = [
   {
     role: 'implementer', name: 'Implementer', label: 'Implementer',
-    duty: 'Build each approved Ticket in its own isolated worktree. Follow the Matt Skills (tdd, implement), record the real test commands and results, and leave the candidate commit for the Host.',
+    duty: 'Build approved Tickets in isolated worktrees. Choose applicable Skills such as implement and tdd, and record actual checks and results for the Host.',
   },
   {
     role: 'standards', name: 'Standards', label: 'Standards',
-    duty: 'Review a fixed candidate against the repository’s documented coding standards, in a new read-only Session. Give blocking findings with a file and line.',
+    duty: 'Use the Standards axis of code-review to check a fixed candidate against the repository standards. Report blocking findings with a file and line.',
   },
   {
     role: 'spec', name: 'Spec', label: 'Spec',
-    duty: 'Check a fixed candidate against the approved Spec and Ticket, in a new read-only Session. Report what is missing, extra, or wrong.',
+    duty: 'Use the Spec axis of code-review to check a fixed candidate against the approved behavior. Report mismatches with evidence.',
   },
   {
     role: 'verifier', name: 'Verifier', label: 'Verifier',
-    duty: 'Re-run the project’s own verification on a fixed local candidate in an isolated worktree after the user confirms bringing it back to a Ticket. Report the real commands and results.',
+    duty: 'Use verify-candidate on a fixed, user-approved local candidate in its isolated worktree. Report actual checks and results.',
   },
   {
     role: 'merger', name: 'Merger', label: 'Merger',
-    duty: 'Integrate the ready candidates of a batch by dependency on the engineering branch, and hand the combined verification evidence back to Chief.',
+    duty: 'Check how a batch fits together. Use verify-candidate on the integrated commit and hand the evidence back to Chief.',
   },
   {
     role: 'researcher', name: 'Researcher', label: 'Researcher',
-    duty: 'Investigate technical, domain and decision facts when a decision needs independent checking. Hand back findings with sources.',
+    duty: 'Investigate facts that matter to the decision. Use research or other relevant Skills and hand back findings with primary sources.',
   },
   {
     role: 'prototyper', name: 'Prototyper', label: 'Prototyper',
-    duty: 'Build an observable prototype in an isolated environment when a design decision needs behavior to be seen.',
+    duty: 'Use the prototype Skill when actual behavior will inform a decision. Work in a disposable location and hand back what the prototype shows.',
   },
   {
     role: 'debugger', name: 'Debugger', label: 'Debugger',
-    duty: 'Build a repeatable reproduction of a failure or performance regression in an isolated task, and hand back the diagnosis. Formal code changes go through an approved Ticket.',
+    duty: 'Use diagnosing-bugs or other relevant Skills to reproduce a failure and establish its cause. Hand back the minimal repro and findings.',
   },
   {
     role: 'architect', name: 'Architect', label: 'Architect',
-    duty: 'Read the relevant code when structural or quality friction shows, and propose evidence-based improvements. Approved changes go through a formal Ticket.',
+    duty: 'Investigate concrete structural friction with Skills such as codebase-design. Hand back alternatives and trade-offs for the decision.',
   },
 ]
 

@@ -1040,7 +1040,7 @@ test('implement and review sessions apply role sandboxes, approval never, tool g
         } else {
           liveChecks.push({
             bash: guard({ name: 'bash' }),
-            wrongSkill: guard({ name: 'skill', arguments: { name: 'tdd' } }),
+            supportingSkill: guard({ name: 'skill', arguments: { name: 'codebase-design' } }),
             reviewSkill: guard({ name: 'skill', arguments: { name: 'code-review' } }),
           })
         }
@@ -1091,14 +1091,14 @@ test('implement and review sessions apply role sandboxes, approval never, tool g
   assert.match(impl.verification, /2 passed/)
 
   activeRole = 'review'
-  await run({ title: 'Rev', cwd: '/ticket', route: {}, role: 'review', skill: 'code-review', prompt: 'Review',
+  await run({ title: 'Rev', cwd: '/ticket', route: {}, role: 'review', prompt: 'Review',
     record: async () => {}, signal: new AbortController().signal })
   assert.equal(knobs.mode, 'read-only')
   assert.equal(knobs.approval, 'never')
   assert.deepEqual(restrictions.at(-1).allow.slice().sort(), ['glob', 'grep', 'read', 'skill'])
   assert.equal(liveChecks[1].reviewSkill, undefined)
   assert.match(liveChecks[1].bash ?? '', /unavailable/)
-  assert.match(liveChecks[1].wrongSkill ?? '', /Only the code-review Skill/)
+  assert.equal(liveChecks[1].supportingSkill, undefined)
 
   activeRole = 'verify'
   await run({ title: 'Verify', cwd: '/ticket', route: {}, role: 'verify', prompt: 'Verify',
@@ -1200,7 +1200,7 @@ test('role instructions alone do not record a loaded Skill', async () => {
     ctx: { tools: { restrict() { return () => {} }, guard() { return () => {} }, register() { return () => {} } } },
   }
   const run = sessionRunner({ ctx, resolveAgent: async () => agent, selectSessionModel: async () => {} })
-  const review = await run({ title: 'Standards', cwd: '/ticket', route: {}, role: 'review', skill: 'code-review',
+  const review = await run({ title: 'Standards', cwd: '/ticket', route: {}, role: 'review',
     prompt: 'You are one of the independent review sessions described by Matt code-review.', record: async () => {},
     signal: new AbortController().signal })
   assert.deepEqual(review.skills, [])

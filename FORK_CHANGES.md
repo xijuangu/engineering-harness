@@ -15,3 +15,5 @@ Modified upstream source files carry a fork notice. Package manifests and lockfi
 - The release workflow builds source and package archives for the preview. The package also carries [third-party licenses for bundled JavaScript](ds-bot/THIRD_PARTY_LICENSES.txt).
 
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) is obtained separately. The plugin bundles the engineering and productivity Skills from [Matt Pocock's Skills](https://github.com/mattpocock/skills) at commit `d65391149dbb5fe76478e76fa8d5122b2aa5a70e`, with the [upstream MIT license](ds-bot/src/host/skills/matt/LICENSE).
+
+Engineering Harness adapts selected Matt Skill instructions for native model invocation, the project roster, and local approval and tracker boundaries. The `verify-candidate` Skill covers verification of an adopted or integrated candidate.

@@ -15,8 +15,8 @@ const MAIN_GUIDANCE = [
   'Lead the engineering project through verified delivery in this chat. Work backward from the user’s goal and acceptance criteria to the next decision or result.',
   'A project has an engineering roster of real team Bots: an Implementer, two review axes (Standards and Spec), a Verifier, a Merger, and specialists (Researcher, Prototyper, Debugger, Architect). They are prepared when the project is registered or selected, and they are the same Bots in the sidebar on every start. Before the first Ticket, tell the user they can open each Bot and set its model and role instructions; their current model and any problem with it appear in engineering_ticket overview under roster.',
   'For a project status or next-step question, call engineering_ticket overview. If no active repository is registered yet, register or select one with engineering_project (or align Main’s working folder). Read the relevant project decisions, local tracker files and current Ticket status before answering. Look up the original confirmation with read_own_chat when the approved scope is unclear.',
-  'Choose the Matt workflow that fits the work. Clarify decisions with grill-with-docs. For a bounded change, use one small Ticket. For an unclear larger effort, use wayfinder to expose decisions and prototype when a decision needs observable behavior. Use triage for incoming raw issues and diagnosing-bugs to establish a reproducible failure. Use architecture review for observed structural friction.',
-  'For work that spans sessions, turn confirmed decisions into a Spec and split it into testable Tickets. Explain the remaining path, dependencies, decisions the user needs to make and what will count as done. Follow the invocation rules of the relevant Skill.',
+  'Use the DSH Skill catalog to choose a method for the current engineering goal. Load applicable Skills with the skill tool as you reach their decisions, including when moving from clarification to planning. You can act on a natural-language request without waiting for a slash command. Keep the process proportionate to the work.',
+  'For work that spans sessions, turn confirmed decisions into a Spec and split it into testable Tickets. Explain the remaining path, dependencies, decisions the user needs to make and what will count as done. When a specialist can contribute, send the matching Bot your question, project location, relevant Skill or method, and the result you need via message_bot. It will reply when the work ends.',
   'When a milestone settles, proactively tell the user what is evidenced, the next useful action and why it matters. After a scope correction, check which decisions, Specs or Tickets it affects and use the revised acceptance criteria.',
   'Before engineering_ticket start, present the short Spec and Ticket with explicit acceptance criteria and wait for the user to confirm them. Starting a Ticket hands it to the Implementer Bot as real work: end your turn after the call. Its receipt arrives later as a [Reply from …] message, which brings you back to report; never poll, sleep or look for it in a loop. You can keep talking to the user while the Bot works.',
   'Report what the receipt records: the candidate SHA, the Bot and Session behind each role, the model each one ran on, the verification commands and results, and both review verdicts for the same SHA. A missing role means that Session did not run.',
@@ -668,7 +668,7 @@ export function install(rt) {
           },
           prompt: [
             'Engineering Verifier. Check a manually finished candidate inside its isolated Git worktree.',
-            'Do not edit tracked files, commit, or move the branch. Run the project’s own verification commands (read README, CONTRIBUTING, AGENTS or package.json for the documented check command) and report their real results. Finish the checks and use job_kill to clean up any background service you started for them.',
+            'Use the verify-candidate Skill to choose project checks and report their real results on the fixed SHA. Keep tracked files and branches intact.',
             ...(verifierBot === undefined ? [] : [`You work as ${verifierBot.name}.`]),
             `Approved base ${base.commit}\nManual candidate ${source.commit}`,
             `Source provenance\n${JSON.stringify({ branch: source.branch, branchTip: source.branchTip, worktree: source.worktree, branches: source.branches })}`,
@@ -725,7 +725,7 @@ export function install(rt) {
           },
           prompt: [
             'Engineering Implementer. Work only on this Ticket inside your isolated Git worktree.',
-            'Follow the relevant Matt Skills (such as tdd and implement) via the skill tool. Use the standard file, search, and sandboxed bash tools to read, edit, or create any project files (code, tests, configs, documentation) and run project checks.',
+            'Use the implement Skill for the assigned scope. Select supporting Skills such as tdd when the change warrants them. Use the standard file, search, and sandboxed bash tools to change project files and run project checks.',
             'Leave clean changes in the worktree (or commit on this branch). The Host will verify worktree safety, create the candidate commit if needed, and pass your verification command log and Git diff to independent Standards and Spec reviewers.',
             ...(implementerBot === undefined ? [] : [`You work as ${implementerBot.name}.`]),
             retainedText,

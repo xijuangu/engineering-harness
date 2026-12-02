@@ -135,7 +135,10 @@ export function specReply({ request, previousTool, response, error }) {
     return say(`Engineering Spec ${receipt.id} ${receipt.status}. Commit ${receipt.commit ?? 'pending'}.`)
   }
   if (request.startsWith('Engineering Merger.')) {
-    if (!previousTool) return use('bash', { description: 'Verify the integrated parser', command: `node --test ${specTests.join(' ')}` })
+    if (!previousTool) return use('skill', { name: 'verify-candidate' })
+    if (previousTool.name === 'skill' && !error && response.includes('<skill_content name="verify-candidate">')) {
+      return use('bash', { description: 'Verify the integrated parser', command: `node --test ${specTests.join(' ')}` })
+    }
     return say(error ? `Combined verification failed: ${response}` : 'Combined verification is complete.')
   }
   if (!request.startsWith('Engineering Implementer.')) return

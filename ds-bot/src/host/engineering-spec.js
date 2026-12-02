@@ -274,7 +274,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         onProgress: async (progress) => { batch.integration.progress = progress; await persist() },
         prompt: [
           'Engineering Merger. The batch is integrated at this commit inside its integration worktree.',
-          'Do not edit tracked files, commit, or move the branch. Read README, CONTRIBUTING, AGENTS or package.json for the project’s documented verification command and run it here. Report the real commands and their results. Finish the checks and use job_kill to clean up any background service you started for them.',
+          'Use the verify-candidate Skill to check the combined behavior and report the actual results on this SHA. Keep tracked files and branches intact.',
           ...(mergerBot === undefined ? [] : [`You work as ${mergerBot.name}.`]),
           `Integrated candidate ${commit}`,
           `Approved base ${batch.base.commit}`,

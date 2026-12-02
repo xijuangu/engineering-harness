@@ -257,6 +257,7 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   assert.equal(delivered.ticket.candidate, format.candidate)
   assert.deepEqual(delivered.ticket.checks, { commands: 2, failedCommands: 1 })
   assert.deepEqual(delivered.ticket.skills.map(({ role, name, result }) => [role, name, result]).sort(), [
+    ['implementer', 'implement', 'loaded'],
     ['implementer', 'tdd', 'loaded'],
     ['spec', 'code-review', 'loaded'],
     ['standards', 'code-review', 'loaded'],

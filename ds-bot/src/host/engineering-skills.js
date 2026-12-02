@@ -8,7 +8,7 @@ export function install({ ctx }) {
   ctx.plugin?.(filesystem, {
     providerName: 'engineering-harness',
     includeDefaultRoots: false,
-    customSkillDirs: [join(matt, 'engineering'), join(matt, 'productivity')],
+    customSkillDirs: [join(matt, 'engineering'), join(matt, 'productivity'), join(import.meta.dirname, 'skills', 'engineering')],
     watch: false,
   })
 }

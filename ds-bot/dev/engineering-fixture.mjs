@@ -96,10 +96,12 @@ export const navigation = {
   revised: scopeDraft.replace('letters and digits', 'letters only'),
 }
 
-export const navigationSkills = {
-  explicit: ['ask-matt', 'wayfinder', 'triage', 'improve-codebase-architecture', 'implement-spec'],
-  callable: ['diagnosing-bugs', 'prototype'],
+export const navigationSkills = ['ask-matt', 'wayfinder', 'triage', 'improve-codebase-architecture', 'implement-spec',
+  'diagnosing-bugs', 'prototype', 'to-spec', 'to-tickets']
+export const specialistSkills = {
+  researcher: 'research', prototyper: 'prototype', debugger: 'diagnosing-bugs', architect: 'codebase-design',
 }
+export const specialistRequest = role => `请让 ${role} 在这个测试项目完成一次方法演练并回传结果。`
 
 export const projectNavigation = {
   ask: '要把这件事做完，怎么走？',
@@ -114,6 +116,7 @@ export const projectNavigation = {
 
 export const dialogue = {
   propose: '工程样例：我想规范工单编号的项目代号。',
+  plan: '我们想让多个团队共用工单编号，还没确定兼容旧编号的策略。先梳理这项长期改动的决策顺序。',
   clarify: '范围确认：字母项目代号统一大写，正整数规则保持。用公共函数测试。',
   start: '批准执行 issue-code，按已确认的 Spec 和 Ticket 开工。',
   status: '查询 issue-code 当前进度。',

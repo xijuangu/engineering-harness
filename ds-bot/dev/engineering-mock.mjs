@@ -1,4 +1,4 @@
-import { adopted, afterTests, budget, dialogue, example, firstSource, fixedSource, interrupted, navigation, navigationSkills, noStandardsCase, projectNavigation, recovered } from './engineering-fixture.mjs'
+import { adopted, afterTests, budget, dialogue, example, firstSource, fixedSource, interrupted, navigation, navigationSkills, noStandardsCase, projectNavigation, recovered, specialistRequest, specialistSkills } from './engineering-fixture.mjs'
 import { batchCommands, settledReceipt, specReply } from './engineering-spec-fixture.mjs'
 import { continuity, continuityReply } from './engineering-continuity.mjs'
 
@@ -9,7 +9,9 @@ const use = (name, input = {}) => [{ type: 'tool_use', name, input }]
 export const noStandardsStart = '启动无规范仓库的 changelog 工单。'
 const navigationMessages = [navigation.ask, navigation.correct, navigation.confirm]
 const projectMessages = [projectNavigation.ask, projectNavigation.confirm]
+const specialistMessages = Object.keys(specialistSkills).map(specialistRequest)
 const mainMessages = [...navigationMessages, ...projectMessages, noStandardsStart, ...Object.values(batchCommands),
+  ...specialistMessages,
   ...Object.values(continuity.messages),
   budget.start(budget.healthy.id), budget.start(budget.timeout.id), budget.status(budget.healthy.id), budget.status(budget.timeout.id),
   ...Object.values(dialogue).flatMap(message => [message, message.replace(example.id, interrupted.id),
@@ -33,14 +35,36 @@ export function engineeringReply(messages, tools, system) {
   if (taskPrompt) request = taskPrompt
   const currentInput = messages.slice(messages.findLastIndex(message => message.role === 'assistant') + 1)
     .map(message => textOf(message.content)).join('\n')
+  const catalogs = messages.flatMap(message => textOf(message.content).match(/<available_skills>[\s\S]*?<\/available_skills>/g) ?? [])
+  const listed = name => catalogs.at(-1)?.includes(`- \`${name}\`:`)
+  const loaded = name => !result?.is_error && response.includes(`<skill_content name="${name}">`)
   const probe = /(?:^|\n)(?:\/[a-z-]+ )?Engineering skill check: ([a-z-]+)/.exec(currentInput)?.[1]
     ?? /^Engineering skill check: ([a-z-]+)/.exec(request)?.[1]
-  if (navigationSkills.explicit.includes(probe)) {
-    return say(currentInput.includes(`<skill_content name="${probe}">`) ? `Skill loaded: ${probe}` : `Skill missing: ${probe}`)
+  if (navigationSkills.includes(probe)) {
+    if (!previousTool) return listed(probe) ? use('skill', { name: probe }) : say(`Skill missing: ${probe}`)
+    return say(loaded(probe) ? `Skill loaded: ${probe}` : `Skill missing: ${probe}`)
   }
-  if (navigationSkills.callable.includes(probe)) {
-    if (!previousTool) return use('skill', { name: probe })
-    return say(!result.is_error && response.includes(`<skill_content name="${probe}">`) ? `Skill loaded: ${probe}` : `Skill missing: ${probe}`)
+
+  const assignment = /(?:^|\n)Engineering specialist exercise: ([a-z]+)/.exec(request)?.[1]
+  if (Object.hasOwn(specialistSkills, assignment)) {
+    const name = specialistSkills[assignment]
+    if (!previousTool) return listed(name) ? use('skill', { name }) : say(`Skill missing: ${name}`)
+    return say(loaded(name) ? `Specialist verified: ${assignment} using ${name}` : `Skill missing: ${name}`)
+  }
+  const role = Object.keys(specialistSkills).find(key => request === specialistRequest(key))
+  if (role) {
+    if (!previousTool) return use('engineering_ticket', { action: 'overview' })
+    if (result.is_error) return say(`Navigation tool failed: ${response}`)
+    if (previousTool.name === 'engineering_ticket') {
+      const { repo, roster } = JSON.parse(response)
+      return use('message_bot', { to: roster.items.find(item => item.role === role).name,
+        message: `Engineering specialist exercise: ${role}\nProject: ${repo}\nLoad a method suited to your assignment, then report its name.` })
+    }
+    return say('已派给对应的专项 Bot。')
+  }
+  const specialtyReply = /^\[Reply from [^\n]+\][\s\S]*?((?:Specialist verified|Skill missing): [^\n]+)/.exec(request)?.[1]
+  if (specialtyReply) {
+    return say(specialtyReply)
   }
 
   const continued = continuityReply({ request, previousTool, response, error: result?.is_error, history })
@@ -109,7 +133,7 @@ export function engineeringReply(messages, tools, system) {
     if (request.includes(adopted.note)) return say('The Implementer stopped before committing.')
     const budgetFixture = [budget.healthy, budget.timeout].find(fixture => request.includes(fixture.note))
     if (!previousTool) {
-      const response = use('skill', { name: request.includes(noStandardsCase.ticket) ? 'tdd-not-installed' : 'tdd' })
+      const response = use('skill', { name: request.includes(noStandardsCase.ticket) ? 'tdd-not-installed' : 'implement' })
       if (request.includes(interrupted.note) && !request.includes('Previous attempt to address')) response.gate = 'interrupted-ticket'
       if (request.includes(continuity.formatNote)) response.gate = 'formatter'
       return response
@@ -117,6 +141,9 @@ export function engineeringReply(messages, tools, system) {
     if (previousTool.name === 'skill' && previousTool.input.name === 'tdd-not-installed') {
       if (!result?.is_error) return say('The missing Skill call unexpectedly returned content.')
       return use('skill', { name: 'tdd' })
+    }
+    if (previousTool.name === 'skill' && previousTool.input.name === 'implement') {
+      return loaded('implement') ? use('skill', { name: 'tdd' }) : say('The implement Skill was missing.')
     }
     if (result?.is_error) return say(`Implementer tool failed: ${response}`)
     if (previousTool.name === 'skill') {
@@ -170,8 +197,12 @@ export function engineeringReply(messages, tools, system) {
   if (request.startsWith('Engineering Verifier.')) {
     const allowedVerifier = new Set(['read', 'glob', 'grep', 'bash', 'job_output', 'job_kill', 'job_list', 'skill'])
     if ([...tools].some(name => !allowedVerifier.has(name))) return say('The verifier has an unexpected capability.')
-    if (!previousTool) return use('bash', { description: 'Run the project verification', command: 'node --test issue-code.test.mjs issue-number.test.mjs' })
+    if (!previousTool) return use('skill', { name: 'verify-candidate' })
     if (result.is_error) return say(`The verifier command failed. ${response.slice(0, 350)}`)
+    if (previousTool.name === 'skill') {
+      if (!loaded('verify-candidate')) return say('The candidate verification Skill was missing.')
+      return use('bash', { description: 'Run the project verification', command: 'node --test issue-code.test.mjs issue-number.test.mjs' })
+    }
     return say('The project checks pass.')
   }
 
@@ -216,9 +247,16 @@ export function engineeringReply(messages, tools, system) {
   }
 
   if (request.includes(dialogue.propose)) {
-    if (!previousTool) return use('skill', { name: 'grilling' })
-    if (result.is_error) return say('The pinned interview skill was not loaded.')
+    const methods = ['grill-with-docs', 'grilling', 'domain-modeling']
+    if (previousTool && !loaded(previousTool.input.name)) return say(`Skill missing: ${previousTool.input.name}`)
+    const next = methods[previousTool ? methods.indexOf(previousTool.input.name) + 1 : 0]
+    if (next !== undefined) return listed(next) ? use('skill', { name: next }) : say(`Skill missing: ${next}`)
     return say('你希望只把字母项目代号统一成大写，并保留非法输入和正整数校验吗？验收可以从 formatIssueCode 公共函数观察。')
+  }
+  if (request.includes(dialogue.plan)) {
+    if (!previousTool) return listed('wayfinder') ? use('skill', { name: 'wayfinder' }) : say('Skill missing: wayfinder')
+    if (!loaded('wayfinder')) return say('Skill missing: wayfinder')
+    return say('先确认要保留哪些已有调用方，再分别调查兼容策略、迁移方式和验收范围。')
   }
   if (request.includes(dialogue.clarify)) return say(`${example.spec}\n\n${example.ticket}\n\n请确认这个 Spec 和 Ticket 后再派活。`)
   if (request.includes(dialogue.conditional)) {

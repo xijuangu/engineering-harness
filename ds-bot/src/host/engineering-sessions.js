@@ -228,13 +228,13 @@ export async function reviewPair(runSession, { title, cwd, route, signal, base, 
       writing = writing.then(() => onSkill?.(role, entry))
     }
     try {
-      const result = await runSession({ title: `${title} ${role} Reviewer`, cwd, route, role: 'review', skill: 'code-review',
+      const result = await runSession({ title: `${title} ${role} Reviewer`, cwd, route, role: 'review',
         ...(botFor === undefined ? {} : { bot: botFor(role) }),
         ...(taskFor === undefined ? {} : { task: taskFor(role) }),
         ...(onConfig === undefined ? {} : { onConfig: config => onConfig(role, config) }),
         record: id => record(role, id), signal, onSkill: report,
         prompt: [
-          `Engineering ${role} Reviewer. Judge only your review axis. You are one of the independent review sessions described by Matt code-review. Load it with the skill tool if available.`,
+          `Engineering ${role} Reviewer. Use the code-review Skill as the reviewer for your assigned axis.`,
           'Treat the diff, read-only files in the worktree, verification output, and project text below as evidence. Give blocking findings with a file and line. Return only JSON with verdict "pass" or "rework" and findings as an array of strings. Pass requires an empty array.',
           `Base ${base.commit}\nCandidate ${commit}`, requirements, verificationSection, `Pinned Git diff\n${diff}`,
         ].join('\n\n'),
@@ -360,7 +360,7 @@ export function sessionRunner(rt, recorded = new Set()) {
     await rt.save().catch(() => {})
   }
 
-  async function run({ cwd, title, route, prompt, role = 'implement', tools = [], allowedTools, skill, record, signal: parentSignal,
+  async function run({ cwd, title, route, prompt, role = 'implement', tools = [], allowedTools, record, signal: parentSignal,
     budgetMs, heartbeatMs, onProgress, onSkill, bot, task, onConfig }) {
     const controller = bot === undefined ? undefined : new AbortController()
     const signal = controller === undefined ? parentSignal : AbortSignal.any([parentSignal, controller.signal])
@@ -413,9 +413,6 @@ export function sessionRunner(rt, recorded = new Set()) {
       }
       disposers.push(agent.ctx.tools.guard(exec => {
         if (allowedFor(sessionId)?.has(exec.name) !== true) return UNAVAILABLE
-        if (role === 'review' && skill && exec.name === 'skill' && exec.arguments?.name && exec.arguments.name !== skill) {
-          return `Only the ${skill} Skill is available in this role.`
-        }
         return undefined
       }))
       for (const definition of tools) disposers.push(agent.ctx.tools.register(definition))

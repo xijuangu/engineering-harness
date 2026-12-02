@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { modelsFor } from '../src/client/agent-routes.js'
 import { runContinuity } from './engineering-continuity.mjs'
-import { adopted, beforeSource, beforeTests, dialogue, example, fixedSource, interrupted, navigation, navigationSkills, noStandardsCase, projectNavigation, recovered, sampleStandards } from './engineering-fixture.mjs'
+import { adopted, beforeSource, beforeTests, dialogue, example, fixedSource, interrupted, navigation, navigationSkills, noStandardsCase, projectNavigation, recovered, sampleStandards, specialistRequest, specialistSkills } from './engineering-fixture.mjs'
 import { noStandardsStart } from './engineering-mock.mjs'
 import { batchCommands, finalReviewFinding, specFiles } from './engineering-spec-fixture.mjs'
 
@@ -119,7 +119,7 @@ async function attempts(directory = evidence) {
 }
 
 const loadRows = (loads, role) => loads.filter(load => load.role === role).map(({ name, result }) => [name, result])
-const reviewerRows = loads => loads.filter(load => load.role !== 'implementer')
+const reviewerRows = loads => loads.filter(load => load.role === 'standards' || load.role === 'spec')
   .map(({ role, name, result }) => [role, name, result]).sort()
 
 async function outcome(number, expected, directory = evidence, failedCommands = 1) {
@@ -137,7 +137,7 @@ async function outcome(number, expected, directory = evidence, failedCommands = 
   }
   assert.equal(attempt.checks.commands, 2)
   assert.equal(attempt.checks.failedCommands, failedCommands, 'the TDD red command is real failed evidence')
-  assert.deepEqual(loadRows(attempt.skills, 'implementer'), [['tdd', 'loaded']])
+  assert.deepEqual(loadRows(attempt.skills, 'implementer'), [['implement', 'loaded'], ['tdd', 'loaded']])
   assert.deepEqual(reviewerRows(attempt.skills), [['spec', 'code-review', 'loaded'], ['standards', 'code-review', 'loaded']].sort())
   for (const load of attempt.skills) assert.equal(load.session, attempt.sessions[load.role])
   return attempt
@@ -169,8 +169,7 @@ test('supports valid issue numbers', () => {
     const skillRoot = join(home, 'skills')
     await mkdir(skillRoot)
     for (const [category, names] of [
-      ['engineering', ['grill-with-docs', 'domain-modeling', 'to-spec', 'to-tickets', 'tdd', 'implement', 'code-review', 'retro',
-        ...navigationSkills.explicit, ...navigationSkills.callable]],
+      ['engineering', ['grill-with-docs', 'domain-modeling', 'tdd', 'implement', 'code-review', 'retro', ...navigationSkills]],
       ['productivity', ['grilling', 'writing-for-agents']],
     ]) {
       for (const name of names) await symlink(join(skills, 'skills', category, name), join(skillRoot, name), 'dir')
@@ -295,15 +294,19 @@ test('supports valid issue numbers', () => {
   assert.deepEqual(await attempts(), [])
   console.log('PASS Main read the project evidence, recorded a scope correction and changed its next step after approval')
 
-  for (const name of navigationSkills.explicit) {
-    await send(`/${name} Engineering skill check: ${name}`)
-    await reply(new RegExp(`^Skill loaded: ${name}$`))
-  }
-  for (const name of navigationSkills.callable) {
+  for (const name of navigationSkills) {
     await send(`Engineering skill check: ${name}`)
     await reply(new RegExp(`^Skill loaded: ${name}$`))
   }
-  console.log('PASS Main loaded the pinned workflow guide and all six phase-three Skills through their allowed entry points')
+  await send(dialogue.plan)
+  await reply(/先确认要保留哪些已有调用方/)
+  console.log('PASS Chief discovered and loaded planning Skills without user slash commands')
+
+  for (const [role, name] of Object.entries(specialistSkills)) {
+    await send(specialistRequest(role))
+    await reply(new RegExp(`^Specialist verified: ${role} using ${name}$`))
+  }
+  console.log('PASS Chief delegated to the four specialist Bots and each loaded its method and replied')
 
   const projectFolder = join(repo, '.scratch', 'main-scenarios')
   const projectNotes = join(projectFolder, 'notes.md')
@@ -360,7 +363,7 @@ test('supports valid issue numbers', () => {
   assert.equal(await readFile(join(repo, example.source), 'utf8'), beforeSource)
 
   const verifyLog = await readFile(join(evidence, 'attempt-2', 'verification.md'), 'utf8')
-  assert.match(verifyLog, /^Loaded Skill bodies: tdd$/m)
+  assert.match(verifyLog, /^Loaded Skill bodies: implement, tdd$/m)
   assert.doesNotMatch(verifyLog, /Skill calls without a loaded body/)
   assert.deepEqual(verifyLog.match(/\[status: [^\]]+\]$/gm), ['[status: failed (exit 1)]', '[status: ok]'])
   assert.match(verifyLog, /ERR_ASSERTION/)
@@ -445,7 +448,7 @@ test('supports valid issue numbers', () => {
     .findLast(text => typeof text === 'string' && text.startsWith('Engineering ticket receipt:') && text.includes('"status":"delivered"'))
   assert.ok(deliveredReceipt, 'Main shows the delivered Ticket receipt')
   const receipt = JSON.parse(deliveredReceipt.slice('Engineering ticket receipt: '.length))
-  assert.deepEqual(loadRows(receipt.skills, 'implementer'), [['tdd', 'loaded']])
+  assert.deepEqual(loadRows(receipt.skills, 'implementer'), [['implement', 'loaded'], ['tdd', 'loaded']])
   assert.deepEqual(reviewerRows(receipt.skills), [['spec', 'code-review', 'loaded'], ['standards', 'code-review', 'loaded']].sort())
   for (const load of receipt.skills) assert.equal(load.session, receipt.sessions[load.role])
   await send(dialogue.retro)
@@ -571,6 +574,7 @@ test('supports valid issue numbers', () => {
   assert.equal(adoptedSettled.checks.commands, 1)
   assert.equal(adoptedSettled.checks.failedCommands, 0)
   assert.deepEqual(reviewerRows(adoptedSettled.skills), [['spec', 'code-review', 'loaded'], ['standards', 'code-review', 'loaded']].sort())
+  assert.deepEqual(loadRows(adoptedSettled.skills, 'verifier'), [['verify-candidate', 'loaded']])
   for (const load of adoptedSettled.skills) assert.equal(load.session, adoptedSettled.sessions[load.role])
   assert.match(git(repo, 'show', `${manual}:${adopted.file}`), new RegExp(adopted.marker))
   assert.equal(new Set(Object.values(adoptedSettled.sessions)).size, 3)
@@ -639,6 +643,9 @@ test('supports valid issue numbers', () => {
   assert.deepEqual(Object.values(healthy.review.reviews).map(review => review.verdict).sort(), ['pass', 'pass'])
   assert.equal(new Set(Object.values(healthy.review.sessions)).size, 2)
   assert.deepEqual(reviewerRows(healthy.review.skills), [['spec', 'code-review', 'loaded'], ['standards', 'code-review', 'loaded']].sort())
+  assert.deepEqual(healthy.integration.skills, [
+    { name: 'verify-candidate', result: 'loaded', session: healthy.integration.session },
+  ])
   for (const load of healthy.review.skills) assert.equal(load.session, healthy.review.sessions[load.role])
   assert.equal(healthy.review.commit, git(repo, 'rev-parse', healthy.branch))
   const batchDiff = await api('engineering-diff', { owner: main, kind: 'batch', id: healthy.id })

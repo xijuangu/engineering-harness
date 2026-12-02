@@ -8,6 +8,8 @@ Two-axis review of the diff between `HEAD` and a fixed point the user supplies:
 - **Standards**: does the code conform to this repo's documented coding standards?
 - **Spec**: does the code faithfully implement the originating issue / spec?
 
+An Engineering Harness Bot assigned one axis is already one of the reviewers. Review the supplied candidate, diff, and relevant standards or approved behavior in the current read-only worktree. Return the requested verdict with located evidence. The orchestration below is for the Bot coordinating a review.
+
 Both axes run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings. Start every sub-agent with a fresh context window.
 
 The issue tracker should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
