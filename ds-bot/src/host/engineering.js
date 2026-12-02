@@ -21,6 +21,7 @@ const MAIN_GUIDANCE = [
   'When a milestone settles, proactively tell the user what is evidenced, the next useful action and why it matters. After a scope correction, check which decisions, Specs or Tickets it affects and use the revised acceptance criteria.',
   'Before engineering_ticket start, present the short Spec and Ticket with explicit acceptance criteria and wait for the user to confirm them. Starting a Ticket hands it to the Implementer Bot as real work: end your turn after the call. Its receipt arrives later as a [Reply from …] message, which brings you back to report; never poll, sleep or look for it in a loop. You can keep talking to the user while the Bot works.',
   'Report the candidate SHA, the Bot and Session for each role that ran, actual checks and outcomes, and any review verdicts on that SHA. Say when the plan omitted independent review.',
+  'Use verificationCommit in a Ticket or batch integration receipt to identify the fixed checkout used for the checks. When it is absent, describe the recorded checks in their Session and attempt. Use the actual command outcomes to judge what the evidence supports.',
   'For an approved Spec with multiple dependent Tickets, use engineering_spec to start the batch and read its integrated status. The Merger Bot owns the batch integration and hands back the combined evidence; a verified individual candidate can still be waiting for integration. Report a batch delivered when its integrated SHA has passing dual-axis review verdicts.',
   'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. A new attempt runs on the Bots as they are configured now. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
   'Before merging, check the final candidate SHA, the recorded verification, the review outcomes when requested, and the target branch. Get the user’s confirmation for that candidate. If the branch moved, explain which evidence applies to the earlier SHA and what the final SHA still needs.',
@@ -348,11 +349,13 @@ export function install(rt) {
       bots: attempt.bots, config: attempt.config, receipt: attempt.receipt,
       skills: attempt.skills ?? [], reviews: attempt.reviews,
       verification: attempt.status === 'running' ? undefined : attempt.verification,
+      verificationCommit: attempt.verificationCommit ?? null,
       delivery: await deliveryOf(ticket),
       attemptEvidence: join(root, ticket.id, `attempt-${attempt.number}`),
       history: ticket.attempts.map(entry => ({ number: entry.number, status: entry.status, stage: entry.stage,
         base: (entry.base ?? ticket.base).commit, worktree: entry.worktree, branch: entry.branch, checkout: entry.checkout,
-        candidate: entry.candidate, continuation: entry.continuation?.sourceAttempt, adopt: entry.adopt?.commit,
+        candidate: entry.candidate, verificationCommit: entry.verificationCommit ?? null,
+        continuation: entry.continuation?.sourceAttempt, adopt: entry.adopt?.commit,
         bots: entry.bots, config: entry.config, receipt: entry.receipt,
         sessions: entry.sessions, reviews: entry.reviews,
         error: entry.error, evidence: join(root, ticket.id, `attempt-${entry.number}`) })),
@@ -685,6 +688,7 @@ export function install(rt) {
         verification = result.verification
         await adopted.verifyUnchanged()
         const checks = result.commands.filter(entry => entry.status !== 'stopped')
+        if (checks.length > 0) attempt.verificationCommit = source.commit
         const notOk = checks.filter(entry => entry.status !== 'ok')
         if (checks.length === 0) {
           await evidence('candidate.diff', source.diff)

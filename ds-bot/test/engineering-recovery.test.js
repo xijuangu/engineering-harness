@@ -383,6 +383,7 @@ test('adopt verifies a manually finished local commit and attaches it to the Tic
   assert.doesNotMatch(adoptedSpec, /Code-smell baseline/)
   const adoptedReceipt = JSON.parse(await testHarness.call({ action: 'status', id: 'manual-ticket' }))
   assert.deepEqual(adoptedReceipt.sessions, adopted.sessions)
+  assert.equal(adoptedReceipt.verificationCommit, manual)
 
   const evidence = join(testHarness.home, 'engineering', 'manual-ticket', 'attempt-2')
   assert.match(await readFile(join(evidence, 'verification.md'), 'utf8'), /\$ npm test \[status: ok\]/)
@@ -421,6 +422,7 @@ test('an approved Ticket can skip review and reports the actual evidence before 
   assert.equal(receipt.delivery.final, attempt.candidate)
   assert.equal(receipt.delivery.reviewed, undefined)
   assert.equal(receipt.delivery.verification, 'recorded')
+  assert.equal(receipt.verificationCommit, null, 'ordinary Implementer checks only name the attempt')
   assert.deepEqual(receipt.delivery.axes, { standards: 'missing', spec: 'missing' })
   assert.deepEqual(receipt.delivery.missing, ['standards', 'spec'])
   await assert.rejects(fixture.call({ action: 'merge', id: 'small-ticket' }), /explicit confirmation/)

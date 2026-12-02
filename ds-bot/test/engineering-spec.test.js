@@ -206,6 +206,7 @@ test('a batch merges onto an advanced integration branch tip and passes combined
   assert.equal(result.integration.commands, 1)
   assert.equal(result.integration.failed, 0)
   const delivered = result.commit
+  assert.equal(result.integration.verificationCommit, delivered)
   assert.equal(git('show', '-s', '--format=%P', firstMerge), `${base} ${original}`)
   assert.equal(git('show', '-s', '--format=%P', delivered), `${competing} ${original}`)
   assert.equal(git('rev-parse', result.branch), delivered)

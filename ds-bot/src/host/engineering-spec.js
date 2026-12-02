@@ -293,6 +293,8 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       batch.integration.failed = checks.filter(entry => entry.status !== 'ok').length
       batch.integration.verification = verification
       batch.integration.finishedAt = Date.now()
+      await verifyUnchanged()
+      if (checks.length > 0) batch.integration.verificationCommit = commit
       await save(batch)
       // No run, or a command that did not pass, means the combined candidate has no
       // recorded verification: the batch cannot be reviewed or delivered from it.
@@ -310,7 +312,6 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         await save(batch)
         return
       }
-      await verifyUnchanged()
       if (await tipOf(batch, signal) !== tip) throw new Error('The integration branch changed during the combined verification.')
       // Both axes review the same integrated SHA as the Merger's own sub-work.
       const holder = { work: batch.work, bots: batch.bots }
