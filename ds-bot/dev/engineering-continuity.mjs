@@ -130,12 +130,28 @@ export function continuityReply({ request, previousTool, response, error, histor
 export async function runContinuity({ api, eventually, git, main, home, repo, gates, modelCalls, restart, flash }) {
   const json = async file => JSON.parse(await readFile(file, 'utf8'))
   const saved = () => json(join(home, 'bot', 'state.json'))
-  const chat = () => api('chat', { botId: main })
+  const chat = (cursor) => api('chat', { botId: main, cursor })
   const send = text => api('send', { sessionId: main, text })
   const ticketState = id => json(join(home, 'bot', 'engineering', id, 'state.json'))
   const batchState = () => json(join(home, 'bot', 'engineering', '.specs', continuity.batch, 'state.json'))
   const partNumber = bot => (bot.segments ?? []).length + 1
   const stages = []
+
+  async function approvalAnchor() {
+    let page = await chat()
+    const bot = (await saved()).bots[main]
+    const partIds = [...(bot.segments ?? []).map(segment => segment.sessionId), bot.sessionId ?? main]
+    let part = partIds.indexOf(page.sessionId)
+    assert.ok(part >= 0, 'Chief chat page must belong to its saved parts')
+    // The approval itself can cross the automatic Handoff threshold.
+    for (;;) {
+      const turn = page.items.find(item => item.kind === 'user' && item.text === commands.approve)
+      if (Number.isInteger(turn?.seq)) return `part ${part + 1} #${turn.seq}`
+      assert.ok(page.cursor, 'The approved user message must be in the saved chat')
+      part = page.cursor.part
+      page = await chat(page.cursor)
+    }
+  }
 
   async function settle() {
     let count = -1
@@ -225,9 +241,7 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   await turn(commands.correct, 'Continuity decision saved draft')
   await turn(commands.approve, 'Continuity decision saved approved')
   assert.equal(await readFile(join(repo, continuity.file), 'utf8'), approved)
-  const approvedTurn = (await chat()).items.find(item => item.kind === 'user' && item.text === commands.approve)
-  assert.ok(Number.isInteger(approvedTurn?.seq))
-  const originalAnchor = `part ${partNumber((await saved()).bots[main])} #${approvedTurn.seq}`
+  const originalAnchor = await approvalAnchor()
 
   await turn(commands.format, 'Continuity receipt ')
   const formatRun = await eventually('formatter Implementer to reach its gate', async () => {
@@ -317,14 +331,7 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   assert.equal(stopped.batch.tickets.find(item => item.id === parser).status, 'interrupted')
   assert.deepEqual(stopped.batch.tickets.filter(item => item.status === 'integrated').map(item => item.commit).sort(),
     Object.values(held.batch.integrated).map(item => item.commit).sort())
-  let cursor
-  let original
-  do {
-    const page = await api('chat', { botId: main, cursor })
-    original = page.items.find(item => item.kind === 'user' && item.text === commands.approve)
-    cursor = page.cursor
-  } while (!original && cursor)
-  assert.equal(original?.seq, approvedTurn.seq)
+  assert.equal(await approvalAnchor(), originalAnchor)
 
   await turn(commands.rework, 'Continuity receipt ')
   const batch = await eventually('batch to deliver after replaying the interrupted Ticket', async () => {

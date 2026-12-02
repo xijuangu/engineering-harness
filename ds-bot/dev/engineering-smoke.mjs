@@ -613,12 +613,18 @@ test('supports valid issue numbers', () => {
 
   const batchPath = id => join(batchEvidence(id), 'state.json')
   const settled = async (id, status) => {
+    let current
     const result = await eventually(`${id} batch to settle`, async () => {
-      const current = await loadJson(batchPath(id)).catch(error => {
+      current = await loadJson(batchPath(id)).catch(error => {
         if (error.code !== 'ENOENT') throw error
       })
       return current?.status && current.status !== 'running' && current
-    }, 120_000)
+    }, 120_000).catch(async error => {
+      const trace = (await modelCalls()).slice(-8).map(call => ({
+        input: call.last?.slice(0, 160), output: call.out?.map(block => block.name ?? block.text?.slice(0, 100)),
+      }))
+      throw new Error(`${error.message}\n${JSON.stringify({ status: current?.status ?? 'missing', stage: current?.stage, trace })}`, { cause: error })
+    })
     assert.equal(result.status, status, JSON.stringify({ error: result.error, failures: result.failures }))
     return result
   }
