@@ -13,18 +13,10 @@ const UNAVAILABLE = 'This tool is unavailable in the engineering task Session.'
 const IMPLEMENTER_TOOLS = ['read', 'write', 'edit', 'str_replace_editor', 'apply_patch', 'glob', 'grep', 'bash', 'job_output', 'job_kill', 'job_list', 'todo_write', 'skill']
 const VERIFIER_TOOLS = ['read', 'glob', 'grep', 'bash', 'job_output', 'job_kill', 'job_list', 'skill']
 const REVIEWER_TOOLS = ['read', 'glob', 'grep', 'skill']
-const DEFAULT_IMPLEMENTER_BUDGET_MS = 1_800_000
-const DEFAULT_VERIFIER_BUDGET_MS = 900_000
-const DEFAULT_REVIEW_BUDGET_MS = 300_000
 const DEFAULT_HEARTBEAT_MS = 30_000
 const MIN_HEARTBEAT_MS = 50
 const ROLE_TOOLS = { implement: IMPLEMENTER_TOOLS, verify: VERIFIER_TOOLS, review: REVIEWER_TOOLS }
 const FOLLOW_UP_TOOLS = Object.fromEntries(Object.entries(ROLE_TOOLS).map(([role, tools]) => [role, new Set(tools)]))
-const ROLE_BUDGETS = {
-  implement: DEFAULT_IMPLEMENTER_BUDGET_MS,
-  verify: DEFAULT_VERIFIER_BUDGET_MS,
-  review: DEFAULT_REVIEW_BUDGET_MS,
-}
 
 const SMELL_BASELINE = [
   'Code-smell baseline (Fowler, judgement calls only; skip anything tooling enforces; repository standards override this baseline):',
@@ -392,8 +384,8 @@ export function sessionRunner(rt, recorded = new Set()) {
     const skills = []
     const startedAt = Date.now()
     let lastEventAt = startedAt
-    const budget = positive(budgetMs, ROLE_BUDGETS[role] ?? DEFAULT_REVIEW_BUDGET_MS)
-    const heartbeat = Math.max(MIN_HEARTBEAT_MS, Math.min(positive(heartbeatMs, DEFAULT_HEARTBEAT_MS), budget))
+    const budget = positive(budgetMs)
+    const heartbeat = Math.max(MIN_HEARTBEAT_MS, positive(heartbeatMs, DEFAULT_HEARTBEAT_MS))
     let failure
     try {
       if (bot !== undefined) await record(sessionId)
@@ -502,23 +494,19 @@ export function sessionRunner(rt, recorded = new Set()) {
       await ctx.sessionController.prompt({ requestId: randomUUID(), sessionId, mode: 'queue',
         content: [{ type: 'text', text: prompt }] }, signal)
       let result
-      let runOutcome = 'timeout'
+      // Wait slices report progress. Only a configured budget sets a deadline.
       for (;;) {
         signal.throwIfAborted()
-        const remaining = budget - (Date.now() - startedAt)
-        if (remaining <= 0) break
-        result = await ctx.sessionController.wait({ sessionId, timeoutMs: Math.min(heartbeat, remaining), maxMessages: 48 }, signal)
-        if (result.reason !== 'timeout') {
-          runOutcome = 'completed'
-          break
+        const remaining = budget === undefined ? heartbeat : budget - (Date.now() - startedAt)
+        if (remaining <= 0) {
+          throw sessionFailure(`${title} reached its ${budget}ms run budget before completing.`, 'timeout')
         }
+        result = await ctx.sessionController.wait({ sessionId, timeoutMs: Math.min(heartbeat, remaining), maxMessages: 48 }, signal)
+        if (result.reason !== 'timeout') break
         await onProgress?.({ phase: 'running', budgetMs: budget, elapsedMs: Date.now() - startedAt,
           updatedAt: Date.now(), lastEventAt, ...verificationChecks(commands, skills) })
       }
       signal.throwIfAborted()
-      if (runOutcome === 'timeout') {
-        throw sessionFailure(`${title} reached its ${budget}ms run budget before completing.`, 'timeout')
-      }
       if (reason?.kind === 'aborted' && reason.reason?.kind === 'user') {
         throw sessionFailure('The attempt was cancelled from its task conversation.', 'cancelled')
       }

@@ -115,36 +115,31 @@ async function settle(state, timeout = 5000) {
   throw new Error('The Ticket did not settle')
 }
 
-test('a healthy Implementer keeps running past the old 300 second boundary inside its explicit budget', async t => {
+test('a reviewer keeps running across wait slices without a configured deadline', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 })
   const listeners = new Map()
   const waits = []
-  let prompted = false
-  let emitted = 0
+  let emit
   const ctx = {
     on(event, handler) { listeners.set(event, handler); return () => listeners.delete(event) },
     get(name) {
-      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'workspace-write' }) }
+      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'read-only' }) }
       if (name === 'approval') return { overrideOf: () => 'never', config: { policy: 'ask' } }
     },
     tools: { get(name) { return name ? { name } : undefined }, guard() { return () => {} } },
     sessionController: {
       async create({ sessionId }) { return { sessionId } },
       async prompt({ sessionId }) {
-        prompted = true
-        const emit = data => listeners.get('session/event')?.({ id: sessionId }, data)
-        emit({ type: 'tool/call', data: { callId: 'c1', name: 'bash', arguments: JSON.stringify({ command: 'npm test' }) } })
-        emit({ type: 'tool/result', data: { callId: 'c1', message: { toolCallId: 'c1', content: 'ok\n[exit code: 0]' } } })
-        emit({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+        emit = data => listeners.get('session/event')?.({ id: sessionId }, data)
+        emit({ type: 'tool/call', data: { callId: 'c1', name: 'skill', arguments: { name: 'code-review' } } })
+        emit({ type: 'tool/result', data: { callId: 'c1', message: { toolCallId: 'c1', content: '<skill_content name="code-review">Review the candidate.</skill_content>' } } })
       },
       async wait({ timeoutMs }) {
-        assert.equal(prompted, true)
         waits.push(timeoutMs)
         t.mock.timers.tick(timeoutMs)
-        emitted += 1
-        return emitted < 5
-          ? { reason: 'timeout', output: { records: [] } }
-          : { reason: 'idle', output: { records: answer('Done') } }
+        if (waits.length < 70) return { reason: 'timeout', output: { records: [] } }
+        emit({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+        return { reason: 'idle', output: { records: answer('Done') } }
       },
     },
     sessions: { async flush() {} },
@@ -156,13 +151,14 @@ test('a healthy Implementer keeps running past the old 300 second boundary insid
     ctx: { tools: { restrict() { return () => {} }, guard() { return () => {} }, register() { return () => {} } } },
   }
   const run = sessionRunner({ ctx, resolveAgent: async () => agent, selectSessionModel: async () => {} })
-  const result = await run({ title: 'Impl', cwd: '/ticket', route: {}, role: 'implement', prompt: 'Go',
-    record: async () => {}, signal: new AbortController().signal, budgetMs: 500_000, heartbeatMs: 100_000 })
-  assert.deepEqual(waits, [100_000, 100_000, 100_000, 100_000, 100_000])
-  assert.ok(result.durationMs >= 400_000, 'the run crossed the old 300 second boundary without ending')
+  const result = await run({ title: 'Spec review', cwd: '/ticket', route: {}, role: 'review', prompt: 'Go',
+    record: async () => {}, signal: new AbortController().signal })
+  assert.deepEqual(waits, Array(70).fill(30_000))
+  assert.equal(result.durationMs, 2_100_000)
+  assert.equal(result.budgetMs, undefined)
+  assert.equal(result.endReason, 'completed')
   assert.equal(result.text, 'Done')
-  assert.equal(result.commands.length, 1)
-  assert.match(result.verification, /\[status: ok\]/)
+  assert.equal(result.skills[0]?.result, 'loaded')
 })
 
 test('stopping an engineering Session cancels only that task and keeps its recorded evidence', async t => {
