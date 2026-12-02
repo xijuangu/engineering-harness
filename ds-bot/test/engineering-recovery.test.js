@@ -434,6 +434,52 @@ test('an approved Ticket can skip review and reports the actual evidence before 
   assert.equal(git(fixture.repo, 'rev-parse', 'HEAD^2'), attempt.candidate)
 })
 
+test('the user can accept failed verification for one exact candidate with explicit confirmation', async t => {
+  const fixture = await harness(t, async ({ title, cwd }) => {
+    assert.equal(title, 'accepted-gap Implementer')
+    await writeFile(join(cwd, 'change.mjs'), 'export const change = true\n')
+    return { text: 'Finished.', commandResults: [{ command: 'node --test', output: 'fail 1\n[exit code: 1]' }] }
+  })
+  await fixture.call({ action: 'start', id: 'accepted-gap', spec: 'Approved Spec', ticket: 'Approved Ticket', review: false })
+  const attempt = await fixture.settle('accepted-gap', 1)
+  assert.equal(attempt.status, 'delivered', attempt.error)
+  const receipt = JSON.parse(await fixture.call({ action: 'status', id: 'accepted-gap' }))
+  assert.equal(receipt.delivery.state, 'blocked')
+  assert.equal(receipt.checks.failedCommands, 1)
+  await assert.rejects(fixture.call({ action: 'merge', id: 'accepted-gap', confirm: true }), /project verification/)
+  await assert.rejects(fixture.call({ action: 'merge', id: 'accepted-gap', acceptEvidenceFor: attempt.candidate }), /explicit confirmation/)
+  await assert.rejects(fixture.call({ action: 'merge', id: 'accepted-gap', confirm: true, acceptEvidenceFor: fixture.base }), /accept.*candidate/i)
+  assert.equal(git(fixture.repo, 'rev-parse', 'HEAD'), fixture.base)
+  const merged = JSON.parse(await fixture.call({ action: 'merge', id: 'accepted-gap', confirm: true, acceptEvidenceFor: attempt.candidate }))
+  assert.equal(merged.delivery.state, 'merged')
+  assert.equal(merged.delivery.verification, 'missing')
+  assert.equal(merged.checks.failedCommands, 1)
+  assert.equal(merged.merge.acceptedEvidence.candidate, attempt.candidate)
+  assert.deepEqual(merged.merge.acceptedEvidence.missing, receipt.delivery.missing)
+  assert.equal(git(fixture.repo, 'rev-parse', 'HEAD^2'), attempt.candidate)
+})
+
+test('accepting a reviewed candidate preserves its rework finding in the merged receipt', async t => {
+  const finding = 'change.mjs:1 The public name needs a decision.'
+  const fixture = await harness(t, async ({ title, cwd }) => {
+    if (title.endsWith('standards Reviewer')) return JSON.stringify({ verdict: 'rework', findings: [finding] })
+    if (title.endsWith('spec Reviewer')) return pass
+    await writeFile(join(cwd, 'change.mjs'), 'export const change = true\n')
+    return { text: 'Finished.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
+  })
+  await fixture.call({ action: 'start', id: 'accepted-finding', spec: 'Approved Spec', ticket: 'Approved Ticket' })
+  const attempt = await fixture.settle('accepted-finding', 1)
+  assert.equal(attempt.status, 'rework')
+  await assert.rejects(fixture.call({ action: 'merge', id: 'accepted-finding', confirm: true }), /Standards review/)
+  const merged = JSON.parse(await fixture.call({
+    action: 'merge', id: 'accepted-finding', confirm: true, acceptEvidenceFor: attempt.candidate,
+  }))
+  assert.equal(merged.delivery.state, 'merged')
+  assert.deepEqual(merged.merge.acceptedEvidence.axes, { standards: 'rework', spec: 'pass' })
+  assert.deepEqual(merged.reviews.standards, { verdict: 'rework', findings: [finding] })
+  await assert.rejects(fixture.call({ action: 'rework', id: 'accepted-finding', attempt: 1 }), /already has a delivered candidate/)
+})
+
 test('a delivered Ticket takes a post-review branch tip through adopt, re-verification, fresh dual axes, and merge', async t => {
   const testHarness = await harness(t, async ({ title, cwd }) => {
     if (title === 'drift-ticket Implementer') {
@@ -470,6 +516,8 @@ test('a delivered Ticket takes a post-review branch tip through adopt, re-verifi
   await assert.rejects(testHarness.call({ action: 'merge', id: 'drift-ticket', confirm: true }), error =>
     error.message.includes(final) && /project verification/.test(error.message)
       && /Standards review/.test(error.message) && /Spec review/.test(error.message))
+  await assert.rejects(testHarness.call({ action: 'merge', id: 'drift-ticket', confirm: true, acceptEvidenceFor: first.candidate }),
+    /branch moved/)
   assert.equal((await testHarness.state('drift-ticket')).attempts.length, 1)
 
   // Another branch can point at the earlier reviewed A, but the drift gate only

@@ -25,6 +25,7 @@ const MAIN_GUIDANCE = [
   'For an approved Spec with multiple dependent Tickets, use engineering_spec to start the batch and read its integrated status. The Merger Bot owns the batch integration and hands back the combined evidence; a verified individual candidate can still be waiting for integration. Report a batch delivered when its integrated SHA has passing dual-axis review verdicts.',
   'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. A new attempt runs on the Bots as they are configured now. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
   'Before merging, check the final candidate SHA, the recorded verification, the review outcomes when requested, and the target branch. Get the user’s confirmation for that candidate. If the branch moved, explain which evidence applies to the earlier SHA and what the final SHA still needs.',
+  'When a fixed candidate has evidence gaps, explain the actual test outcomes or review findings and their effect. If the user explicitly accepts those gaps for that SHA, pass the full SHA as acceptEvidenceFor along with confirm: true. A conditional approval only applies when its stated conditions are met.',
   'When an attempt failed or the Host stopped it, keep its worktree: report what was retained and, only after the user confirms continuing that attempt, use engineering_ticket resume with the current attempt number and confirm: true. When the user finished the work by hand and identifies its commit, use engineering_ticket adopt with the full local commit SHA, its source branch or worktree, and confirm: true. The Verifier Bot then runs the project verification in an isolated worktree and the usual independent review follows on the resulting candidate.',
   'When you report a Ticket or batch, its receipt lists the Skill loads recorded so far with the source Session and result. No entry for a role means no Skill load was recorded; a failed result means the call did not return the Skill body. Test and review evidence, not a load record, shows whether the work followed the Skill.',
 ].join('\n')
@@ -294,7 +295,7 @@ export function install(rt) {
   function deliveryReason({ reviewed, final, missing, reviewRequested }) {
     const listed = evidenceNames(missing)
     return final === reviewed
-      ? `The final SHA ${final} is missing ${listed}; the Ticket cannot be delivered until this evidence is recorded for the final candidate.`
+      ? `The final SHA ${final} is missing ${listed} needed for a normal merge. Record the evidence or explain the gaps and ask the user whether to accept this SHA.`
       : `The Ticket branch moved from the ${reviewRequested ? 'reviewed' : 'recorded'} candidate ${reviewed} to ${final}. The final SHA ${final} has no ${listed}; the recorded evidence applies only to ${reviewed}. Adopt the final SHA before merging.`
   }
 
@@ -322,7 +323,7 @@ export function install(rt) {
       }
     }
     const reviewed = typeof attempt.candidate === 'string' ? attempt.candidate : undefined
-    if (attempt.status !== 'delivered' || reviewed === undefined) return { state: 'pending', reviewRequested }
+    if (!['delivered', 'rework'].includes(attempt.status) || reviewed === undefined) return { state: 'pending', reviewRequested }
     const tip = await branchTip(ticket.project?.repo, attempt.branch, signal)
     const final = tip ?? reviewed
     const moved = tip !== undefined && tip !== reviewed
@@ -330,7 +331,7 @@ export function install(rt) {
     const blocking = moved || reviewRequested ? activeMissing : activeMissing.filter(name => name === 'verification')
     return {
       state: blocking.length ? 'blocked' : 'ready',
-      ...(reviewRequested ? { reviewed } : {}), reviewRequested, final, moved,
+      ...(reviewRequested ? { reviewed } : {}), final, moved, reviewRequested,
       verification: activeMissing.includes('verification') ? 'missing' : 'recorded',
       axes: Object.fromEntries(REVIEW_AXES.map(axis => [axis,
         moved || attempt.reviews?.[axis]?.verdict === undefined ? 'missing' : attempt.reviews[axis].verdict])),
@@ -942,7 +943,7 @@ export function install(rt) {
     })
   }
 
-  async function mergeTicketCore({ owner, id, confirm, targetBranch }, signal) {
+  async function mergeTicketCore({ owner, id, confirm, targetBranch, acceptEvidenceFor }, signal) {
     const wasActive = active.has(id)
     const current = await find(id)
     if (!current) throw new Error('No engineering Ticket with that id.')
@@ -953,10 +954,16 @@ export function install(rt) {
     if (current.batch) throw new Error('Use engineering_spec to merge this batch Ticket.')
     if (confirm !== true) throw new Error('Merging a delivered Ticket requires explicit confirmation (confirm: true).')
     const last = current.attempts.at(-1)
-    if (last?.status !== 'delivered' || !last.candidate) throw new Error('Merge requires a delivered Ticket.')
+    if (!last?.candidate || !['delivered', 'rework'].includes(last.status)) {
+      throw new Error('Merge requires a delivered Ticket or an explicitly accepted rework candidate.')
+    }
     if (current.merge?.mergeCommit) return current
+    if (acceptEvidenceFor !== undefined && acceptEvidenceFor !== last.candidate) {
+      throw new Error('Acceptance must name the exact candidate in the current Ticket receipt.')
+    }
     const delivery = await deliveryOf(current, signal)
-    if (delivery.state !== 'ready') {
+    const accepted = delivery.state === 'blocked' && !delivery.moved && acceptEvidenceFor === last.candidate
+    if (delivery.state !== 'ready' && !accepted) {
       throw new Error(delivery.reason ?? 'The Ticket is not ready for delivery.')
     }
     // The delivered attempt may have started from a newer base than the Ticket's
@@ -966,12 +973,19 @@ export function install(rt) {
     await removeTicketCheckout(current.project, base, last.checkout ?? `${current.id}-${last.runId}`, last.candidate)
       .catch(error => rt.warn('engineering: could not clean merged Ticket %s: %s', current.id, error))
     current.merge = { ...result, ...(base?.commit ? { base: base.commit } : {}), mergedAt: Date.now() }
+    if (accepted) {
+      current.merge.acceptedEvidence = { candidate: last.candidate, missing: delivery.missing,
+        verification: delivery.verification, axes: delivery.axes }
+      last.status = 'delivered'
+      last.stage = 'delivered'
+    }
     await save(current)
     return current
   }
 
   async function handle(args, exec, owner) {
-    if (args.action === 'merge') return report(await mergeTicketCore({ owner, id: args.id, confirm: args.confirm, targetBranch: args.targetBranch }, exec.signal))
+    if (args.action === 'merge') return report(await mergeTicketCore({ owner, id: args.id, confirm: args.confirm,
+      targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal))
     const wasActive = active.has(args.id)
     const current = await find(args.id)
     if (current && current.owner !== owner) throw new Error('This Ticket belongs to another Main Bot.')
@@ -1142,6 +1156,7 @@ export function install(rt) {
       sourceWorktree: textParam('Registered worktree path that proves where the manual completion came from'),
       text: textParam('Evidence-based retrospective Markdown for retro'),
       confirm: { type: 'boolean', description: 'Explicit user confirmation for merge, resume, or adopt' },
+      acceptEvidenceFor: textParam('Exact candidate SHA for merge when the user explicitly accepts its recorded evidence gaps'),
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },
     }, output,
     async execute(args, exec) {
