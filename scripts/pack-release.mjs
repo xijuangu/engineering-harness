@@ -7,20 +7,20 @@ import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const output = process.argv[2]
-if (output === undefined) throw new Error('Usage: node scripts/pack-preview.mjs <output-directory>')
+if (output === undefined) throw new Error('Usage: node scripts/pack-release.mjs <output-directory>')
 
 const run = (command, args, cwd = root) => execFileSync(command, args, { cwd, encoding: 'utf8' }).trim()
 const sha = run('git', ['rev-parse', 'HEAD'])
 const manifest = JSON.parse(run('git', ['show', `${sha}:ds-bot/package.json`]))
-if (manifest.name === 'ds-bot' || !/^\d+\.\d+\.\d+-preview\.\d+$/.test(manifest.version)) {
-  throw new Error('The commit needs a distinct plugin name and a preview version.')
+if (manifest.name !== 'engineering-harness-ds-bot' || !/^\d+\.\d+\.\d+$/.test(manifest.version)) {
+  throw new Error('The commit needs the Engineering Harness package name and a release version.')
 }
 
 const privatePath = /(?:^|\/)(?:\.dsh-home|\.credentials(?:\.yaml)?|\.scratch|\.worktrees|\.workbuddy|node_modules|\.env)(?:\/|$)|\.(?:bundle|log|jsonl|pem|key|p12)$/i
 const forbidden = run('git', ['ls-tree', '-r', '--name-only', sha]).split('\n').filter(path => privatePath.test(path))
 if (forbidden.length !== 0) throw new Error(`Private source paths: ${forbidden.join(', ')}`)
 
-const stage = mkdtempSync(join(tmpdir(), 'engineering-harness-preview-'))
+const stage = mkdtempSync(join(tmpdir(), 'engineering-harness-release-'))
 try {
   const prefix = `${manifest.name}-${manifest.version}`
   const archive = `${prefix}-source.tar.gz`
@@ -32,7 +32,12 @@ try {
     'pack', '--ignore-scripts', '--json', '--pack-destination', stage, '--cache', join(stage, 'npm-cache'),
   ], join(source, 'ds-bot')))
   const paths = new Set(pack.files.map(file => file.path))
-  for (const path of ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.txt', 'README.md', 'plugin.js', 'client.js', 'cordis.patch.yml']) {
+  const skillFiles = run('git', ['ls-tree', '-r', '--name-only', sha, '--',
+    'ds-bot/src/host/skills/matt', 'ds-bot/src/host/skills/engineering'])
+    .split('\n').filter(Boolean).map(path => path.slice('ds-bot/'.length))
+  const required = ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.txt', 'README.md', 'plugin.js', 'client.js',
+    'cordis.patch.yml', 'src/host/skills/matt/LICENSE', 'src/host/skills/matt/REVISION', ...skillFiles]
+  for (const path of required) {
     if (!paths.has(path)) throw new Error(`The plugin package is missing ${path}.`)
   }
   if (pack.name !== manifest.name || pack.version !== manifest.version || [...paths].some(path => privatePath.test(path))) {

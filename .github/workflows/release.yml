@@ -1,5 +1,5 @@
 # Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
-name: Build Engineering Harness preview
+name: Build Engineering Harness release
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  preview:
+  release:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -25,14 +25,14 @@ jobs:
       - run: npm run lint --prefix ds-bot
       - run: npm audit --omit=dev --audit-level=high --prefix ds-bot
       - run: node ds-bot/scripts/build-client.mjs --check
-      - run: node scripts/pack-preview.mjs "$RUNNER_TEMP/preview"
+      - run: node scripts/pack-release.mjs "$RUNNER_TEMP/release"
       - name: Scan the source archive
         run: |
-          mkdir "$RUNNER_TEMP/preview-source"
-          tar -xzf "$RUNNER_TEMP"/preview/*-source.tar.gz -C "$RUNNER_TEMP/preview-source" --strip-components=1
-          node scripts/scan.mjs "$RUNNER_TEMP/preview-source"
+          mkdir "$RUNNER_TEMP/release-source"
+          tar -xzf "$RUNNER_TEMP"/release/*-source.tar.gz -C "$RUNNER_TEMP/release-source" --strip-components=1
+          node scripts/scan.mjs "$RUNNER_TEMP/release-source"
       - uses: actions/upload-artifact@v4
         with:
-          name: engineering-harness-preview
-          path: ${{ runner.temp }}/preview/
+          name: engineering-harness-release
+          path: ${{ runner.temp }}/release/
           if-no-files-found: error

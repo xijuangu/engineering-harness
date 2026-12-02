@@ -13,50 +13,34 @@ Chief 根据你确认过的决策和实际工单状态，说明项目走到哪�
 
 ## 启动前准备
 
-下面的终端示例使用 macOS 或 Linux，需安装 Git、Node.js 24（至少 24.9）和 npm。Web 预览固定使用 DSH **0.2.2-rc.1**。对这个版本的宿主审计发现 11 条依赖公告，其中 5 条高危、6 条中危。 [受影响版本及上游公告](ds-bot/README.md#dsh-runtime-advisories)
-
-在一个工作目录里下载固定版本的 Matt Skills。后面的命令沿用同一终端中设置的 `MATT_SKILLS_DIR`。
-
-```sh
-git clone https://github.com/mattpocock/skills.git mattpocock-skills
-git -C mattpocock-skills checkout --detach d65391149dbb5fe76478e76fa8d5122b2aa5a70e
-export MATT_SKILLS_DIR="$(pwd)/mattpocock-skills"
-```
+下面的终端示例使用 macOS 或 Linux，需要 Git、Node.js 24.9 或以上版本和 npm。`engineering-harness-ds-bot@0.1.0` 已内置 Matt 的工程 Skills，由 DSH 自动提供。Web 已验证的宿主版本是 **DSH 0.2.2-rc.1**。 [插件安装与兼容性](ds-bot/README.md#install)
 
 ## Web 启动（推荐）
 
 ### 从源码启动
 
-源码启动器会准备独立的 DSH 数据目录和 Skill 链接，并默认打开 `http://127.0.0.1:3080`。
+源码启动器会初始化独立的 DSH 数据目录，并默认打开 `http://127.0.0.1:3080`。
 
 ```sh
-git clone --branch v0.1.0-preview.1 https://github.com/xijuangu/engineering-harness.git
+git clone https://github.com/xijuangu/engineering-harness.git
 cd engineering-harness
 npm ci --prefix ds-bot
 npm run harness --prefix ds-bot
-./start-web.sh --skills "$MATT_SKILLS_DIR" --home "$HOME/.engineering-harness-web-source"
+./start-web.sh --home "$HOME/.engineering-harness-web-source"
 ```
 
 这条命令把数据放在 `$HOME/.engineering-harness-web-source`。可用 `--home /path/to/data` 换一个数据目录，或加 `--repo /path/to/git-project` 预先登记 Git 项目。
 
+更换宿主后如果启动失败，可运行 `./start-web.sh --home "$HOME/.engineering-harness-web-source" --doctor` 检查 profile 中的版本绑定。
+
 ### 用发布包启动
 
-已有 DSH 的用户也可以下载插件包。为预览版使用单独的 DSH 数据目录，每个 profile 选择一个 Bot 插件。 [预览版下载](https://github.com/xijuangu/engineering-harness/releases/tag/v0.1.0-preview.1)
+从 [Engineering Harness 发布页](https://github.com/xijuangu/engineering-harness/releases) 下载 `.tgz`，给这套团队使用独立的 DSH 数据目录。升级已有安装时，先停掉当前 Web 服务，沿用它的 `DSH_HOME`，即可接续原 Chief、项目配置和历史会话。
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.1
-curl -fLO https://github.com/xijuangu/engineering-harness/releases/download/v0.1.0-preview.1/engineering-harness-ds-bot-0.1.0-preview.1.tgz
-
-export DSH_HOME="$HOME/.engineering-harness-preview"
-mkdir -p "$DSH_HOME/skills"
-for skill in "$MATT_SKILLS_DIR"/skills/engineering/* "$MATT_SKILLS_DIR"/skills/productivity/*; do
-  target="$DSH_HOME/skills/$(basename "$skill")"
-  if [ -f "$skill/SKILL.md" ] && [ ! -e "$target" ] && [ ! -L "$target" ]; then
-    ln -s "$skill" "$target"
-  fi
-done
-
-dsh plugin --profile web add "$PWD/engineering-harness-ds-bot-0.1.0-preview.1.tgz"
+export DSH_HOME="$HOME/.engineering-harness"
+dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.0.tgz
 dsh --profile web --host 127.0.0.1 --port 3080
 ```
 
@@ -74,17 +58,10 @@ test -d app/node_modules/electron/dist || (cd app && node node_modules/electron/
 
 export DS_BOT_HOME="$HOME/.engineering-harness-electron/data"
 export DS_BOT_SHELL_DATA="$HOME/.engineering-harness-electron/shell"
-mkdir -p "$DS_BOT_HOME/skills"
-for skill in "$MATT_SKILLS_DIR"/skills/engineering/* "$MATT_SKILLS_DIR"/skills/productivity/*; do
-  target="$DS_BOT_HOME/skills/$(basename "$skill")"
-  if [ -f "$skill/SKILL.md" ] && [ ! -e "$target" ] && [ ! -L "$target" ]; then
-    ln -s "$skill" "$target"
-  fi
-done
 npm start --prefix app
 ```
 
-Windows 可在源码根目录用 PowerShell 执行 `.\start.ps1`。启动器默认把数据保存在 `.ds-bot-local/data`，用 `-DataRoot` 可以另选目录。开工前将固定版本 Matt Skills 中带 `SKILL.md` 的目录放进该数据目录的 `skills/`。
+Windows 可在源码根目录用 PowerShell 执行 `.\start.ps1`。启动器默认把数据保存在 `.ds-bot-local/data`，用 `-DataRoot` 可以另选目录。
 
 ## 第一次使用
 
@@ -121,8 +98,8 @@ npm test --prefix ds-bot
 脚本模型的工程验收使用临时 Git 仓库和独立数据目录。
 
 ```sh
-node ds-bot/dev/engineering-smoke.mjs "$MATT_SKILLS_DIR" /tmp/engineering-preview-evidence \
-  --continuity --launcher ./start-web.sh
+node ds-bot/dev/engineering-smoke.mjs --continuity --launcher ./start-web.sh \
+  --evidence /tmp/engineering-harness-evidence
 ```
 
 发布反馈请带上版本、DSH 版本、操作系统和复现步骤。分享前去除凭证、本机路径和聊天内容。 [提交反馈](https://github.com/xijuangu/engineering-harness/issues/new)

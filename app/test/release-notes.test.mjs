@@ -129,7 +129,7 @@ test('the script stops when a package is missing, so the release is not marked L
   assert.match(run.stderr, /has no DS-Bot-0\.2\.3-win-x64\.exe$/mu)
 })
 
-test('the preview workflow builds and scans artifacts in a read-only manual run', () => {
+test('the release workflow builds and scans artifacts in a read-only manual run', () => {
   const workflow = YAML.parse(read('../../.github/workflows/release.yml'))
   assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch'])
   assert.deepEqual(workflow.permissions, { contents: 'read' })
@@ -137,14 +137,14 @@ test('the preview workflow builds and scans artifacts in a read-only manual run'
     assert.equal(job.permissions, undefined)
     return job.steps
   })
-  const pack = steps.findIndex(step => step.run?.includes('node scripts/pack-preview.mjs '))
+  const pack = steps.findIndex(step => step.run?.includes('node scripts/pack-release.mjs '))
   const scan = steps.findIndex(step => step.run?.includes('node scripts/scan.mjs '))
   const upload = steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'))
   assert.ok(pack >= 0 && scan > pack && upload > scan)
   assert.doesNotMatch(steps.map(step => step.run ?? '').join('\n'), /npm publish|gh release|docker push/u)
 })
 
-test('both READMEs describe the exact preview and link its installation instructions', () => {
+test('both READMEs describe the release and link its installation instructions', () => {
   const pkg = JSON.parse(read('../../ds-bot/package.json'))
   for (const file of ['../../README.md', '../../README.zh.md']) {
     const text = read(file)

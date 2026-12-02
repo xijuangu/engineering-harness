@@ -1,7 +1,7 @@
 {
   "name": "engineering-harness-ds-bot",
-  "version": "0.1.0-preview.1",
-  "description": "Engineering Harness preview, a DS Bot fork for ticket-based engineering on DeepSeek Harness",
+  "version": "0.1.0",
+  "description": "Engineering Harness, a DS Bot fork for skill-driven engineering on DeepSeek Harness",
   "x-fork-notice": "Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md in the source distribution.",
   "keywords": [
     "dsh-plugin",
@@ -13,9 +13,6 @@
     "agents"
   ],
   "license": "Apache-2.0",
-  "publishConfig": {
-    "tag": "next"
-  },
   "type": "module",
   "main": "plugin.js",
   "exports": {

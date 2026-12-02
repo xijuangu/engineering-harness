@@ -13,50 +13,34 @@ Chief uses your confirmed decisions and ticket status to explain where the proje
 
 ## Prerequisites
 
-The commands below use macOS or Linux with Git, Node.js 24 (at least 24.9), and npm. The Web preview pins DSH **0.2.2-rc.1**. The audit of that host found 11 dependency advisories, five high and six moderate. [Affected versions and upstream records](ds-bot/README.md#dsh-runtime-advisories)
-
-Fetch the pinned Matt Skills from a working directory. The startup instructions use `MATT_SKILLS_DIR` from the same terminal.
-
-```sh
-git clone https://github.com/mattpocock/skills.git mattpocock-skills
-git -C mattpocock-skills checkout --detach d65391149dbb5fe76478e76fa8d5122b2aa5a70e
-export MATT_SKILLS_DIR="$(pwd)/mattpocock-skills"
-```
+The commands below use macOS or Linux with Git, Node.js 24.9 or later, and npm. `engineering-harness-ds-bot@0.1.0` includes Matt's engineering Skills. DSH makes them available automatically. The verified Web host is **DSH 0.2.2-rc.1**. [Plugin installation and compatibility](ds-bot/README.md#install)
 
 ## Web (recommended)
 
 ### Run from source
 
-The launcher sets up a separate DSH home and Skill links. It opens `http://127.0.0.1:3080` by default.
+The launcher initializes a separate DSH home. It opens `http://127.0.0.1:3080` by default.
 
 ```sh
-git clone --branch v0.1.0-preview.1 https://github.com/xijuangu/engineering-harness.git
+git clone https://github.com/xijuangu/engineering-harness.git
 cd engineering-harness
 npm ci --prefix ds-bot
 npm run harness --prefix ds-bot
-./start-web.sh --skills "$MATT_SKILLS_DIR" --home "$HOME/.engineering-harness-web-source"
+./start-web.sh --home "$HOME/.engineering-harness-web-source"
 ```
 
 This command stores data in `$HOME/.engineering-harness-web-source`. Use `--home /path/to/data` to choose a location or add `--repo /path/to/git-project` to register a Git project at startup.
 
+Run `./start-web.sh --home "$HOME/.engineering-harness-web-source" --doctor` to check profile pins if startup fails after a host change.
+
 ### Run from the plugin package
 
-Use a separate DSH home for the preview and select one Bot plugin per profile. [Preview downloads](https://github.com/xijuangu/engineering-harness/releases/tag/v0.1.0-preview.1)
+Download the `.tgz` from [Engineering Harness Releases](https://github.com/xijuangu/engineering-harness/releases). Use a separate DSH home for this team. To update an existing Engineering Harness installation, stop its Web process and keep the same `DSH_HOME` so Chief, project settings, and history stay available.
 
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.1
-curl -fLO https://github.com/xijuangu/engineering-harness/releases/download/v0.1.0-preview.1/engineering-harness-ds-bot-0.1.0-preview.1.tgz
-
-export DSH_HOME="$HOME/.engineering-harness-preview"
-mkdir -p "$DSH_HOME/skills"
-for skill in "$MATT_SKILLS_DIR"/skills/engineering/* "$MATT_SKILLS_DIR"/skills/productivity/*; do
-  target="$DSH_HOME/skills/$(basename "$skill")"
-  if [ -f "$skill/SKILL.md" ] && [ ! -e "$target" ] && [ ! -L "$target" ]; then
-    ln -s "$skill" "$target"
-  fi
-done
-
-dsh plugin --profile web add "$PWD/engineering-harness-ds-bot-0.1.0-preview.1.tgz"
+export DSH_HOME="$HOME/.engineering-harness"
+dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.0.tgz
 dsh --profile web --host 127.0.0.1 --port 3080
 ```
 
@@ -74,17 +58,10 @@ test -d app/node_modules/electron/dist || (cd app && node node_modules/electron/
 
 export DS_BOT_HOME="$HOME/.engineering-harness-electron/data"
 export DS_BOT_SHELL_DATA="$HOME/.engineering-harness-electron/shell"
-mkdir -p "$DS_BOT_HOME/skills"
-for skill in "$MATT_SKILLS_DIR"/skills/engineering/* "$MATT_SKILLS_DIR"/skills/productivity/*; do
-  target="$DS_BOT_HOME/skills/$(basename "$skill")"
-  if [ -f "$skill/SKILL.md" ] && [ ! -e "$target" ] && [ ! -L "$target" ]; then
-    ln -s "$skill" "$target"
-  fi
-done
 npm start --prefix app
 ```
 
-On Windows, run `.\start.ps1` in PowerShell from the checkout root. Data defaults to `.ds-bot-local/data`. Use `-DataRoot` to choose another location. Put the pinned Matt Skill directories containing `SKILL.md` in the data directory's `skills/` before starting an engineering ticket.
+On Windows, run `.\start.ps1` in PowerShell from the checkout root. Data defaults to `.ds-bot-local/data`. Use `-DataRoot` to choose another location.
 
 ## First use
 
@@ -121,11 +98,11 @@ npm test --prefix ds-bot
 The engineering smoke flow uses a scripted model, temporary Git repositories, and an isolated DSH home.
 
 ```sh
-node ds-bot/dev/engineering-smoke.mjs "$MATT_SKILLS_DIR" /tmp/engineering-preview-evidence \
-  --continuity --launcher ./start-web.sh
+node ds-bot/dev/engineering-smoke.mjs --continuity --launcher ./start-web.sh \
+  --evidence /tmp/engineering-harness-evidence
 ```
 
-Include the preview version, DSH version, OS, and reproduction steps in a report. Remove credentials, local paths, and chat contents before sharing. [Report an issue](https://github.com/xijuangu/engineering-harness/issues/new)
+Include the plugin version, DSH version, OS, and reproduction steps in a report. Remove credentials, local paths, and chat contents before sharing. [Report an issue](https://github.com/xijuangu/engineering-harness/issues/new)
 
 ## License
 

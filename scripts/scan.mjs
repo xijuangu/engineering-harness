@@ -120,7 +120,7 @@ if (!files.includes('LICENSE')) add(MUST, 'license', 'LICENSE', 0, 'no LICENSE a
 if (!files.includes('ds-bot/package.json')) add(MUST, 'plugin-folder', '.', 0, 'no ds-bot/package.json')
 else {
   const pkg = JSON.parse(readFileSync(join(root, 'ds-bot/package.json'), 'utf8'))
-  if (pkg.name !== 'engineering-harness-ds-bot') add(MUST, 'package', 'ds-bot/package.json', 0, 'unexpected preview package name')
+  if (pkg.name !== 'engineering-harness-ds-bot') add(MUST, 'package', 'ds-bot/package.json', 0, 'unexpected plugin package name')
   for (const file of ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.txt']) {
     if (!files.includes(`ds-bot/${file}`) || !pkg.files?.includes(file)) {
       add(MUST, 'package', 'ds-bot/package.json', 0, `the package must ship ${file}`)

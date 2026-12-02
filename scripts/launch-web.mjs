@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,6 +22,7 @@ Options:
   --port <port>          Listen port (default: 3080 or $DSH_PORT)
   --no-open              Do not auto-open browser
   --prepare-only         Prepare isolated home and skills without starting DSH Web
+  --doctor              Check the selected home with the installed DSH version
   -h, --help             Show this help`)
 }
 
@@ -36,6 +37,7 @@ function parseArgs(argv) {
     port: process.env.DSH_PORT || '3080',
     openBrowser: true,
     prepareOnly: false,
+    doctor: false,
   }
   const rest = [...argv]
   while (rest.length > 0) {
@@ -46,6 +48,7 @@ function parseArgs(argv) {
     }
     if (arg === '-h' || arg === '--help') { usage(); process.exit(0) }
     else if (arg === '--prepare-only') opts.prepareOnly = true
+    else if (arg === '--doctor') opts.doctor = true
     else if (arg === '--no-open') opts.openBrowser = false
     else if (arg === '--repo') opts.repo = takeValue(arg)
     else if (arg === '--worktrees') opts.worktrees = takeValue(arg)
@@ -96,13 +99,16 @@ function syncSkills(skillsSource, skillsDest) {
   return count
 }
 
-function prepareProfile(home) {
+function checkPrerequisites() {
   if (!existsSync(join(DS_BOT, 'client.js'))) {
     throw new Error(`DS-Bot client bundle not built (${join(DS_BOT, 'client.js')}). Run npm run build in ds-bot first.`)
   }
   if (!existsSync(DSH_BIN)) {
     throw new Error(`DSH harness binary not found at ${DSH_BIN}. Run npm run harness in ds-bot first.`)
   }
+}
+
+function prepareProfile(home) {
   const profileDir = join(home, 'profiles', 'web')
   const path = join(profileDir, 'package.json')
   const manifest = existsSync(path)
@@ -140,14 +146,23 @@ function initialProject(repo, worktrees) {
   }
 }
 
-const major = Number(process.versions.node.split('.')[0])
-if (!Number.isFinite(major) || major < 24) {
-  console.error(`Node 24+ is required (found ${process.versions.node}).`)
+const [major, minor] = process.versions.node.split('.').map(Number)
+if (major < 24 || (major === 24 && minor < 9)) {
+  console.error(`Node.js 24.9 or later is required (found ${process.versions.node}).`)
   process.exit(1)
 }
 
 const opts = parseArgs(process.argv.slice(2))
 const home = resolve(opts.home)
+checkPrerequisites()
+if (opts.doctor) {
+  const result = spawnSync(process.execPath, ['--import', HARNESS_RESOLVE, join(DS_BOT, 'bin', 'ds-bot-doctor.mjs'), 'doctor'], {
+    env: { ...process.env, DSH_HOME: home, DSH_BIN },
+    stdio: 'inherit',
+  })
+  if (result.error) throw result.error
+  process.exit(result.status ?? 2)
+}
 mkdirSync(home, { recursive: true })
 const canonicalHome = realpathSync(home)
 const agentsHome = join(canonicalHome, 'agents')

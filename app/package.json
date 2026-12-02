@@ -1,7 +1,7 @@
 {
   "name": "dsbot",
   "productName": "DS Bot",
-  "version": "0.1.0-preview.1",
+  "version": "0.1.0",
   "x-fork-notice": "Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.",
   "private": true,
   "description": "DS Bot desktop app: the ds-bot team on its own pinned DeepSeek Harness.",

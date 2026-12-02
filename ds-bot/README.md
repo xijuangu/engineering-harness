@@ -1,7 +1,7 @@
 <!-- Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md. -->
 # Engineering Harness for DeepSeek Harness
 
-`engineering-harness-ds-bot` is a preview package forked from [DS Bot](https://github.com/Fei-Craft/DS-Bot). It adds an engineering workflow for Git projects on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Chief coordinates specialist Bots, tracks evidence against the final candidate, and asks for approval before merging.
+`engineering-harness-ds-bot` is a plugin forked from [DS Bot](https://github.com/Fei-Craft/DS-Bot). It adds an engineering workflow for Git projects on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH). Chief coordinates specialist Bots, tracks evidence against the final candidate, and asks for approval before merging.
 
 Use DSH `0.2.2-rc.1`. The command-line examples use Node.js 24. See LICENSE, NOTICE and THIRD_PARTY_LICENSES.txt in this package for license terms and attribution.
 
@@ -32,51 +32,27 @@ Use DSH `0.2.2-rc.1`. The command-line examples use Node.js 24. See LICENSE, NOT
 
 ## Install
 
-Keep the preview in a separate DSH home. The original DS Bot and Engineering Harness share the `bot` plugin ID, so use one of them per profile.
-
-### DSH runtime advisories
-
-The audit of the pinned DSH `0.2.2-rc.1` host found 11 distinct dependency advisories, five high and six moderate. The table lists the affected versions resolved by the host and the first fixed dependency versions.
-
-| Host dependency | Affected version in the host | First fixed version | Advisories |
-| --- | --- | --- | --- |
-| `undici` | `8.11.2` | `8.12.2` | [GHSA-xjj6-f33q-929c](https://github.com/advisories/GHSA-xjj6-f33q-929c), [GHSA-4w7w-5xrc-9h26](https://github.com/advisories/GHSA-4w7w-5xrc-9h26), [GHSA-2m5v-pch6-74hx](https://github.com/advisories/GHSA-2m5v-pch6-74hx), [GHSA-qrxm-fqhp-jwvm](https://github.com/advisories/GHSA-qrxm-fqhp-jwvm), [GHSA-9fm3-97px-rjf6](https://github.com/advisories/GHSA-9fm3-97px-rjf6), [GHSA-55wc-3pg8-jfw6](https://github.com/advisories/GHSA-55wc-3pg8-jfw6), [GHSA-4qv8-2p9j-2685](https://github.com/advisories/GHSA-4qv8-2p9j-2685), [GHSA-f72v-6w45-q472](https://github.com/advisories/GHSA-f72v-6w45-q472) |
-| `zod` | `4.4.3` | `4.6.6` | [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) |
-| `@modelcontextprotocol/client` | `2.2.0` | `2.3.0` | [GHSA-6prh-2h8m-c8cw](https://github.com/advisories/GHSA-6prh-2h8m-c8cw) |
-| `fflate` via the Office kit | `0.8.2` | `0.8.3` | [GHSA-px8p-9vwx-vf98](https://github.com/advisories/GHSA-px8p-9vwx-vf98) |
+Use Node.js 24.9 or later and the verified host, DSH `0.2.2-rc.1`. Use a separate DSH home for Engineering Harness. DS Bot and Engineering Harness share the `bot` plugin ID, so select one per profile.
 
 ### Web
 
-With `dsh` at `0.2.2-rc.1` on your PATH and the preview tarball available locally:
+With the verified DSH command and the downloaded plugin package:
 
 ```sh
-export DSH_HOME="$HOME/.engineering-harness-preview"
-dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.0-preview.1.tgz
+export DSH_HOME="$HOME/.engineering-harness"
+dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.0.tgz
 dsh --profile web --host 127.0.0.1 --port 3080
 ```
 
-The first launch creates Chief. Register a Git repository in **Engineering**, then configure the project Bots before starting a ticket.
+For an upgrade, keep the current Engineering Harness home. Open Settings to configure a model for Chief, then register a Git repository in **Engineering**.
 
 ### DSH Desktop
 
-Open Settings → Plugins and select the local preview `.tgz` for your preview profile. Configure your provider in DSH and restart the profile. The source distribution also includes a Web launcher.
+Open Settings → Plugins in your DSH Desktop profile, choose the local `.tgz`, then restart the profile and configure a model.
 
 ### Matt Skills
 
-The engineering Bots load Skill bodies through DSH. In the preview home, make the pinned Skill directories available before starting engineering work.
-
-```sh
-git clone https://github.com/mattpocock/skills.git mattpocock-skills
-git -C mattpocock-skills checkout --detach d65391149dbb5fe76478e76fa8d5122b2aa5a70e
-mkdir -p "$DSH_HOME/skills"
-for skill in "$PWD"/mattpocock-skills/skills/{engineering,productivity}/*; do
-  if [ -f "$skill/SKILL.md" ]; then
-    ln -s "$skill" "$DSH_HOME/skills/$(basename "$skill")"
-  fi
-done
-```
-
-Set `DSH_HOME` to the preview profile's data directory before running these commands. The loop uses Bash or Zsh. Restart the preview profile after adding Skills. The source launcher prepares these links automatically.
+Engineering Harness distributes the pinned engineering and productivity Skills with their reference files and license. DSH discovers the available methods and loads them when a Bot calls `skill`. Chief and project Bots can also discover applicable project Skills. [Source and adaptations](https://github.com/xijuangu/engineering-harness/blob/main/FORK_CHANGES.md)
 
 ## Configuration
 
