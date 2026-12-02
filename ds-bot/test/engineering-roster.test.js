@@ -18,9 +18,15 @@ function team({ served = ['deepseek/deepseek-flash'] } = {}) {
     },
     chatOf: id => state.bots[id]?.sessionId ?? id,
     isUsable: ref => served.includes(ref),
-    async saveSection({ name }) {
-      const section = { id: `sec-${state.sections.length + 1}`, name }
-      state.sections.push(section)
+    async saveSection({ id, name, add = [] }) {
+      let section = state.sections.find(entry => entry.id === id)
+      if (!section) {
+        const label = name.trim().replace(/\s+/g, ' ').slice(0, 32)
+        if (state.sections.some(entry => entry.name.toLowerCase() === label.toLowerCase())) throw new Error('Duplicate section')
+        section = { id: `sec-${state.sections.length + 1}`, name: label }
+        state.sections.push(section)
+      }
+      for (const botId of add) state.bots[botId].sectionId = section.id
       return section
     },
     async createBot(options) {
@@ -71,6 +77,31 @@ test('a second start reuses every identity and creates nothing', async () => {
   assert.deepEqual(again.bots, first.bots)
   assert.deepEqual(again.created, [])
   assert.equal(created(), before)
+})
+
+test('a long project name prepares and reuses the actual sidebar section', async () => {
+  const { rt, state } = team()
+  const item = project('packaged-engineering-project-with-a-long-directory-name')
+  const one = await ensureRoster(rt, { owner: 'chief', project: item })
+  assert.equal(one.sectionId, state.sections[0].id)
+  const two = await ensureRoster(rt, { owner: 'chief', project: item, roster: one })
+  assert.equal(two.sectionId, one.sectionId)
+  assert.deepEqual(two.bots, one.bots)
+  assert.equal(state.sections.length, 1)
+  for (const id of Object.values(two.bots)) assert.equal(state.bots[id].sectionId, two.sectionId)
+})
+
+test('a project roster without a section id recovers its unsectioned Bots in place', async () => {
+  const { rt, state } = team()
+  const item = project('project-before-section-fix')
+  const old = await ensureRoster(rt, { owner: 'chief', project: item })
+  const bots = Object.values(old.bots).map(id => state.bots[id])
+  for (const bot of bots) delete bot.sectionId
+  delete old.sectionId
+  const repaired = await ensureRoster(rt, { owner: 'chief', project: item, roster: old })
+  assert.equal(repaired.sectionId, state.sections[0].id)
+  assert.deepEqual(repaired.bots, old.bots)
+  for (const bot of bots) assert.equal(bot.sectionId, repaired.sectionId)
 })
 
 test('a deleted role is prepared again and the replacement is reported', async () => {

@@ -5,7 +5,7 @@
 // and reused by every Ticket and batch of that project. The Bots are ordinary team
 // Bots: the user can open each one, set its model and instructions, and read its chat.
 import { createHash } from 'node:crypto'
-import { normalize } from './text.js'
+import { normalize, sectionNameOf } from './text.js'
 
 // Duty and permission boundary of each role, as confirmed for the first roster.
 export const ROSTER_ROLES = [
@@ -60,27 +60,32 @@ function freeName(rt, base) {
 }
 
 // The project's sidebar section, created on first use and shared by later runs.
-async function sectionFor(rt, name) {
-  const wanted = normalize(name)
-  const found = (rt.state.sections ?? []).find(entry => normalize(entry.name) === wanted)
-  if (found !== undefined) return found
-  await rt.saveSection({ name })
-  return (rt.state.sections ?? []).find(entry => normalize(entry.name) === wanted) ?? { id: undefined, name }
+async function sectionFor(rt, name, id) {
+  const sections = rt.state.sections ?? []
+  const label = sectionNameOf(name) || 'Engineering'
+  const wanted = normalize(label)
+  return sections.find(entry => entry.id === id)
+    ?? sections.find(entry => normalize(entry.name) === wanted)
+    ?? rt.saveSection({ name: label })
 }
 
 // Creates the missing Bots of the roster and returns the recorded map. An entry that
 // still names a live Bot is reused as it is, so a second start, a restart, or a switch
 // back to the project keeps every identity and every setting the user gave it.
 export async function ensureRoster(rt, { owner, project, roster, persist }) {
-  const section = await sectionFor(rt, project.name || 'Engineering')
+  const section = await sectionFor(rt, project.name, roster?.sectionId)
   const bots = { ...roster?.bots }
   const created = []
   const replaced = []
+  const unsectioned = []
   const chief = rt.botOf(owner)
   for (const entry of ROSTER_ROLES) {
     const known = bots[entry.role]
     const live = known === undefined ? undefined : rt.botOf(known)
-    if (live !== undefined) continue
+    if (live !== undefined) {
+      if (roster?.sectionId === undefined && live.sectionId === undefined) unsectioned.push(live.id)
+      continue
+    }
     if (known !== undefined) replaced.push({ role: entry.role, name: rt.state.bots?.[known]?.name })
     const bot = await rt.createBot({
       name: freeName(rt, entry.name),
@@ -93,6 +98,7 @@ export async function ensureRoster(rt, { owner, project, roster, persist }) {
     bots[entry.role] = bot.id
     created.push({ role: entry.role, botId: bot.id, name: bot.name })
   }
+  if (unsectioned.length > 0) await rt.saveSection({ id: section.id, add: unsectioned })
   const next = { sectionId: section.id, sectionName: section.name, bots, preparedAt: Date.now() }
   if (persist !== undefined && (created.length > 0 || replaced.length > 0 || roster?.sectionId !== section.id
     || ROSTER_ROLES.some(entry => roster?.bots?.[entry.role] !== bots[entry.role]))) {

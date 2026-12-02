@@ -1,6 +1,7 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // Pure text helpers shared by the host modules: message text, names, model refs,
 // cutting and estimating text, and the clock format of chat anchors.
-import { COLORS, EXTRA_COLORS, LEGACY_COLORS, OWN_CHAT_LINE_MAX } from './constants.js'
+import { COLORS, EXTRA_COLORS, LEGACY_COLORS, OWN_CHAT_LINE_MAX, SECTION_NAME_MAX } from './constants.js'
 
 // A color id saved under its legacy name reads as the current one.
 export const currentColor = color => (typeof color === 'string' && Object.hasOwn(LEGACY_COLORS, color) ? LEGACY_COLORS[color] : color)
@@ -20,6 +21,8 @@ export const textOf = content => (Array.isArray(content) ? content : [])
 export const normalize = value => String(value ?? '').trim().toLowerCase()
 
 export const unquote = text => String(text ?? '').trim().replace(/^["'“”「『《]+|["'“”」』》]+$/g, '').trim()
+
+export const sectionNameOf = text => unquote(text).replace(/\s+/g, ' ').slice(0, SECTION_NAME_MAX)
 
 export const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 

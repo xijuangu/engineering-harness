@@ -169,20 +169,20 @@ test('the desktop app does not install plugin updates and can check the preview 
   assert.throws(() => rt.updateStart(), /No DS Bot update/)
 })
 
-test('check for updates finds the newest Engineering Harness preview for a tarball or source install', async () => {
+test('check for updates finds the newest Engineering Harness release for a tarball or source install', async () => {
   const url = 'https://api.github.com/repos/xijuangu/engineering-harness/releases?per_page=20'
-  for (const source of ['https://example.test/preview.tgz', 'file:/work/engineering-harness/ds-bot']) {
+  for (const source of ['https://example.test/engineering-harness.tgz', 'file:/work/engineering-harness/ds-bot']) {
     const { rt, fetched, installs } = start({ source, answers: {
       [url]: [
-        { tag_name: 'v0.1.0-preview.10', prerelease: true },
-        { tag_name: 'v0.1.0-preview.9', prerelease: true },
+        { tag_name: 'v0.1.2' },
+        { tag_name: 'v0.1.1' },
         { tag_name: 'v9.0.0', draft: true },
       ],
     } })
     assert.equal(rt.updateView().repoUrl, 'https://github.com/xijuangu/engineering-harness')
     const view = await rt.updateCheck({ fresh: true })
-    assert.equal(view.latest, '0.1.0-preview.10')
-    assert.equal(view.notesUrl, 'https://github.com/xijuangu/engineering-harness/releases/tag/v0.1.0-preview.10')
+    assert.equal(view.latest, '0.1.2')
+    assert.equal(view.notesUrl, 'https://github.com/xijuangu/engineering-harness/releases/tag/v0.1.2')
     assert.equal(view.downloadAvailable, true)
     assert.equal(view.available, false)
     assert.deepEqual(fetched, [url])
