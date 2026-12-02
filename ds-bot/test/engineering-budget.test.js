@@ -167,6 +167,7 @@ test('a healthy Implementer keeps running past the old 300 second boundary insid
 
 test('stopping an engineering Session cancels only that task and keeps its recorded evidence', async t => {
   const waits = new Map()
+  const cancelled = []
   const waiting = Promise.withResolvers()
   const listeners = new Set()
   const emit = (id, event) => { for (const listener of listeners) listener({ id }, event) }
@@ -194,6 +195,7 @@ test('stopping an engineering Session cancels only that task and keeps its recor
       tools: { get: name => ({ name }), guard: () => () => {} },
       sessionTitle: { rename: async () => {} },
       sessionController: {
+        async cancel({ sessionId }) { cancelled.push(sessionId) },
         async prompt({ sessionId }) {
           emit(sessionId, { type: 'tool/call', data: { callId: 'test', name: 'bash', arguments: { command: 'npm test' } } })
           emit(sessionId, { type: 'tool/result', data: { message: { toolCallId: 'test', content: 'ok\n[exit code: 0]' } } })
@@ -228,6 +230,7 @@ test('stopping an engineering Session cancels only that task and keeps its recor
   })
   assert.equal(stopped.tasks[0].status, 'cancelled')
   assert.equal(other.tasks[0].status, 'running')
+  assert.deepEqual(cancelled, ['first'])
   emit('second', { type: 'turn/end', data: { reason: { kind: 'completed' } } })
   waits.get('second')({ reason: 'idle', output: { records: answer('Done') } })
   assert.equal((await second).endReason, 'completed')
@@ -277,6 +280,43 @@ test('a healthy Ticket keeps working across wait slices inside its budget and de
   assert.match(receipt, /"status":"delivered"/)
   assert.match(receipt, /"verification":/)
   assert.equal(ticket.attempts.length, 1)
+})
+
+test('successful checks still reach review after the Implementer stops the GUI smoke process', async t => {
+  const { home, repo } = await project(t)
+  const replies = new Map()
+  const session = {
+    async prompt({ sessionId, title, cwd, emit }) {
+      const isImplementation = title.endsWith('Implementer')
+      replies.set(sessionId, isImplementation ? 'Done' : '{"verdict":"pass","findings":[]}')
+      if (isImplementation) {
+        await writeFile(join(cwd, 'index.mjs'), 'export const value = 2\n')
+        const call = (callId, name, args) => emit({ type: 'tool/call', data: { callId, name, arguments: JSON.stringify(args) } })
+        const result = (callId, content) => emit({ type: 'tool/result', data: { callId, message: { toolCallId: callId, content } } })
+        call('check', 'bash', { command: 'python3 -m unittest' })
+        result('check', 'Tests passed\n[exit code: 0]')
+        call('gui', 'bash', { command: 'python3 -m timer', run_in_background: true })
+        result('gui', 'started background job job-1')
+        call('ready', 'job_output', { job_id: 'job-1' })
+        result('ready', 'Window is visible\n[status: running]')
+        call('stop', 'job_kill', { job_id: 'job-1' })
+        result('stop', 'requested cancellation of job job-1')
+        call('stopped', 'job_output', { job_id: 'job-1' })
+        result('stopped', '[status: killed, signal: SIGTERM]')
+      }
+      emit({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    },
+    async wait({ sessionId }) { return { reason: 'idle', output: { records: answer(replies.get(sessionId)) } } },
+  }
+  const app = host(t, { repo, home, budgetMs: 5_000, heartbeatMs: 100, session })
+  await app.call('start', { spec: 'Spec', ticket: 'Ticket' })
+  const { attempt } = await settle(app.state, 30_000)
+  assert.equal(attempt.status, 'delivered', attempt.error)
+  assert.match(attempt.candidate, /^[0-9a-f]{40}$/)
+  assert.deepEqual(attempt.checks, { commands: 2, failedCommands: 0, stoppedCommands: 1 })
+  assert.equal(attempt.reviews.standards.verdict, 'pass')
+  assert.equal(attempt.reviews.spec.verdict, 'pass')
+  assert.match(attempt.verification, /\$ python3 -m timer \[status: stopped \(background job job-1\)\]/)
 })
 
 test('a completed Implementer with an uncollected background check is not delivered', async t => {

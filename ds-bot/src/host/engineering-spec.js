@@ -274,7 +274,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         onProgress: async (progress) => { batch.integration.progress = progress; await persist() },
         prompt: [
           'Engineering Merger. The batch is integrated at this commit inside its integration worktree.',
-          'Do not edit tracked files, commit, or move the branch. Read README, CONTRIBUTING, AGENTS or package.json for the project’s documented verification command and run it here. Report the real commands and their results; the Host refuses delivery unless every command passed.',
+          'Do not edit tracked files, commit, or move the branch. Read README, CONTRIBUTING, AGENTS or package.json for the project’s documented verification command and run it here. Report the real commands and their results. Finish the checks and use job_kill to clean up any background service you started for them.',
           ...(mergerBot === undefined ? [] : [`You work as ${mergerBot.name}.`]),
           `Integrated candidate ${commit}`,
           `Approved base ${batch.base.commit}`,
@@ -283,19 +283,20 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         ].join('\n\n'),
       })
       const commands = typeof merger === 'string' ? [] : merger?.commands ?? []
+      const checks = commands.filter(entry => entry.status !== 'stopped')
       const verification = typeof merger === 'string' ? '' : merger?.verification ?? ''
       await atomicWrite(join(evidence, 'merger.md'), `${typeof merger === 'string' ? merger : merger?.text ?? ''}\n`)
       await atomicWrite(join(evidence, 'integrated-verification.md'), `${verification}\n`)
       await atomicWrite(join(evidence, 'integrated-verification.json'),
         `${JSON.stringify(verificationRecord(commands, typeof merger === 'string' ? [] : merger?.skills ?? []), null, 2)}\n`)
       batch.integration.commands = commands.length
-      batch.integration.failed = commands.filter(entry => entry.status !== 'ok').length
+      batch.integration.failed = checks.filter(entry => entry.status !== 'ok').length
       batch.integration.verification = verification
       batch.integration.finishedAt = Date.now()
       await save(batch)
       // No run, or a command that did not pass, means the combined candidate has no
       // recorded verification: the batch cannot be reviewed or delivered from it.
-      if (commands.length === 0) {
+      if (checks.length === 0) {
         batch.status = 'blocked'
         batch.stage = 'integration'
         batch.error = 'The Merger recorded no project verification command for the integrated SHA; delivery needs completed combined evidence.'
@@ -305,7 +306,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       if (batch.integration.failed > 0) {
         batch.status = 'blocked'
         batch.stage = 'integration'
-        batch.error = `The integrated SHA did not pass the project verification: ${batch.integration.failed} of ${commands.length} command(s) were not ok. See ${join(evidence, 'integrated-verification.md')}.`
+        batch.error = `The integrated SHA did not pass the project verification: ${batch.integration.failed} of ${checks.length} check(s) were not ok. See ${join(evidence, 'integrated-verification.md')}.`
         await save(batch)
         return
       }

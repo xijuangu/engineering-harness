@@ -33,11 +33,13 @@ function commandChecks(commands) {
   const count = status => commands.filter(entry => entry.status === status).length
   const unknown = count('unknown')
   const aborted = count('aborted')
+  const stopped = count('stopped')
   return {
     commands: commands.length,
     failedCommands: count('failed') + count('error'),
     ...(unknown > 0 ? { unknownCommands: unknown } : {}),
     ...(aborted > 0 ? { abortedCommands: aborted } : {}),
+    ...(stopped > 0 ? { stoppedCommands: stopped } : {}),
   }
 }
 
@@ -278,7 +280,7 @@ export function install(rt) {
       && commands > 0
       && (checks.unknownCommands ?? 0) === 0
       && (checks.abortedCommands ?? 0) === 0
-      && (checks.failedCommands ?? 0) < commands
+      && (checks.failedCommands ?? 0) + (checks.stoppedCommands ?? 0) < commands
   }
 
   function evidenceNames(missing) {
@@ -666,7 +668,7 @@ export function install(rt) {
           },
           prompt: [
             'Engineering Verifier. Check a manually finished candidate inside its isolated Git worktree.',
-            'Do not edit tracked files, commit, or move the branch. Run the project’s own verification commands (read README, CONTRIBUTING, AGENTS or package.json for the documented check command) and report their real results. The Host refuses delivery unless every recorded command passed.',
+            'Do not edit tracked files, commit, or move the branch. Run the project’s own verification commands (read README, CONTRIBUTING, AGENTS or package.json for the documented check command) and report their real results. Finish the checks and use job_kill to clean up any background service you started for them.',
             ...(verifierBot === undefined ? [] : [`You work as ${verifierBot.name}.`]),
             `Approved base ${base.commit}\nManual candidate ${source.commit}`,
             `Source provenance\n${JSON.stringify({ branch: source.branch, branchTip: source.branchTip, worktree: source.worktree, branches: source.branches })}`,
@@ -677,14 +679,15 @@ export function install(rt) {
         const result = await recordSessionResult('verifier', 'verifier.md', verifier)
         verification = result.verification
         await adopted.verifyUnchanged()
-        const notOk = result.commands.filter(entry => entry.status !== 'ok')
-        if (result.commands.length === 0) {
+        const checks = result.commands.filter(entry => entry.status !== 'stopped')
+        const notOk = checks.filter(entry => entry.status !== 'ok')
+        if (checks.length === 0) {
           await evidence('candidate.diff', source.diff)
           throw new Error('The manual completion has no project verification command; delivery needs completed evidence.')
         }
         if (notOk.length > 0) {
           await evidence('candidate.diff', source.diff)
-          throw new Error(`The manual completion did not pass the project verification: ${notOk.length} of ${result.commands.length} command(s) were not ok. See attempt-${attempt.number}/verification.md.`)
+          throw new Error(`The manual completion did not pass the project verification: ${notOk.length} of ${checks.length} check(s) were not ok. See attempt-${attempt.number}/verification.md.`)
         }
         candidate = { commit: source.commit, diff: source.diff }
         verifyCandidate = () => adopted.verifyUnchanged()
@@ -1193,6 +1196,14 @@ export function install(rt) {
     selectProject,
     removeProject: args => projects.remove(args),
     diff: (args, signal) => diff(args, signal),
+    async openTask({ owner, sessionId }) {
+      await projectTask(owner, sessionId)
+      if (ctx.workspaceRegistry?.archivedSessionIds?.includes(sessionId)) {
+        checkWrite()
+        await ctx.workspaceRegistry.unarchiveSession(sessionId)
+      }
+      return sessionId
+    },
     async taskPage({ owner, sessionId, cursor }) {
       await projectTask(owner, sessionId)
       if (typeof rt.taskPage !== 'function') throw new Error('This Host cannot read a task Session.')

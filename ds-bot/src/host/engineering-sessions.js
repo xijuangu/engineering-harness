@@ -19,6 +19,7 @@ const DEFAULT_REVIEW_BUDGET_MS = 300_000
 const DEFAULT_HEARTBEAT_MS = 30_000
 const MIN_HEARTBEAT_MS = 50
 const ROLE_TOOLS = { implement: IMPLEMENTER_TOOLS, verify: VERIFIER_TOOLS, review: REVIEWER_TOOLS }
+const FOLLOW_UP_TOOLS = Object.fromEntries(Object.entries(ROLE_TOOLS).map(([role, tools]) => [role, new Set(tools)]))
 const ROLE_BUDGETS = {
   implement: DEFAULT_IMPLEMENTER_BUDGET_MS,
   verify: DEFAULT_VERIFIER_BUDGET_MS,
@@ -103,12 +104,13 @@ function verificationChecks(commands, skills) {
 // A command still running when the Session ends has no observed result. A cancelled
 // Session stops it, so that one is aborted; anything else is unknown, never passed.
 function finalizeCommands(commands, endReason) {
-  const counts = { ok: 0, failed: 0, aborted: 0, unknown: 0 }
+  const counts = { ok: 0, failed: 0, aborted: 0, stopped: 0, unknown: 0 }
   for (const entry of commands) {
     if (entry.status === 'running') entry.status = endReason === 'cancelled' ? 'aborted' : 'unknown'
     if (entry.status === 'ok') counts.ok += 1
     else if (entry.status === 'failed' || entry.status === 'error') counts.failed += 1
     else if (entry.status === 'aborted') counts.aborted += 1
+    else if (entry.status === 'stopped') counts.stopped += 1
     else counts.unknown += 1
   }
   return counts
@@ -135,7 +137,8 @@ function formatVerificationTrace(commands, skills, counts) {
     head.push('No shell verification commands were executed in the Implementer session.')
     return head.join('\n\n')
   }
-  head.push(`Verification evidence: ${counts.ok} completed, ${counts.failed} failed, ${counts.aborted} aborted, ${counts.unknown} unknown`)
+  const cleanup = counts.stopped > 0 ? `, ${counts.stopped} stopped by request` : ''
+  head.push(`Verification evidence: ${counts.ok} completed, ${counts.failed} failed, ${counts.aborted} aborted, ${counts.unknown} unknown${cleanup}`)
   const summary = head.join('\n\n')
   const headers = commands.map(commandHeader)
   const missing = commands.filter(entry => entry.status === 'unknown').length
@@ -172,7 +175,7 @@ function compactTrace(summary, headers) {
 // Machine-readable verification evidence: every command keeps its index, real
 // status and known exit code even when the receipt only carries an excerpt.
 export function verificationRecord(commands, skills) {
-  const counts = { ok: 0, failed: 0, aborted: 0, unknown: 0 }
+  const counts = { ok: 0, failed: 0, aborted: 0, stopped: 0, unknown: 0 }
   const records = commands.map((entry, index) => {
     const bucket = entry.status === 'error' ? 'failed' : entry.status
     if (bucket in counts) counts[bucket] += 1
@@ -187,6 +190,7 @@ export function verificationRecord(commands, skills) {
       ...(entry.status === 'unknown' ? { note: MISSING_RESULT } : {}),
     }
   })
+  if (counts.stopped === 0) delete counts.stopped
   return { counts, skills: [...skills], commands: records }
 }
 
@@ -272,11 +276,43 @@ export function sessionRunner(rt, recorded = new Set()) {
   const allowedBySession = new Map()
   const taskCancels = new Map()
   const isTask = id => id?.startsWith(TASK_SESSION_PREFIX) || recorded.has(id) || rt.taskOf?.(id) !== undefined
-  const allowedFor = id => allowedBySession.get(id) ?? (isTask(id) ? CLOSED_TOOLS : undefined)
+  const followUpRole = id => {
+    const task = rt.taskOf?.(id)?.task
+    if (!task || task.status === 'running' || taskCancels.has(id)) return undefined
+    if (['implement', 'implementer'].includes(task.role)) return 'implement'
+    if (['verify', 'verifier', 'merger'].includes(task.role)) return 'verify'
+    return 'review'
+  }
+  const allowedFor = id => allowedBySession.get(id)?.tools ?? (isTask(id) ? FOLLOW_UP_TOOLS[followUpRole(id)] ?? CLOSED_TOOLS : undefined)
 
-  // A task can be opened by DSH as an ordinary Session after a process restart.
-  // Admit steps and tools only while this runner has set up its role.
-  ctx.on('agent/pre-step', ({ agent }, next) => isTask(agent.id) && !allowedBySession.has(agent.id) ? { kind: 'reject' } : next())
+  function applyTaskPolicy(agent, role, initialize = false) {
+    const sandboxPolicy = ctx.get?.('sandboxPolicy')
+    const approval = ctx.get?.('approval')
+    if (typeof sandboxPolicy?.resolve !== 'function' || typeof approval?.overrideOf !== 'function') {
+      throw new Error('The engineering task Session needs the DSH sandbox and approval policy services.')
+    }
+    const mode = role === 'review' ? 'read-only' : 'workspace-write'
+    if (initialize || sandboxPolicy.resolve({ session: agent.session })?.mode !== mode) setSandboxMode(agent.session, mode)
+    if (initialize || (approval.overrideOf(agent.session) ?? approval.config?.policy) !== 'never') setApprovalPolicy(agent.session, 'never')
+    const effectiveMode = sandboxPolicy.resolve({ session: agent.session })?.mode
+    if (effectiveMode !== mode) throw new Error(`The task Session did not apply the ${mode} sandbox.`)
+    const effectiveApproval = approval.overrideOf(agent.session) ?? approval.config?.policy
+    if (effectiveApproval !== 'never') throw new Error('The task Session did not apply the never approval policy.')
+    return { effectiveMode, effectiveApproval }
+  }
+
+  // Follow-up messages use DSH's normal conversation loop, with the task's role
+  // boundary. An old run's handoff and verdict tools belong only to that run.
+  ctx.on('agent/pre-step', ({ agent }, next) => {
+    if (!isTask(agent.id)) return next()
+    const role = allowedBySession.get(agent.id)?.role ?? followUpRole(agent.id)
+    if (role === undefined || rt.readOnly?.() !== undefined) return { kind: 'reject' }
+    try { applyTaskPolicy(agent, role) } catch (error) {
+      rt.warn?.('engineering: could not apply task permissions: %s', error.message)
+      return { kind: 'reject' }
+    }
+    return next()
+  })
   ctx.tools.guard(({ agent, name }) => allowedFor(agent?.id)?.has(name) === false ? UNAVAILABLE : undefined)
 
   // An agent-local tool can remain visible after restrict() masks inherited tools.
@@ -371,21 +407,7 @@ export function sessionRunner(rt, recorded = new Set()) {
       await ctx.sessionTitle.rename(agent.session, title)
       if (bot === undefined) await rt.selectSessionModel(sessionId, route)
 
-      const sandboxPolicy = ctx.get?.('sandboxPolicy')
-      const approval = ctx.get?.('approval')
-      if (typeof sandboxPolicy?.resolve !== 'function' || typeof approval?.overrideOf !== 'function') {
-        throw new Error('The engineering task Session needs the DSH sandbox and approval policy services.')
-      }
-      // No configured preset bundles these two roles with `never` approval, so write
-      // both public knobs directly and check what they actually resolve to. DSH may
-      // label the unmatched combination `custom`; that label is presentation only.
-      const sandboxMode = role === 'review' ? 'read-only' : 'workspace-write'
-      setSandboxMode(agent.session, sandboxMode)
-      setApprovalPolicy(agent.session, 'never')
-      const effectiveMode = sandboxPolicy.resolve({ session: agent.session })?.mode
-      if (effectiveMode !== sandboxMode) throw new Error(`The task Session did not apply the ${sandboxMode} sandbox.`)
-      const effectiveApproval = approval.overrideOf(agent.session) ?? approval.config?.policy
-      if (effectiveApproval !== 'never') throw new Error('The task Session did not apply the never approval policy.')
+      const { effectiveMode, effectiveApproval } = applyTaskPolicy(agent, role, true)
 
       const requestedTools = allowedTools ?? ROLE_TOOLS[role] ?? IMPLEMENTER_TOOLS
       const registeredTools = requestedTools.filter(name => ctx.tools.get(name, agent) !== undefined)
@@ -462,8 +484,12 @@ export function sessionRunner(rt, recorded = new Set()) {
             const entry = jobs.get(call.args.job_id)
             if (!entry) return
             const outcome = jobOutcome(rawText)
-            if (outcome) Object.assign(entry, outcome)
-            else if (call.name === 'job_kill' && rawText.trim().startsWith('requested cancellation of job')) entry.status = 'aborted'
+            // A deliberate stop closes a server or GUI smoke process without certifying it passed.
+            if (call.name === 'job_kill' && !isError && rawText.trim().startsWith('requested cancellation of job') && entry.status === 'running') {
+              entry.status = 'stopped'
+            } else if (outcome && !(entry.status === 'stopped' && ['running', 'aborted'].includes(outcome.status))) {
+              Object.assign(entry, outcome)
+            }
             const body = rawText.replace(JOB_STATUS, '').trimEnd()
             if (body) entry.output = `${entry.output ? `${entry.output}\n` : ''}${body}`.slice(-1500)
             if (entry.status !== 'running') entry.finishedAt = Date.now()
@@ -471,7 +497,7 @@ export function sessionRunner(rt, recorded = new Set()) {
         }
       })
 
-      allowedBySession.set(sessionId, allowed)
+      allowedBySession.set(sessionId, { role, tools: allowed })
       await ctx.sessionController.prompt({ requestId: randomUUID(), sessionId, mode: 'queue',
         content: [{ type: 'text', text: prompt }] }, signal)
       let result
@@ -491,6 +517,9 @@ export function sessionRunner(rt, recorded = new Set()) {
       signal.throwIfAborted()
       if (runOutcome === 'timeout') {
         throw sessionFailure(`${title} reached its ${budget}ms run budget before completing.`, 'timeout')
+      }
+      if (reason?.kind === 'aborted' && reason.reason?.kind === 'user') {
+        throw sessionFailure('The attempt was cancelled from its task conversation.', 'cancelled')
       }
       if (result.reason !== 'idle' || reason?.kind !== 'completed') {
         throw sessionFailure(`${title} did not complete (${reason?.kind ?? result.reason}).`, 'failed')
@@ -526,22 +555,25 @@ export function sessionRunner(rt, recorded = new Set()) {
       }
       failure.evidence = { commands, skills, verification, durationMs: Date.now() - startedAt, budgetMs: budget }
     }
-    // A failed archive leaves a live Session, so revoke tools before attempting it.
+    // The user can keep the native conversation open after the formal run settles.
     allowedBySession.delete(sessionId)
     stopObserving?.()
     try {
-      await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true })
+      if (bot === undefined) await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true })
+      else if (failure) await ctx.sessionController.cancel({ sessionId })
     } catch (error) {
-      await ctx.sessionController.cancel({ sessionId }).catch(() => {})
+      if (bot === undefined) await ctx.sessionController.cancel({ sessionId }).catch(() => {})
       if (failure) {
-        const aggregate = new AggregateError([failure, error], `${failure.message} Archiving also failed: ${error.message}`)
+        const action = bot === undefined ? 'Archiving' : 'Stopping the Session'
+        const aggregate = new AggregateError([failure, error], `${failure.message} ${action} also failed: ${error.message}`)
         aggregate.endReason = failure.endReason
         aggregate.evidence = failure.evidence
         throw aggregate
       }
       throw error
+    } finally {
+      for (const dispose of disposers.reverse()) dispose?.()
     }
-    for (const dispose of disposers.reverse()) dispose?.()
     if (failure) throw failure
     return { text: answer, commands, skills, verification, endReason, durationMs: Date.now() - startedAt, budgetMs: budget }
   }

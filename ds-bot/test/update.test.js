@@ -86,7 +86,7 @@ test('a registry install finds the newest version on the next registry and insta
   assert.equal(view.latest, '9.0.0')
   assert.equal(view.current, PKG.version)
   assert.equal(view.source, 'registry')
-  assert.equal(view.notesUrl, null)
+  assert.equal(view.notesUrl, 'https://github.com/xijuangu/engineering-harness/releases')
   assert.equal(rt.updateStart().phase, 'installing')
   await flush()
   assert.deepEqual(installs, [[`${PKG.name}@9.0.0`, { registry: 'https://registry.npmmirror.com/' }]])
@@ -155,22 +155,39 @@ test('a linked checkout, an unversioned git install, or a disabled check never a
   assert.deepEqual(fetched, [])
 })
 
-test('in the desktop app, which updates as a whole, it never asks the network and offers nothing', async (t) => {
+test('the desktop app does not install plugin updates and can check the preview releases', async (t) => {
   process.env.DS_BOT_APP = '1'
   t.after(() => { delete process.env.DS_BOT_APP })
-  const { rt, fetched } = start({ source: `${PKG.name}@^${PKG.version}`, answers: { [`https://registry.npmjs.org/${PKG.name}/latest`]: { version: '9.0.0' } } })
-  const view = await rt.updateCheck({ fresh: true })
+  const url = 'https://api.github.com/repos/xijuangu/engineering-harness/releases?per_page=20'
+  const { rt, fetched } = start({ source: `${PKG.name}@^${PKG.version}`, answers: { [url]: [{ tag_name: 'v0.1.1-preview.1' }] } })
+  const view = await rt.updateCheck()
   assert.equal(view.source, 'app')
   assert.equal(view.available, false)
   assert.deepEqual(fetched, [])
+  assert.equal((await rt.updateCheck({ fresh: true })).downloadAvailable, true)
+  assert.deepEqual(fetched, [url])
   assert.throws(() => rt.updateStart(), /No DS Bot update/)
 })
 
-test('a preview without a release repository shows no repository link or star count', async () => {
-  const { rt, fetched } = start({ source: `${PKG.name}@^${PKG.version}` })
-  assert.equal(rt.updateView().repoUrl, null)
-  assert.equal(await rt.repoStars(), null)
-  assert.deepEqual(fetched, [])
+test('check for updates finds the newest Engineering Harness preview for a tarball or source install', async () => {
+  const url = 'https://api.github.com/repos/xijuangu/engineering-harness/releases?per_page=20'
+  for (const source of ['https://example.test/preview.tgz', 'file:/work/engineering-harness/ds-bot']) {
+    const { rt, fetched, installs } = start({ source, answers: {
+      [url]: [
+        { tag_name: 'v0.1.0-preview.10', prerelease: true },
+        { tag_name: 'v0.1.0-preview.9', prerelease: true },
+        { tag_name: 'v9.0.0', draft: true },
+      ],
+    } })
+    assert.equal(rt.updateView().repoUrl, 'https://github.com/xijuangu/engineering-harness')
+    const view = await rt.updateCheck({ fresh: true })
+    assert.equal(view.latest, '0.1.0-preview.10')
+    assert.equal(view.notesUrl, 'https://github.com/xijuangu/engineering-harness/releases/tag/v0.1.0-preview.10')
+    assert.equal(view.downloadAvailable, true)
+    assert.equal(view.available, false)
+    assert.deepEqual(fetched, [url])
+    assert.deepEqual(installs, [])
+  }
 })
 
 test('without a source from the plugin manager, the profile\'s own dependency entry decides', async () => {

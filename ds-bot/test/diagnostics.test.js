@@ -72,7 +72,8 @@ test('warnings are kept, cleaned, written to the log, and read back after a rest
 
   const report = await rt.diagnostics.report({ client: { surface: 'Web', language: 'zh-CN', userAgent: 'Test/1' }, clientErrors: [{ time: 1, text: 'state: HTTP 502' }] })
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.ok(report.markdown.includes(`| DS Bot | ${version} |`))
+  assert.equal(report.issuesUrl, 'https://github.com/xijuangu/engineering-harness/issues/new')
+  assert.ok(report.markdown.includes(`| Engineering Harness | ${version} |`))
   assert.match(report.markdown, /\| Surface \| Web \|/)
   assert.match(report.markdown, /\| Models \| deepseek\/deepseek-chat \|/)
   assert.match(report.markdown, /WARN host \[EACCES\] state write failed/)

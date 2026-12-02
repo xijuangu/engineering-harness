@@ -892,14 +892,14 @@ var JA = {
   "{n} min": "{n} 分",
   "{n} h": "{n} 時間",
   "{n} d": "{n} 日",
-  "DS Bot {version} is available": "DS Bot {version} が利用可能です",
-  "Updating DS Bot…": "DS Bot を更新中…",
-  "DS Bot {version} is installed. Restart DSH to use it.": "DS Bot {version} をインストールしました。DSH を再起動すると反映されます。",
-  "DS Bot {version} is installed.": "DS Bot {version} がインストールされています。",
+  "Engineering Harness {version} is available": "Engineering Harness {version} が利用可能です",
+  "Updating Engineering Harness…": "Engineering Harness を更新中…",
+  "Engineering Harness {version} is installed. Restart DSH to use it.": "Engineering Harness {version} をインストールしました。DSH を再起動すると反映されます。",
+  "Engineering Harness {version} is installed.": "Engineering Harness {version} がインストールされています。",
   "DS Bot update": "DS Bot のアップデート",
-  "DS Bot {version}": "DS Bot {version}",
+  "Engineering Harness {version}": "Engineering Harness {version}",
   "Update installed": "アップデート完了",
-  "Restart DSH to start using DS Bot {version}.": "DSH を再起動して DS Bot {version} の使用を開始してください。",
+  "Restart DSH to start using Engineering Harness {version}.": "DSH を再起動して Engineering Harness {version} の使用を開始してください。",
   "You have {version}.": "現在のバージョンは {version} です。",
   "The update did not finish: {reason}": "アップデートが完了しませんでした: {reason}",
   "What's new": "新機能・更新内容",
@@ -909,7 +909,7 @@ var JA = {
   "DSH update": "DSH のアップデート",
   "DSH {version}": "DSH {version}",
   "Restart DSH to start using DSH {version}.": "DSH を再起動して DSH {version} の使用を開始してください。",
-  "Update DS Bot {version} first.": "先に DS Bot {version} を更新してください。",
+  "Update Engineering Harness {version} first.": "先に Engineering Harness {version} を更新してください。",
   "Open updates": "アップデートを開く",
   "Messages": "メッセージ",
   "Commands": "コマンド",
@@ -1405,11 +1405,11 @@ var JA = {
   "Compared with the day before": "前日と比較",
   "Compared with the {count} days before": "その前の {count} 日間と比較",
   "{share}% of all usage from {span}": "{span} の全使用量の {share}%",
-  "About DS Bot": "DS Bot について",
+  "About Engineering Harness": "Engineering Harness について",
   "Version {version}": "バージョン {version}",
-  "Star DS Bot on GitHub": "GitHub で DS Bot に Star を付ける",
+  "Star Engineering Harness on GitHub": "GitHub で Engineering Harness に Star を付ける",
   "{count} stars": "{count} Star",
-  "If DS Bot helps you, a star on GitHub helps more people find it.": "DS Bot が役に立ったら、ぜひ GitHub で Star を付けてより多くの人に広めてください。",
+  "If Engineering Harness helps you, a star on GitHub helps more people find it.": "Engineering Harness が役に立ったら、ぜひ GitHub で Star を付けてより多くの人に広めてください。",
   "Updates": "アップデート",
   "Check for updates": "アップデートを確認",
   "Checking…": "確認中…",
@@ -3384,14 +3384,14 @@ var KO = {
   "{n} h": "{n}시간",
   "{n} d": "{n}일",
   // Plugin updates
-  "DS Bot {version} is available": "DS Bot {version} 업데이트 가능",
-  "Updating DS Bot…": "DS Bot 업데이트 중…",
-  "DS Bot {version} is installed. Restart DSH to use it.": "DS Bot {version}이(가) 설치되었습니다. 적용하려면 DSH를 재시작하세요.",
-  "DS Bot {version} is installed.": "DS Bot {version}이(가) 설치되었습니다.",
+  "Engineering Harness {version} is available": "Engineering Harness {version} 업데이트 가능",
+  "Updating Engineering Harness…": "Engineering Harness 업데이트 중…",
+  "Engineering Harness {version} is installed. Restart DSH to use it.": "Engineering Harness {version}이(가) 설치되었습니다. 적용하려면 DSH를 재시작하세요.",
+  "Engineering Harness {version} is installed.": "Engineering Harness {version}이(가) 설치되었습니다.",
   "DS Bot update": "DS Bot 업데이트",
-  "DS Bot {version}": "DS Bot {version}",
+  "Engineering Harness {version}": "Engineering Harness {version}",
   "Update installed": "업데이트 설치됨",
-  "Restart DSH to start using DS Bot {version}.": "DS Bot {version} 사용을 시작하려면 DSH를 재시작하세요.",
+  "Restart DSH to start using Engineering Harness {version}.": "Engineering Harness {version} 사용을 시작하려면 DSH를 재시작하세요.",
   "You have {version}.": "현재 버전: {version}",
   "The update did not finish: {reason}": "업데이트를 완료하지 못했습니다: {reason}",
   "What's new": "새로운 기능",
@@ -3401,7 +3401,7 @@ var KO = {
   "DSH update": "DSH 업데이트",
   "DSH {version}": "DSH {version}",
   "Restart DSH to start using DSH {version}.": "DSH {version} 사용을 시작하려면 DSH를 재시작하세요.",
-  "Update DS Bot {version} first.": "먼저 DS Bot {version}을(를) 업데이트하세요.",
+  "Update Engineering Harness {version} first.": "먼저 Engineering Harness {version}을(를) 업데이트하세요.",
   "Open updates": "업데이트 열기",
   // Command palette
   Messages: "메시지",
@@ -3910,11 +3910,11 @@ var KO = {
   "Compared with the {count} days before": "이전 {count}일 대비",
   "{share}% of all usage from {span}": "{span} 전체 사용량의 {share}%",
   // About
-  "About DS Bot": "DS Bot 정보",
+  "About Engineering Harness": "Engineering Harness 정보",
   "Version {version}": "버전 {version}",
-  "Star DS Bot on GitHub": "GitHub에서 DS Bot에 Star 누르기",
+  "Star Engineering Harness on GitHub": "GitHub에서 Engineering Harness에 Star 누르기",
   "{count} stars": "Star {count}개",
-  "If DS Bot helps you, a star on GitHub helps more people find it.": "DS Bot이 도움이 되었다면 더 많은 사람이 찾을 수 있도록 GitHub에서 Star를 눌러 주세요.",
+  "If Engineering Harness helps you, a star on GitHub helps more people find it.": "Engineering Harness이 도움이 되었다면 더 많은 사람이 찾을 수 있도록 GitHub에서 Star를 눌러 주세요.",
   Updates: "업데이트",
   "Check for updates": "업데이트 확인",
   "Checking…": "확인 중…",
@@ -5896,14 +5896,14 @@ var ES = {
   "{n} h": "{n} h",
   "{n} d": "{n} d",
   // Plugin updates
-  "DS Bot {version} is available": "DS Bot {version} está disponible",
-  "Updating DS Bot…": "Actualizando DS Bot…",
-  "DS Bot {version} is installed. Restart DSH to use it.": "DS Bot {version} está instalado. Reinicia DSH para usarlo.",
-  "DS Bot {version} is installed.": "DS Bot {version} está instalado.",
+  "Engineering Harness {version} is available": "Engineering Harness {version} está disponible",
+  "Updating Engineering Harness…": "Actualizando Engineering Harness…",
+  "Engineering Harness {version} is installed. Restart DSH to use it.": "Engineering Harness {version} está instalado. Reinicia DSH para usarlo.",
+  "Engineering Harness {version} is installed.": "Engineering Harness {version} está instalado.",
   "DS Bot update": "Actualización de DS Bot",
-  "DS Bot {version}": "DS Bot {version}",
+  "Engineering Harness {version}": "Engineering Harness {version}",
   "Update installed": "Actualización instalada",
-  "Restart DSH to start using DS Bot {version}.": "Reinicia DSH para empezar a usar DS Bot {version}.",
+  "Restart DSH to start using Engineering Harness {version}.": "Reinicia DSH para empezar a usar Engineering Harness {version}.",
   "You have {version}.": "Tienes la versión {version}.",
   "The update did not finish: {reason}": "La actualización no terminó: {reason}",
   "What's new": "Novedades",
@@ -5913,7 +5913,7 @@ var ES = {
   "DSH update": "Actualización de DSH",
   "DSH {version}": "DSH {version}",
   "Restart DSH to start using DSH {version}.": "Reinicia DSH para empezar a usar DSH {version}.",
-  "Update DS Bot {version} first.": "Actualiza primero DS Bot {version}.",
+  "Update Engineering Harness {version} first.": "Actualiza primero Engineering Harness {version}.",
   "Open updates": "Abrir actualizaciones",
   // Command palette
   Messages: "Mensajes",
@@ -6422,11 +6422,11 @@ var ES = {
   "Compared with the {count} days before": "En comparación con los {count} días anteriores",
   "{share}% of all usage from {span}": "{share}% de todo el uso de {span}",
   // About
-  "About DS Bot": "Acerca de DS Bot",
+  "About Engineering Harness": "Acerca de Engineering Harness",
   "Version {version}": "Versión {version}",
-  "Star DS Bot on GitHub": "Dar una estrella a DS Bot en GitHub",
+  "Star Engineering Harness on GitHub": "Dar una estrella a Engineering Harness en GitHub",
   "{count} stars": "{count} estrellas",
-  "If DS Bot helps you, a star on GitHub helps more people find it.": "Si DS Bot te resulta útil, una estrella en GitHub ayuda a que más personas lo descubran.",
+  "If Engineering Harness helps you, a star on GitHub helps more people find it.": "Si Engineering Harness te resulta útil, una estrella en GitHub ayuda a que más personas lo descubran.",
   Updates: "Actualizaciones",
   "Check for updates": "Buscar actualizaciones",
   "Checking…": "Comprobando…",
@@ -8383,14 +8383,14 @@ var FR = {
   "{n} min": "{n} min",
   "{n} h": "{n} h",
   "{n} d": "{n} j",
-  "DS Bot {version} is available": "DS Bot {version} est disponible",
-  "Updating DS Bot…": "Mise à jour de DS Bot…",
-  "DS Bot {version} is installed. Restart DSH to use it.": "DS Bot {version} est installé. Redémarrez DSH pour l’utiliser.",
-  "DS Bot {version} is installed.": "DS Bot {version} est installé.",
+  "Engineering Harness {version} is available": "Engineering Harness {version} est disponible",
+  "Updating Engineering Harness…": "Mise à jour de Engineering Harness…",
+  "Engineering Harness {version} is installed. Restart DSH to use it.": "Engineering Harness {version} est installé. Redémarrez DSH pour l’utiliser.",
+  "Engineering Harness {version} is installed.": "Engineering Harness {version} est installé.",
   "DS Bot update": "Mise à jour de DS Bot",
-  "DS Bot {version}": "DS Bot {version}",
+  "Engineering Harness {version}": "Engineering Harness {version}",
   "Update installed": "Mise à jour installée",
-  "Restart DSH to start using DS Bot {version}.": "Redémarrez DSH pour commencer à utiliser DS Bot {version}.",
+  "Restart DSH to start using Engineering Harness {version}.": "Redémarrez DSH pour commencer à utiliser Engineering Harness {version}.",
   "You have {version}.": "Version actuelle : {version}.",
   "The update did not finish: {reason}": "La mise à jour n’a pas abouti : {reason}",
   "What's new": "Nouveautés",
@@ -8400,7 +8400,7 @@ var FR = {
   "DSH update": "Mise à jour de DSH",
   "DSH {version}": "DSH {version}",
   "Restart DSH to start using DSH {version}.": "Redémarrez DSH pour commencer à utiliser DSH {version}.",
-  "Update DS Bot {version} first.": "Mettez d’abord à jour DS Bot {version}.",
+  "Update Engineering Harness {version} first.": "Mettez d’abord à jour Engineering Harness {version}.",
   "Open updates": "Ouvrir les mises à jour",
   "Messages": "Messages",
   "Commands": "Commandes",
@@ -8896,11 +8896,11 @@ var FR = {
   "Compared with the day before": "Par rapport à la veille",
   "Compared with the {count} days before": "Par rapport aux {count} jours précédents",
   "{share}% of all usage from {span}": "{share} % de l’utilisation totale sur {span}",
-  "About DS Bot": "À propos de DS Bot",
+  "About Engineering Harness": "À propos de Engineering Harness",
   "Version {version}": "Version {version}",
-  "Star DS Bot on GitHub": "Mettre une étoile à DS Bot sur GitHub",
+  "Star Engineering Harness on GitHub": "Mettre une étoile à Engineering Harness sur GitHub",
   "{count} stars": "{count} étoiles",
-  "If DS Bot helps you, a star on GitHub helps more people find it.": "Si DS Bot vous est utile, une étoile sur GitHub aide davantage de personnes à le découvrir.",
+  "If Engineering Harness helps you, a star on GitHub helps more people find it.": "Si Engineering Harness vous est utile, une étoile sur GitHub aide davantage de personnes à le découvrir.",
   "Updates": "Mises à jour",
   "Check for updates": "Vérifier les mises à jour",
   "Checking…": "Vérification…",
@@ -10875,14 +10875,14 @@ var DE = {
   "{n} h": "{n} Std.",
   "{n} d": "{n} T.",
   // Plugin updates
-  "DS Bot {version} is available": "DS Bot {version} ist verfügbar",
-  "Updating DS Bot…": "DS Bot wird aktualisiert…",
-  "DS Bot {version} is installed. Restart DSH to use it.": "DS Bot {version} wurde installiert. Starte DSH neu, um es zu nutzen.",
-  "DS Bot {version} is installed.": "DS Bot {version} ist installiert.",
+  "Engineering Harness {version} is available": "Engineering Harness {version} ist verfügbar",
+  "Updating Engineering Harness…": "Engineering Harness wird aktualisiert…",
+  "Engineering Harness {version} is installed. Restart DSH to use it.": "Engineering Harness {version} wurde installiert. Starte DSH neu, um es zu nutzen.",
+  "Engineering Harness {version} is installed.": "Engineering Harness {version} ist installiert.",
   "DS Bot update": "DS Bot-Update",
-  "DS Bot {version}": "DS Bot {version}",
+  "Engineering Harness {version}": "Engineering Harness {version}",
   "Update installed": "Update installiert",
-  "Restart DSH to start using DS Bot {version}.": "Starte DSH neu, um DS Bot {version} zu verwenden.",
+  "Restart DSH to start using Engineering Harness {version}.": "Starte DSH neu, um Engineering Harness {version} zu verwenden.",
   "You have {version}.": "Installierte Version: {version}.",
   "The update did not finish: {reason}": "Das Update wurde nicht abgeschlossen: {reason}",
   "What's new": "Neuerungen",
@@ -10892,7 +10892,7 @@ var DE = {
   "DSH update": "DSH-Update",
   "DSH {version}": "DSH {version}",
   "Restart DSH to start using DSH {version}.": "Starte DSH neu, um DSH {version} zu verwenden.",
-  "Update DS Bot {version} first.": "Aktualisiere zuerst DS Bot {version}.",
+  "Update Engineering Harness {version} first.": "Aktualisiere zuerst Engineering Harness {version}.",
   "Open updates": "Updates öffnen",
   // Command palette
   Messages: "Nachrichten",
@@ -11401,11 +11401,11 @@ var DE = {
   "Compared with the {count} days before": "Im Vergleich zu den {count} Tagen davor",
   "{share}% of all usage from {span}": "{share}% der Gesamtnutzung vom {span}",
   // About
-  "About DS Bot": "Über DS Bot",
+  "About Engineering Harness": "Über Engineering Harness",
   "Version {version}": "Version {version}",
-  "Star DS Bot on GitHub": "DS Bot auf GitHub mit einem Stern markieren",
+  "Star Engineering Harness on GitHub": "Engineering Harness auf GitHub mit einem Stern markieren",
   "{count} stars": "{count} Sterne",
-  "If DS Bot helps you, a star on GitHub helps more people find it.": "Wenn dir DS Bot weiterhilft, hilft ein Stern auf GitHub dabei, dass noch mehr Menschen es entdecken.",
+  "If Engineering Harness helps you, a star on GitHub helps more people find it.": "Wenn dir Engineering Harness weiterhilft, hilft ein Stern auf GitHub dabei, dass noch mehr Menschen es entdecken.",
   Updates: "Updates",
   "Check for updates": "Nach Updates suchen",
   "Checking…": "Wird geprüft…",
@@ -13381,14 +13381,14 @@ var ZH = {
   "{n} h": "{n} 小时",
   "{n} d": "{n} 天",
   // Plugin updates
-  "DS Bot {version} is available": "DS Bot {version} 可以更新",
-  "Updating DS Bot…": "正在更新 DS Bot…",
-  "DS Bot {version} is installed. Restart DSH to use it.": "DS Bot {version} 已安装，重启 DSH 后生效",
-  "DS Bot {version} is installed.": "DS Bot {version} 已安装。",
+  "Engineering Harness {version} is available": "Engineering Harness {version} 可以更新",
+  "Updating Engineering Harness…": "正在更新 Engineering Harness…",
+  "Engineering Harness {version} is installed. Restart DSH to use it.": "Engineering Harness {version} 已安装，重启 DSH 后生效",
+  "Engineering Harness {version} is installed.": "Engineering Harness {version} 已安装。",
   "DS Bot update": "DS Bot 更新",
-  "DS Bot {version}": "DS Bot {version}",
+  "Engineering Harness {version}": "Engineering Harness {version}",
   "Update installed": "更新已安装",
-  "Restart DSH to start using DS Bot {version}.": "重启 DSH 后开始使用 DS Bot {version}。",
+  "Restart DSH to start using Engineering Harness {version}.": "重启 DSH 后开始使用 Engineering Harness {version}。",
   "You have {version}.": "当前版本 {version}。",
   "The update did not finish: {reason}": "更新没有完成：{reason}",
   "What's new": "更新说明",
@@ -13398,7 +13398,7 @@ var ZH = {
   "DSH update": "DSH 更新",
   "DSH {version}": "DSH {version}",
   "Restart DSH to start using DSH {version}.": "重启 DSH 后开始使用 DSH {version}。",
-  "Update DS Bot {version} first.": "先更新 DS Bot {version}。",
+  "Update Engineering Harness {version} first.": "先更新 Engineering Harness {version}。",
   "Open updates": "打开更新",
   // Command palette
   Messages: "消息",
@@ -13909,11 +13909,11 @@ var ZH = {
   "Compared with the {count} days before": "与再往前 {count} 天相比",
   "{share}% of all usage from {span}": "占 {span} 全部用量的 {share}%",
   // About
-  "About DS Bot": "关于 DS Bot",
+  "About Engineering Harness": "关于 Engineering Harness",
   "Version {version}": "版本 {version}",
-  "Star DS Bot on GitHub": "在 GitHub 上给 DS Bot 点 Star",
+  "Star Engineering Harness on GitHub": "在 GitHub 上给 Engineering Harness 点 Star",
   "{count} stars": "{count} 个 Star",
-  "If DS Bot helps you, a star on GitHub helps more people find it.": "如果 DS Bot 对你有用，欢迎在 GitHub 上点个 Star，让更多人看到它。",
+  "If Engineering Harness helps you, a star on GitHub helps more people find it.": "如果 Engineering Harness 对你有用，欢迎在 GitHub 上点个 Star，让更多人看到它。",
   Updates: "更新",
   "Check for updates": "检查更新",
   "Checking…": "正在检查…",
@@ -14912,13 +14912,15 @@ function createSource(initial) {
     }
   };
 }
-var EMPTY_ROSTER = { revision: -1, mainBotId: null, mainBotIds: [], bots: [], rooms: [], agents: [], sections: [], exchangeTurns: {}, questions: {}, btwCards: {}, sideChats: {}, learning: {}, secrets: [], capabilities: [], capabilityStatuses: {}, phone: null, secretRequests: {}, models: [], defaultModel: null, modelsKey: null, prefs: {}, byId: {}, roomsById: {}, agentsById: {}, agentOf: {}, ready: false };
+var EMPTY_ROSTER = { revision: -1, mainBotId: null, mainBotIds: [], bots: [], rooms: [], agents: [], sections: [], exchangeTurns: {}, questions: {}, btwCards: {}, sideChats: {}, learning: {}, secrets: [], capabilities: [], capabilityStatuses: {}, phone: null, secretRequests: {}, models: [], defaultModel: null, modelsKey: null, prefs: {}, byId: {}, roomsById: {}, agentsById: {}, agentOf: {}, taskOf: {}, ready: false };
 var isMainOf = (roster, id) => id !== void 0 && (roster.mainBotIds ?? []).includes(id);
 function indexRoster(value) {
   const byId = {};
+  const taskOf = {};
   for (const bot of value.bots) {
     const open = (bot.openParts ?? []).flatMap((part) => [part.sessionId, ...part.parts ?? []]);
     for (const id of [...bot.parts ?? [], ...open, bot.sessionId ?? bot.id, bot.id]) byId[id] = bot;
+    for (const task of bot.tasks ?? []) taskOf[task.sessionId] = task;
   }
   const roomsById = {};
   for (const room2 of value.rooms) {
@@ -14930,7 +14932,7 @@ function indexRoster(value) {
     agentsById[agent.id] = agent;
     for (const sessionId of agent.sessions ?? []) agentOf[sessionId] = agent.id;
   }
-  return { ...value, agents: value.agents ?? [], sections: value.sections ?? [], byId, roomsById, agentsById, agentOf, ready: true };
+  return { ...value, agents: value.agents ?? [], sections: value.sections ?? [], byId, roomsById, agentsById, agentOf, taskOf, ready: true };
 }
 function isAgentSession(roster, cache, sessionId) {
   if (sessionId === void 0 || sessionId === null || sessionId === "") return false;
@@ -15230,10 +15232,6 @@ function teamActions({ call: call2, after, partFor, roster, ui: ui2, live, cards
     engineeringMergeTicket: (payload) => after(call2("engineering-ticket-merge", payload)),
     engineeringMergeBatch: (payload) => after(call2("engineering-spec-merge", payload)),
     engineeringDiff: (payload) => call2("engineering-diff", payload),
-    engineeringTaskPage: (payload) => call2("engineering-task-page", payload),
-    engineeringTaskStop: (payload) => after(call2("engineering-task-stop", payload)),
-    openTaskSession: (task) => ui2.set((state) => ({ ...state, taskView: task, leftDrawer: false })),
-    closeTaskSession: () => ui2.set((state) => ({ ...state, taskView: null })),
     schedules: () => call2("schedules"),
     scheduleCreate: (task) => call2("schedule-create", task),
     scheduleDelete: (sessionId, id) => call2("schedule-delete", { sessionId, id }),
@@ -17558,6 +17556,9 @@ div:has(> nav [class*="_marks"]){display:none!important}
    surface the text sits on. */
 [class*="_userRow"] [class*="_bubble"],.bt-uhost [class*="_bubble"],[data-chat-flow-kind=question-reply] [class*="_bubble"],[data-chat-flow-kind=command-input] [class*="_bubble"]{background:var(--bt-user)!important;background-image:linear-gradient(var(--bt-user),var(--bt-user))!important;color:var(--bt-user-ink)!important;border-radius:18px!important;padding:7px 12px!important;font-size:var(--dsh-content-font-size,14px)!important;line-height:calc(var(--dsh-content-font-size,14px) + 8px)!important}
 [class*="_userRow"] [class*="_bubble"] [class*="_markdown"],[class*="_userRow"] [class*="_bubble"] a,.bt-uhost [class*="_bubble"] a{color:inherit}
+/* Code blocks keep the page's readable code colors inside the inverted user bubble. */
+:is(.bt-uhost,.bt-ububble,[class*="_userRow"]) :is([data-code-block-banner],[data-code-block-content],pre){background:var(--bt-card)!important;color:var(--bt-ink)!important}
+:is(.bt-uhost,.bt-ububble,[class*="_userRow"]) pre code{color:inherit!important}
 /* Sent messages get the hover toolbar below; steering and unsent bubbles keep none. */
 [class*="_userRow"] [class*="_actions"]{display:none!important}
 /* A steering message the Bot has not read yet shows a small unread label under
@@ -30861,10 +30862,10 @@ function UpdateButton({ useUpdate, actions }) {
     setDshError("");
     void actions.installDshUpdate().catch((failure) => setDshError(hostText(failure?.message ?? String(failure))));
   };
-  const label = phase === "installing" ? t("Updating DS Bot…") : dshPhase === "installing" ? t("Updating DSH…") : phase === "installed" ? t("DS Bot {version} is installed. Restart DSH to use it.", { version: update.installed ?? update.latest }) : phase === "updated" ? t("DS Bot {version} is installed.", { version: update.installed ?? update.latest }) : dshPhase === "installed" ? t("Restart DSH to start using DSH {version}.", { version: dsh.installed ?? dsh.verified }) : update?.available ? t("DS Bot {version} is available", { version: update.latest }) : t("DSH {version} is available", { version: dsh?.verified });
+  const label = phase === "installing" ? t("Updating Engineering Harness…") : dshPhase === "installing" ? t("Updating DSH…") : phase === "installed" ? t("Engineering Harness {version} is installed. Restart DSH to use it.", { version: update.installed ?? update.latest }) : phase === "updated" ? t("Engineering Harness {version} is installed.", { version: update.installed ?? update.latest }) : dshPhase === "installed" ? t("Restart DSH to start using DSH {version}.", { version: dsh.installed ?? dsh.verified }) : update?.available ? t("Engineering Harness {version} is available", { version: update.latest }) : t("DSH {version} is available", { version: dsh?.verified });
   const message = error || (phase === "failed" ? update.error : "");
   const dshMessage = dshError || (dshPhase === "failed" ? dsh?.error : "");
-  const dshText = dshPhase === "installed" ? t("Restart DSH to start using DSH {version}.", { version: dsh.installed ?? dsh.verified }) : dsh?.available === false && dsh?.blockedBy ? t("Update DS Bot {version} first.", { version: dsh.blockedBy }) : t("You have {version}.", { version: dsh?.current });
+  const dshText = dshPhase === "installed" ? t("Restart DSH to start using DSH {version}.", { version: dsh.installed ?? dsh.verified }) : dsh?.available === false && dsh?.blockedBy ? t("Update Engineering Harness {version} first.", { version: dsh.blockedBy }) : t("You have {version}.", { version: dsh?.current });
   return (0, import_react36.createElement)(
     import_react36.Fragment,
     null,
@@ -30885,8 +30886,8 @@ function UpdateButton({ useUpdate, actions }) {
       update?.available || phase !== "idle" ? (0, import_react36.createElement)(
         import_react36.Fragment,
         null,
-        (0, import_react36.createElement)("div", { className: "bt-update-title" }, phase === "installed" || phase === "updated" ? t("Update installed") : t("DS Bot {version}", { version: update.latest })),
-        (0, import_react36.createElement)("div", { className: "bt-update-text" }, phase === "installed" ? t("Restart DSH to start using DS Bot {version}.", { version: update.installed ?? update.latest }) : phase === "updated" ? t("DS Bot {version} is installed.", { version: update.installed ?? update.latest }) : t("You have {version}.", { version: update.current })),
+        (0, import_react36.createElement)("div", { className: "bt-update-title" }, phase === "installed" || phase === "updated" ? t("Update installed") : t("Engineering Harness {version}", { version: update.latest })),
+        (0, import_react36.createElement)("div", { className: "bt-update-text" }, phase === "installed" ? t("Restart DSH to start using Engineering Harness {version}.", { version: update.installed ?? update.latest }) : phase === "updated" ? t("Engineering Harness {version} is installed.", { version: update.installed ?? update.latest }) : t("You have {version}.", { version: update.current })),
         message ? (0, import_react36.createElement)("div", { className: "bt-update-error", role: "alert" }, t("The update did not finish: {reason}", { reason: message })) : null,
         (0, import_react36.createElement)(
           "div",
@@ -35940,16 +35941,13 @@ var import_react47 = require("react");
 var CHEER_MS = 1800;
 var starCount = (count) => new Intl.NumberFormat(dateLocale(), { notation: "compact", maximumFractionDigits: 1 }).format(count);
 function botHint(update) {
-  if (update.phase === "installing") return t("Updating DS Bot…");
-  if (update.phase === "installed") return t("Restart DSH to start using DS Bot {version}.", { version: update.installed ?? update.latest });
-  if (update.phase === "updated") return t("DS Bot {version} is installed.", { version: update.installed ?? update.latest });
+  if (update.phase === "installing") return t("Updating Engineering Harness…");
+  if (update.phase === "installed") return t("Restart DSH to start using Engineering Harness {version}.", { version: update.installed ?? update.latest });
+  if (update.phase === "updated") return t("Engineering Harness {version} is installed.", { version: update.installed ?? update.latest });
   if (update.phase === "failed") return t("The update did not finish: {reason}", { reason: hostText(update.error ?? "") });
-  if (update.available) return t("DS Bot {version} is available", { version: update.latest });
-  if (update.source === "app") return t("Updates come with the DS Bot app.");
+  if (update.available || update.downloadAvailable) return t("Engineering Harness {version} is available", { version: update.latest });
   if (update.enabled === false) return t("Update checks are off.");
-  if (update.source === "path") return t("Installed from a local folder; update it there.");
   if (!update.checkedAt) return null;
-  if (!update.latest && update.source !== "registry") return t("Updates are not offered for this install.");
   const checked = t("Checked {time}", { time: whenText(update.checkedAt) });
   return `${update.latest ? t("Up to date") : t("Could not check for updates.")} · ${checked}`;
 }
@@ -35977,7 +35975,7 @@ function dshHint(dsh, shown) {
   if (dsh.phase === "installing") return t("Updating DSH…");
   if (dsh.phase === "installed") return t("Restart DSH to start using DSH {version}.", { version: dsh.installed ?? dsh.verified });
   if (dsh.phase === "failed") return t("The update did not finish: {reason}", { reason: hostText(dsh.error ?? "") });
-  if (dsh.available === false && dsh.blockedBy) return t("Update DS Bot {version} first.", { version: dsh.blockedBy });
+  if (dsh.available === false && dsh.blockedBy) return t("Update Engineering Harness {version} first.", { version: dsh.blockedBy });
   if (shown) return t("DSH {version} is available", { version: dsh.verified });
   return t("Version {version}", { version: dsh.current });
 }
@@ -36020,7 +36018,7 @@ function AboutPage({ useUpdate, actions, run: run2, Section: Section2, Row: Row4
   const dshShown = dshNew && dsh.available;
   const ownRow = update.source === "app" ? ownAppRow(update.ownApp) : null;
   const ownControl = ownRow?.button === "restart" ? (0, import_react47.createElement)("button", { type: "button", className: "bt-fb-primary", onClick: () => run2(actions.installOwnApp()) }, t("Restart to update")) : ownRow?.button === "check" ? (0, import_react47.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => run2(actions.checkOwnApp()) }, t("Check for updates")) : ownRow?.button === "open" ? (0, import_react47.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => run2(actions.openOwnApp()) }, t("Download")) : null;
-  const botControl = ownRow !== null ? ownControl : phase === "installed" || phase === "updated" || update.source === "app" ? null : update.available || phase === "installing" ? (0, import_react47.createElement)(
+  const botControl = ownRow !== null ? ownControl : phase === "installed" || phase === "updated" ? null : update.available || phase === "installing" ? (0, import_react47.createElement)(
     "button",
     { type: "button", className: "bt-fb-primary", disabled: phase === "installing", onClick: () => run2(actions.installUpdate()) },
     phase === "installing" ? t("Updating…") : phase === "failed" ? t("Try again") : t("Update")
@@ -36039,7 +36037,7 @@ function AboutPage({ useUpdate, actions, run: run2, Section: Section2, Row: Row4
       (0, import_react47.createElement)(
         "div",
         { className: "bt-about-copy" },
-        (0, import_react47.createElement)("span", { className: "bt-about-name" }, "DS Bot"),
+        (0, import_react47.createElement)("span", { className: "bt-about-name" }, "Engineering Harness"),
         update.current ? (0, import_react47.createElement)("span", { className: "bt-about-version" }, t("Version {version}", { version: update.current })) : null
       ),
       repo ? (0, import_react47.createElement)(
@@ -36049,18 +36047,18 @@ function AboutPage({ useUpdate, actions, run: run2, Section: Section2, Row: Row4
           href: repo,
           target: "_blank",
           rel: "noopener noreferrer",
-          title: t("Star DS Bot on GitHub"),
-          "aria-label": stars === null ? t("Star DS Bot on GitHub") : `${t("Star DS Bot on GitHub")} · ${t("{count} stars", { count: stars })}`
+          title: t("Star Engineering Harness on GitHub"),
+          "aria-label": stars === null ? t("Star Engineering Harness on GitHub") : `${t("Star Engineering Harness on GitHub")} · ${t("{count} stars", { count: stars })}`
         },
         (0, import_react47.createElement)("span", { className: "bt-star-main" }, (0, import_react47.createElement)("span", { className: "bt-star-icon" }, (0, import_react47.createElement)(StarLineIcon)), "Star"),
         stars === null ? null : (0, import_react47.createElement)("span", { className: "bt-star-count" }, starCount(stars))
       ) : null
     ),
-    repo ? (0, import_react47.createElement)("p", { key: "ask", className: "bt-about-ask" }, t("If DS Bot helps you, a star on GitHub helps more people find it.")) : null,
+    repo ? (0, import_react47.createElement)("p", { key: "ask", className: "bt-about-ask" }, t("If Engineering Harness helps you, a star on GitHub helps more people find it.")) : null,
     (0, import_react47.createElement)(
       Section2,
       { key: "updates", title: t("Updates") },
-      (0, import_react47.createElement)(Row4, { label: "DS Bot", hint: ownRow?.hint ?? botHint(update) }, botControl, update.available && update.notesUrl ? (0, import_react47.createElement)("a", linkProps(update.notesUrl), t("What's new")) : null),
+      (0, import_react47.createElement)(Row4, { label: "Engineering Harness", hint: ownRow?.hint ?? botHint(update) }, botControl, update.downloadAvailable && update.notesUrl ? (0, import_react47.createElement)("a", linkProps(update.notesUrl), t("Download")) : update.available && update.notesUrl ? (0, import_react47.createElement)("a", linkProps(update.notesUrl), t("What's new")) : null),
       dsh?.current ? (0, import_react47.createElement)(Row4, { label: "DeepSeek Harness", hint: dshHint(dsh, dshShown) }, dshControl) : null
     ),
     (0, import_react47.createElement)(
@@ -36972,117 +36970,6 @@ function taskTitle(task) {
   if (TASK_ROLE_LABEL[task.role]) parts.push(t(TASK_ROLE_LABEL[task.role]));
   return parts.length > 0 ? parts.join(" · ") : t("Engineering task");
 }
-function TaskSessionFeed({ task, roster, actions }) {
-  const [view, setView] = (0, import_react51.useState)({ items: [], cursor: null, loading: true, failed: false, pages: 0 });
-  const request = (0, import_react51.useRef)(0);
-  const sessionId = task.sessionId;
-  const load = (cursor) => {
-    const token = ++request.current;
-    setView((current2) => ({ ...current2, loading: true, failed: false }));
-    Promise.resolve(actions.engineeringTaskPage({ owner: task.owner, sessionId, cursor })).then((page) => {
-      if (token !== request.current) return;
-      const incoming = Array.isArray(page?.items) ? page.items : [];
-      setView((current2) => ({
-        items: cursor === void 0 ? incoming : [...incoming, ...current2.items],
-        cursor: page?.cursor ?? null,
-        loading: false,
-        failed: false,
-        pages: current2.pages + 1
-      }));
-    }).catch(() => {
-      if (token === request.current) setView((current2) => ({ ...current2, loading: false, failed: true }));
-    });
-  };
-  (0, import_react51.useEffect)(() => {
-    setView({ items: [], cursor: null, loading: true, failed: false, pages: 0 });
-    load(void 0);
-    return () => {
-      request.current++;
-    };
-  }, [sessionId, task.status]);
-  const viewRoster = {
-    ...roster,
-    byId: { ...roster?.byId, [sessionId]: roster?.byId?.[task.botId] ?? { id: task.botId, name: task.botName ?? "Bot", color: "gray" } }
-  };
-  const status = task.status ?? "running";
-  return (0, import_react51.createElement)(
-    "div",
-    { className: "bt-task-feed", "data-session": sessionId },
-    (0, import_react51.createElement)(
-      "div",
-      { className: "bt-eng-meta" },
-      (0, import_react51.createElement)("span", { className: "bt-tag", role: "status" }, t(status === "running" ? "Running" : status === "completed" ? "Done" : status === "cancelled" ? "Cancelled" : "Failed")),
-      task.model ? (0, import_react51.createElement)("span", { className: "bt-eng-mono" }, task.model) : null,
-      (0, import_react51.createElement)("span", { className: "bt-eng-mono" }, sessionId)
-    ),
-    (0, import_react51.createElement)(
-      "div",
-      { className: "bt-eng-actions" },
-      (0, import_react51.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", disabled: view.loading, onClick: () => load(void 0) }, t("Refresh")),
-      view.cursor ? (0, import_react51.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", disabled: view.loading, onClick: () => load(view.cursor) }, t("Load earlier")) : null
-    ),
-    view.failed ? (0, import_react51.createElement)("div", { className: "bt-eng-err", role: "alert" }, t("Couldn’t load this session.")) : view.loading && view.pages === 0 ? (0, import_react51.createElement)("div", { className: "bt-note" }, t("Loading…")) : view.items.length === 0 ? (0, import_react51.createElement)("div", { className: "bt-note" }, t("This session has no recorded messages yet.")) : (0, import_react51.createElement)("div", { className: "bt-task-log" }, (0, import_react51.createElement)(ChatRows, { items: view.items, sessionId, roster: viewRoster, actions }))
-  );
-}
-function TaskSessionView({ task, roster, actions, paneLeft }) {
-  const dialog = (0, import_react51.useRef)(null);
-  const title = (0, import_react51.useId)();
-  const [stopping, setStopping] = (0, import_react51.useState)(false);
-  const [stopError, setStopError] = (0, import_react51.useState)("");
-  const bot = roster.byId?.[task.botId];
-  const live = bot?.tasks?.find((entry) => entry.sessionId === task.sessionId);
-  const current2 = { ...task, status: live?.status ?? task.status, model: live?.model ?? task.model };
-  const canStop = current2.status === "running" && !roster.readOnly;
-  const stop = async () => {
-    setStopping(true);
-    setStopError("");
-    try {
-      const accepted = await actions.engineeringTaskStop({ owner: task.owner, sessionId: task.sessionId });
-      if (!accepted) setStopping(false);
-    } catch (error) {
-      setStopping(false);
-      setStopError(hostText(error?.message ?? String(error)));
-    }
-  };
-  (0, import_react51.useLayoutEffect)(() => {
-    const node = dialog.current;
-    node.showModal();
-    return () => node.close();
-  }, []);
-  return (0, import_react51.createElement)(
-    "dialog",
-    {
-      ref: dialog,
-      className: "bt-task-view",
-      style: { left: paneLeft },
-      "aria-labelledby": title,
-      onCancel: (event) => {
-        event.preventDefault();
-        actions.closeTaskSession();
-      }
-    },
-    (0, import_react51.createElement)(
-      "header",
-      { className: "bt-task-header" },
-      (0, import_react51.createElement)("button", { type: "button", className: "bt-soft", onClick: actions.closeTaskSession }, t("Back to chat")),
-      (0, import_react51.createElement)("h1", { id: title }, `${bot?.name ?? task.botName ?? t("Bot")} · ${taskTitle(task)}`),
-      canStop ? (0, import_react51.createElement)("button", { type: "button", className: "bt-soft", disabled: stopping, onClick: stop }, t("Stop")) : null
-    ),
-    stopError ? (0, import_react51.createElement)("div", { className: "bt-eng-err bt-task-error", role: "alert" }, stopError) : null,
-    (0, import_react51.createElement)(TaskSessionFeed, { task: current2, roster, actions })
-  );
-}
-var TASK_FEED_CSS = `
-.bt-task-view{position:fixed;inset:var(--dsh-frame-chrome-top,0px) 0 0 0;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;border:0;background:var(--bt-main);color:var(--bt-ink);font-family:var(--bt-font)}
-.bt-task-view[open]{display:flex;flex-direction:column}
-.bt-task-view::backdrop{background:transparent}
-.bt-task-header{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 20px;border-bottom:1px solid var(--bt-line)}
-.bt-task-header h1{flex:1;min-width:120px;margin:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
-.bt-task-view button:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px}
-.bt-task-error{padding:8px 20px 0}
-.bt-task-feed{display:flex;flex:1;min-height:0;flex-direction:column;gap:8px;padding:12px 20px}
-.bt-task-log{display:flex;flex:1;min-height:0;flex-direction:column;gap:6px;overflow:auto;overscroll-behavior:contain}
-`;
 function BotTaskList({ bot, actions }) {
   const tasks = (bot?.tasks ?? []).slice(0, 8);
   if (tasks.length === 0) return null;
@@ -37426,7 +37313,7 @@ var ENGINEERING_CSS = `
 var import_react53 = require("react");
 var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
 var capitalize2 = (word) => word[0].toUpperCase() + word.slice(1);
-var SETTINGS_PAGES = [["general", "General"], ["models", "Models"], ["local-agents", "Local agents"], ["bots", "Bots"], ["bot-models", "Bot models"], ["groups", "Group chats"], ["connectors", "Connectors"], ["im", "IM"], ["phone", "Phone"], ["capabilities", "Capabilities"], ["browser", "Browser"], ["computer", "Computer use"], ["schedules", "Scheduled tasks"], ["engineering", "Engineering"], ["usage", "Usage"], ["secrets", "Secrets"], ["feedback", "Feedback"], ["about", "About DS Bot"]];
+var SETTINGS_PAGES = [["general", "General"], ["models", "Models"], ["local-agents", "Local agents"], ["bots", "Bots"], ["bot-models", "Bot models"], ["groups", "Group chats"], ["connectors", "Connectors"], ["im", "IM"], ["phone", "Phone"], ["capabilities", "Capabilities"], ["browser", "Browser"], ["computer", "Computer use"], ["schedules", "Scheduled tasks"], ["engineering", "Engineering"], ["usage", "Usage"], ["secrets", "Secrets"], ["feedback", "Feedback"], ["about", "About Engineering Harness"]];
 var LAST_PAGES = /* @__PURE__ */ new Set(["feedback", "about"]);
 var MERGED_SECTIONS = /* @__PURE__ */ new Set(["general", "models"]);
 var LOOK_ITEMS = ["appearance", "font-size"];
@@ -44045,7 +43932,6 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
     (0, import_react73.createElement)(NotificationWatcher, { key: "ds-bot:notifications", useSessions, useSessionStatus, useRoster, useWork, actions }),
     opening ? (0, import_react_dom12.createPortal)((0, import_react73.createElement)(OpeningCover, { model: opening, column: layout.column }), document.body) : null,
     pane ? (0, import_react_dom12.createPortal)((0, import_react73.createElement)(BotPanel, { pane, leaving: shown === null, room: layout.room, overlay: layout.panel === "overlay", roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds }), document.body) : null,
-    ui2.taskView ? (0, import_react_dom12.createPortal)((0, import_react73.createElement)(TaskSessionView, { key: ui2.taskView.sessionId, task: ui2.taskView, paneLeft: layout.column, roster, actions }), document.body) : null,
     ui2.newChat ? (0, import_react_dom12.createPortal)((0, import_react73.createElement)(NewChat, { key: `${ui2.newChat}:${ui2.newChatSection ?? ""}`, mode: ui2.newChat, sectionId: ui2.newChatSection ?? null, paneLeft: layout.column, roster, actions }), document.body) : null,
     ui2.palette ? (0, import_react_dom12.createPortal)((0, import_react73.createElement)(CommandPalette, { key: ui2.palette.token, start: ui2.palette.query, token: ui2.palette.token, roster, actions, useSessions }), document.body) : null,
     ui2.groupSearch && roster.roomsById[ui2.groupSearch.roomId] ? (0, import_react_dom12.createPortal)((0, import_react73.createElement)(GroupSearch, { key: ui2.groupSearch.token, room: roster.roomsById[ui2.groupSearch.roomId], roster, token: ui2.groupSearch.token, actions }), document.body) : null,
@@ -46212,6 +46098,8 @@ function apply(ctx) {
   const pendingAgentSession = /* @__PURE__ */ new Map();
   const agentNewInFlight = /* @__PURE__ */ new Map();
   const isAgentSessionId = (id) => isAgentSession(roster.getSnapshot(), agentSessionCache, id) || pendingAdopt.has(id);
+  const isTaskSession = (id) => id != null && Object.hasOwn(roster.getSnapshot().taskOf, id);
+  let openingTask;
   const agentOfSession = (id) => roster.getSnapshot().agentOf[id] ?? pendingAdopt.get(id);
   const workspaces = ctx.get("workspaces");
   const workspaceOf = (sessionId) => {
@@ -46655,7 +46543,7 @@ function apply(ctx) {
     const snapshot = roster.getSnapshot();
     if (!snapshot.ready || !snapshot.mainBotId) return;
     const main = mainView();
-    if (main !== void 0 && snapshot.byId[main] === void 0 && snapshot.roomsById[main] === void 0) {
+    if (main !== void 0 && snapshot.byId[main] === void 0 && snapshot.roomsById[main] === void 0 && !isTaskSession(main)) {
       actions.openSession(snapshot.mainBotId);
     }
   };
@@ -46700,8 +46588,9 @@ function apply(ctx) {
     // or the click appears to do nothing.
     isAgentSession: (id) => isAgentSessionId(id),
     openSession: (id) => {
+      openingTask = void 0;
       if (isAgentSessionId(id)) return actions.openAgentSession(id);
-      ui2.set((state) => state.newChat || state.exchange || state.menu || state.palette || state.groupSearch || state.taskView ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, taskView: null } : state);
+      ui2.set((state) => state.newChat || state.exchange || state.menu || state.palette || state.groupSearch ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null } : state);
       setPlain(false);
       const target = partFor(id);
       show2(target);
@@ -46709,9 +46598,19 @@ function apply(ctx) {
     // The conversation replacements withdraw for a plain Session; set the surface
     // before the navigation so the Bot skin never flashes.
     openAgentSession: (sessionId) => {
-      ui2.set((state) => ({ ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, details: null, view: "details", renaming: false, tab: null, taskView: null }));
+      openingTask = void 0;
+      ui2.set((state) => ({ ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, details: null, view: "details", renaming: false, tab: null, leftDrawer: false }));
       setPlain(true);
       show2(sessionId);
+    },
+    openTaskSession: async (task) => {
+      const intent = openingTask = Symbol(task.sessionId);
+      try {
+        const sessionId = await after(call("engineering-task-open", { owner: task.owner, sessionId: task.sessionId }));
+        if (openingTask === intent) actions.openAgentSession(sessionId);
+      } catch (error) {
+        if (openingTask === intent) actions.reportError(error, "engineering-task-open");
+      }
     },
     addAgent: async () => {
       const agent = await after(call("add-agent"));
@@ -47248,8 +47147,7 @@ function apply(ctx) {
     [HANDOFF_CSS, "handoff"],
     [SIDE_CSS, "side"],
     [BROWSER_CSS, "browser"],
-    [ENGINEERING_CSS, "engineering"],
-    [TASK_FEED_CSS, "task-feed"]
+    [ENGINEERING_CSS, "engineering"]
   ];
   let shellSheets = 0;
   actions.holdSettingsLook = () => {
@@ -47384,7 +47282,7 @@ function apply(ctx) {
     const sync = () => {
       const list = ctx.sessions.list.getSnapshot();
       const main = Object.values(list.byId ?? {}).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)?.id;
-      const plain = isAgentSessionId(main);
+      const plain = isAgentSessionId(main) || isTaskSession(main);
       setPlain(plain);
       if (plain) dropPanels();
       if (main === previous) return;
@@ -47397,7 +47295,7 @@ function apply(ctx) {
       const agentId = before !== void 0 ? agentOfSession(before) : void 0;
       if (agentId === void 0) return;
       const snapshot = roster.getSnapshot();
-      if (snapshot.byId[main] !== void 0 || snapshot.roomsById[main] !== void 0 || agentOfSession(main) !== void 0) return;
+      if (snapshot.byId[main] !== void 0 || snapshot.roomsById[main] !== void 0 || plain) return;
       const row = list.byId[main];
       if (row?.origin === "subagent") return;
       const parent = row?.parentId ?? row?.parentSessionId;

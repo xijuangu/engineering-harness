@@ -34,7 +34,6 @@ import { Overlays } from './overlays.js'
 import { createBotBrowsers, serveBrowserReads } from './bot-browsers.js'
 import { BROWSER_CSS } from './browser-pane.js'
 import { ENGINEERING_CSS } from './engineering-panel.js'
-import { TASK_FEED_CSS } from './task-feed.js'
 import { SECRET_CSS, SecretDock } from './secret-card.js'
 import { ConnectorDock, MailDock, CONNECTOR_CSS } from './connectors.js'
 import { CONNECTORS_PAGE_CSS } from './connectors-page.js'
@@ -117,6 +116,8 @@ export function apply(ctx) {
   const pendingAgentSession = new Map()
   const agentNewInFlight = new Map()
   const isAgentSessionId = id => isAgentSession(roster.getSnapshot(), agentSessionCache, id) || pendingAdopt.has(id)
+  const isTaskSession = id => id != null && Object.hasOwn(roster.getSnapshot().taskOf, id)
+  let openingTask
   const agentOfSession = id => roster.getSnapshot().agentOf[id] ?? pendingAdopt.get(id)
   // The workspace a Session lives in, for follow-up creates and switch detection.
   const workspaces = ctx.get('workspaces')
@@ -571,7 +572,7 @@ export function apply(ctx) {
     const snapshot = roster.getSnapshot()
     if (!snapshot.ready || !snapshot.mainBotId) return
     const main = mainView()
-    if (main !== undefined && snapshot.byId[main] === undefined && snapshot.roomsById[main] === undefined) {
+    if (main !== undefined && snapshot.byId[main] === undefined && snapshot.roomsById[main] === undefined && !isTaskSession(main)) {
       actions.openSession(snapshot.mainBotId)
     }
   }
@@ -607,9 +608,10 @@ export function apply(ctx) {
     // or the click appears to do nothing.
     isAgentSession: id => isAgentSessionId(id),
     openSession: (id) => {
+      openingTask = undefined
       // A DSH Agent Session id lands on the plain surface, not the Bot skin.
       if (isAgentSessionId(id)) return actions.openAgentSession(id)
-      ui.set(state => (state.newChat || state.exchange || state.menu || state.palette || state.groupSearch || state.taskView ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, taskView: null } : state))
+      ui.set(state => (state.newChat || state.exchange || state.menu || state.palette || state.groupSearch ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null } : state))
       setPlain(false)
       const target = partFor(id)
       show(target)
@@ -617,9 +619,19 @@ export function apply(ctx) {
     // The conversation replacements withdraw for a plain Session; set the surface
     // before the navigation so the Bot skin never flashes.
     openAgentSession: (sessionId) => {
-      ui.set(state => ({ ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, details: null, view: 'details', renaming: false, tab: null, taskView: null }))
+      openingTask = undefined
+      ui.set(state => ({ ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, details: null, view: 'details', renaming: false, tab: null, leftDrawer: false }))
       setPlain(true)
       show(sessionId)
+    },
+    openTaskSession: async (task) => {
+      const intent = openingTask = Symbol(task.sessionId)
+      try {
+        const sessionId = await after(call('engineering-task-open', { owner: task.owner, sessionId: task.sessionId }))
+        if (openingTask === intent) actions.openAgentSession(sessionId)
+      } catch (error) {
+        if (openingTask === intent) actions.reportError(error, 'engineering-task-open')
+      }
     },
     addAgent: async () => {
       const agent = await after(call('add-agent'))
@@ -1196,7 +1208,6 @@ export function apply(ctx) {
     [SIDE_CSS, 'side'],
     [BROWSER_CSS, 'browser'],
     [ENGINEERING_CSS, 'engineering'],
-    [TASK_FEED_CSS, 'task-feed'],
   ]
   // Settings outside Bot mode (Agent mode) brings DS Bot's own rules and colors while it
   // shows; the shell overrides and DSH's tokens stay as Agent mode has them.
@@ -1331,7 +1342,7 @@ export function apply(ctx) {
     const sync = () => {
       const list = ctx.sessions.list.getSnapshot()
       const main = Object.values(list.byId ?? {}).find(session => (session?.retainedBy?.mainView ?? 0) > 0)?.id
-      const plain = isAgentSessionId(main)
+      const plain = isAgentSessionId(main) || isTaskSession(main)
       setPlain(plain)
       if (plain) dropPanels()
       if (main === previous) return
@@ -1346,7 +1357,7 @@ export function apply(ctx) {
       const agentId = before !== undefined ? agentOfSession(before) : undefined
       if (agentId === undefined) return
       const snapshot = roster.getSnapshot()
-      if (snapshot.byId[main] !== undefined || snapshot.roomsById[main] !== undefined || agentOfSession(main) !== undefined) return
+      if (snapshot.byId[main] !== undefined || snapshot.roomsById[main] !== undefined || plain) return
       // Only a Session this jump created joins the Agent: a blank one from the
       // workspace picker, or a fork of a Session the same Agent owns. An existing
       // Session the user opened from the sidebar keeps its team tools and stays out.

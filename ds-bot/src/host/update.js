@@ -4,6 +4,7 @@
 // runs from the next DSH start. A linked or local checkout is never offered one.
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { PROJECT_REPOSITORY, PROJECT_URL } from '../shared/project-links.js'
 
 const PKG = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
 export const OFFICIAL_REGISTRY = 'https://registry.npmjs.org/'
@@ -99,14 +100,7 @@ export async function installSpecOf(ctx) {
 export const repoSlug = () =>
   /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(String(PKG.repository?.url ?? PKG.repository ?? ''))?.[1] ?? null
 
-const repoUrl = () => {
-  const repo = repoSlug()
-  return repo ? `https://github.com/${repo}` : null
-}
-const releasesUrl = () => {
-  const repo = repoUrl()
-  return repo ? `${repo}/releases` : (PKG.homepage ?? null)
-}
+const RELEASES_URL = `${PROJECT_URL}/releases`
 
 export const STARS_TTL_MS = 60 * 60_000
 
@@ -116,7 +110,7 @@ export function install(rt) {
   const manager = () => ctx.get?.('pluginManager')
 
   const status = {
-    name: PKG.name, current: PKG.version, latest: null, source: 'unknown', notesUrl: releasesUrl(),
+    name: PKG.name, current: PKG.version, latest: null, source: 'unknown', notesUrl: RELEASES_URL,
     checkedAt: 0, phase: 'idle', installed: null, error: null,
   }
   // Where the newest version was found, and the spec that installs it.
@@ -149,9 +143,10 @@ export function install(rt) {
 
   const view = () => ({
     name: status.name, current: status.current, latest: status.latest, source: status.source, notesUrl: status.notesUrl,
-    repoUrl: repoUrl(), enabled,
+    repoUrl: PROJECT_URL, enabled,
     checkedAt: status.checkedAt, phase: status.phase, installed: status.installed, error: status.error,
     available: status.phase !== 'installed' && status.phase !== 'updated' && target !== null && status.latest !== null && newer(status.latest, status.current),
+    downloadAvailable: target === null && status.latest !== null && newer(status.latest, status.current),
   })
 
   // Asked only while the About page is open, so a closed page never calls GitHub.
@@ -159,8 +154,7 @@ export function install(rt) {
   let stars = { count: null, at: 0 }
   let starring = null
   async function repoStars() {
-    const repo = repoSlug()
-    if (repo === null) return null
+    const repo = PROJECT_REPOSITORY
     if (Date.now() - stars.at < STARS_TTL_MS) return stars.count
     starring ??= fetchJson(`https://api.github.com/repos/${repo}`, { 'user-agent': `${PKG.name}/${PKG.version}` })
       .then((info) => { if (Number.isInteger(info?.stargazers_count)) stars = { count: info.stargazers_count, at: Date.now() } })
@@ -193,7 +187,19 @@ export function install(rt) {
     return { version, spec: `github:${owner}/${repo}#${fragment}` }
   }
 
-  async function runCheck() {
+  async function newestPreview() {
+    const releases = await fetchJson(`https://api.github.com/repos/${PROJECT_REPOSITORY}/releases?per_page=20`,
+      { 'user-agent': `${PKG.name}/${PKG.version}` })
+    let newest = null
+    for (const release of releases) {
+      const version = cleanVersion(release.tag_name)
+      if (release.draft || !version || (newest && !newer(version, newest.version))) continue
+      newest = { version, notesUrl: `${RELEASES_URL}/tag/${encodeURIComponent(release.tag_name)}` }
+    }
+    return newest
+  }
+
+  async function runCheck(fresh) {
     // The desktop app updates as a whole, with this package inside it.
     const source = process.env.DS_BOT_APP === '1' ? { kind: 'app' } : sourceOf(await installSpecOf(ctx))
     status.source = source.kind
@@ -201,10 +207,12 @@ export function install(rt) {
     try {
       if (source.kind === 'registry') found = await newestFromRegistry()
       else if (source.kind === 'git') found = await newestFromGitHub(source)
+      if (fresh && found === null) found = await newestPreview()
     } catch (error) {
       rt.warn('ds-bot: update check failed: %s', error?.message ?? error)
     }
     status.checkedAt = Date.now()
+    status.notesUrl = found?.notesUrl ?? RELEASES_URL
     // Nothing found now (a linked checkout, a moved tag, an unreachable registry)
     // retires the version a check before it found; offering it would install over
     // a source that never updates.
@@ -214,7 +222,7 @@ export function install(rt) {
       return
     }
     status.latest = found.version
-    target = newer(found.version, status.current) ? found : null
+    target = found.spec && newer(found.version, status.current) ? found : null
     // The note that reported the last update is a one-time message; a newer
     // release found later in the same run still offers itself.
     if (target !== null && status.phase === 'updated') status.phase = 'idle'
@@ -223,9 +231,9 @@ export function install(rt) {
   /** Ask where the package came from for its newest version; a fresh check ignores the last answer. */
   async function check({ fresh = false } = {}) {
     if (!enabled) return view()
-    if (checking) return checking
+    if (checking) { await checking; return view() }
     if (!fresh && Date.now() - status.checkedAt < CHECK_TTL_MS) return view()
-    checking = runCheck().finally(() => { checking = null })
+    checking = runCheck(fresh).finally(() => { checking = null })
     await checking
     return view()
   }
