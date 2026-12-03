@@ -510,14 +510,16 @@ test('large changes and base standards stay readable without injecting the whole
   assert.match(diff.diff, /Last changed line\./)
 })
 
-test('a delivered Ticket takes a post-review branch tip through adopt, re-verification, fresh dual axes, and merge', async t => {
+test('a delivered Ticket takes a post-review tip through a failed adoption, resumed verification, fresh dual axes, and merge', async t => {
+  let verificationAvailable = false
   const testHarness = await harness(t, async ({ title, cwd }) => {
     if (title === 'drift-ticket Implementer') {
       await writeFile(join(cwd, 'drift.mjs'), 'export const drift = 1\n')
       return { text: 'Finished.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
     }
     if (title === 'drift-ticket Verifier') {
-      return { text: 'Verified.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
+      return { text: 'Verification finished.', commandResults: [{ command: 'node --test',
+        output: verificationAvailable ? 'ok\n[exit code: 0]' : 'Git setup failed\n[exit code: 128]' }] }
     }
     if (title.endsWith('Reviewer')) return { text: pass }
     throw new Error(`Unexpected Session ${title}`)
@@ -574,26 +576,42 @@ test('a delivered Ticket takes a post-review branch tip through adopt, re-verifi
   assert.equal(receipt.adopt.branch, first.branch)
   assert.equal(receipt.adopt.branchTip, final)
 
-  const second = await testHarness.settle('drift-ticket', 2)
-  assert.equal(second.status, 'delivered', second.error)
-  assert.equal(second.candidate, final)
-  assert.equal(second.checks.commands, 1)
-  assert.equal(second.checks.failedCommands, 0)
-  assert.match(second.verification, /\$ node --test \[status: ok\]/)
-  assert.deepEqual(Object.keys(second.reviews).sort(), ['spec', 'standards'])
-  assert.equal(second.reviews.standards.verdict, 'pass')
-  for (const role of ['standards', 'spec']) assert.notEqual(second.sessions[role], first.sessions[role])
-  assert.notEqual(second.sessions.verifier, first.sessions.implementer)
+  const failed = await testHarness.settle('drift-ticket', 2)
+  assert.equal(failed.candidate, final)
+  assert.equal(failed.checks.failedCommands, 1)
+  assert.deepEqual(failed.reviews, {})
+  await assert.rejects(testHarness.call({ action: 'resume', id: 'drift-ticket', attempt: 2 }), /explicit confirmation/)
+  verificationAvailable = true
+  const continuing = JSON.parse(await testHarness.call({ action: 'resume', id: 'drift-ticket', attempt: 2, confirm: true }))
+  assert.equal(continuing.attempt, 3)
+  assert.equal(continuing.continuation.sourceAttempt, 2)
+  assert.equal(continuing.adopt.commit, final)
+  assert.equal(continuing.adopt.branch, first.branch)
+
+  const resumed = await testHarness.settle('drift-ticket', 3)
+  assert.equal(resumed.status, 'delivered', resumed.error)
+  assert.equal(resumed.candidate, final)
+  assert.equal(resumed.verificationCommit, final)
+  assert.notEqual(resumed.sessions.verifier, failed.sessions.verifier)
+  assert.equal(resumed.checks.commands, 1)
+  assert.equal(resumed.checks.failedCommands, 0)
+  assert.match(resumed.verification, /\$ node --test \[status: ok\]/)
+  for (const role of ['standards', 'spec']) {
+    assert.equal(resumed.reviews[role].verdict, 'pass')
+    assert.notEqual(resumed.sessions[role], first.sessions[role])
+  }
 
   const settled = JSON.parse(await testHarness.call({ action: 'status', id: 'drift-ticket' }))
   assert.equal(settled.candidate, final)
   assert.equal(settled.delivery.state, 'ready')
   assert.equal(settled.delivery.final, final)
-  assert.equal(settled.history.length, 2)
+  assert.equal(settled.history.length, 3)
   assert.equal(settled.history[0].candidate, first.candidate)
   assert.equal(settled.history[0].reviews.standards.verdict, 'pass')
   assert.equal(settled.history[0].sessions.standards, first.sessions.standards)
   assert.equal(settled.history[1].candidate, final)
+  assert.match(settled.history[1].error, /did not pass the project verification/)
+  assert.equal((await testHarness.state('drift-ticket')).attempts[1].checks.failedCommands, 1)
 
   const merged = JSON.parse(await testHarness.call({ action: 'merge', id: 'drift-ticket', confirm: true }))
   assert.equal(merged.merge.merged, final)
@@ -602,7 +620,10 @@ test('a delivered Ticket takes a post-review branch tip through adopt, re-verifi
   assert.equal(git(testHarness.repo, 'show', '-s', '--format=%P', merged.merge.mergeCommit), `${testHarness.base} ${final}`)
   const replay = JSON.parse(await testHarness.call({ action: 'merge', id: 'drift-ticket', confirm: true }))
   assert.equal(replay.merge.mergeCommit, merged.merge.mergeCommit)
-  assert.equal((await testHarness.state('drift-ticket')).attempts.length, 2)
+  const resumeReplay = JSON.parse(await testHarness.call({ action: 'resume', id: 'drift-ticket', attempt: 2, confirm: true }))
+  assert.equal(resumeReplay.attempt, 3)
+  await assert.rejects(testHarness.call({ action: 'resume', id: 'drift-ticket', attempt: 3, confirm: true }), /delivered candidate/)
+  assert.equal((await testHarness.state('drift-ticket')).attempts.length, 3)
 })
 
 test('both review axes still check the pinned candidate after the daily checkout moves', async t => {

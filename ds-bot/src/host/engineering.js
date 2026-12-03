@@ -24,9 +24,10 @@ const MAIN_GUIDANCE = [
   'Use verificationCommit in a Ticket or batch integration receipt to identify the fixed checkout used for the checks. When it is absent, describe the recorded checks in their Session and attempt. Use the actual command outcomes to judge what the evidence supports.',
   'For an approved Spec with multiple dependent Tickets, use engineering_spec when a batch is helpful. The Merger Bot hands back combined checks on the integrated SHA. Choose whether the batch needs independent final review and report the review outcomes when requested.',
   'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. A new attempt runs on the Bots as they are configured now. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
-  'Before merging, check the final candidate SHA, the recorded verification, the review outcomes when requested, and the target branch. Get the user’s confirmation for that candidate. If the branch moved, explain which evidence applies to the earlier SHA and what the final SHA still needs.',
-  'When a fixed candidate has evidence gaps, explain the actual test outcomes or review findings and their effect. If the user explicitly accepts those gaps for that SHA, pass the full SHA as acceptEvidenceFor along with confirm: true. A conditional approval only applies when its stated conditions are met.',
+  'Before merging, check the final candidate SHA, the recorded verification, the review outcomes when requested, and the target branch. Get the user’s confirmation for that candidate. If the branch moved, explain which evidence belongs to the earlier SHA and get approval to adopt the current tip before merging.',
+  'When the branch tip still matches the candidate SHA in the Ticket receipt, explain any evidence gaps and their effect. If the user explicitly accepts those gaps for that SHA, pass it as acceptEvidenceFor along with confirm: true. A conditional approval only applies when its stated conditions are met.',
   'When an attempt failed or the Host stopped it, keep its worktree: report what was retained and, only after the user confirms continuing that attempt, use engineering_ticket resume with the current attempt number and confirm: true. When the user finished the work by hand and identifies its commit, use engineering_ticket adopt with the full local commit SHA, its source branch or worktree, and confirm: true. The Verifier Bot then runs the project verification in an isolated worktree and the usual independent review follows on the resulting candidate.',
+  'When an adopted candidate could not finish verification, resume its current attempt after confirmation to rerun verification and the requested review on the same SHA.',
   'When you report a Ticket or batch, its receipt lists the Skill loads recorded so far with the source Session and result. No entry for a role means no Skill load was recorded; a failed result means the call did not return the Skill body. Test and review evidence, not a load record, shows whether the work followed the Skill.',
 ].join('\n')
 
@@ -1038,10 +1039,22 @@ export function install(rt) {
       if (!previous) throw new Error('No engineering attempt to resume.')
       if (args.attempt !== previous.number) throw new Error(`Attempt ${previous.number} is current. Resume was not started.`)
       if (previous.status === 'running') throw new Error(`Attempt ${previous.number} is still running. Resume was not started.`)
-      if (previous.status === 'delivered') throw new Error('The Ticket already has a delivered candidate.')
       if (previous.status === 'rework') throw new Error(`Attempt ${previous.number} ended with review findings. Use rework to start from the base.`)
-      if (!previous.worktree) throw new Error(`Attempt ${previous.number} has no retained worktree to continue.`)
+      if (current.merge?.mergeCommit) throw new Error('The Ticket already has a delivered candidate.')
       const sourceBase = previous.base ?? current.base
+      const continuation = {
+        sourceAttempt: previous.number, sourceRunId: previous.runId ?? null,
+        sourceStatus: previous.status, sourceError: previous.error,
+      }
+      if (previous.adopt !== undefined && (previous.status !== 'delivered' || previous.error !== undefined)) {
+        await begin(current, routeOf(exec), exec.signal, {
+          base: sourceBase, stage: 'verification', checkout: `adopt-${randomUUID()}`,
+          adopt: previous.adopt, continuation,
+        })
+        return report(current)
+      }
+      if (previous.status === 'delivered') throw new Error('The Ticket already has a delivered candidate.')
+      if (!previous.worktree) throw new Error(`Attempt ${previous.number} has no retained worktree to continue.`)
       const retained = await openRetainedCheckout(current.project, sourceBase,
         { path: previous.worktree, branch: previous.branch }, exec.signal)
       const changed = await retained.changes()
@@ -1055,10 +1068,7 @@ export function install(rt) {
         branch: retained.branch,
         checkout: retained.name,
         continuation: {
-          sourceAttempt: previous.number,
-          sourceRunId: previous.runId ?? null,
-          sourceStatus: previous.status,
-          sourceError: previous.error,
+          ...continuation,
           worktree: retained.path,
           branch: retained.branch,
           retainedFileCount: changed.length,
@@ -1152,7 +1162,7 @@ export function install(rt) {
   }), { when: async ({ agent }) => { await rt.load(); return ownerOf(agent) !== undefined } })
 
   ctx.tools.register(defineTool({
-    name: 'engineering_ticket', description: 'Read the active project overview, start an approved Ticket, check one Ticket, resume a failed or interrupted attempt in its retained worktree, adopt a manually finished local commit, rework a specific attempt, merge a delivered Ticket, or save a delivery retrospective.',
+    name: 'engineering_ticket', description: 'Read the active project overview, start an approved Ticket, check one Ticket, resume work in its retained worktree or rerun incomplete checks on an adopted SHA, adopt a manually finished local commit, rework a specific attempt, merge a delivered Ticket, or save a delivery retrospective.',
     parameters: {
       action: { type: 'string', enum: ['overview', 'start', 'status', 'resume', 'adopt', 'rework', 'retro', 'merge'], required: true },
       id: { type: 'string', description: 'Stable lowercase Ticket slug, required for actions other than overview' },
@@ -1164,7 +1174,7 @@ export function install(rt) {
       sourceWorktree: textParam('Registered worktree path that proves where the manual completion came from'),
       text: textParam('Evidence-based retrospective Markdown for retro'),
       confirm: { type: 'boolean', description: 'Explicit user confirmation for merge, resume, or adopt' },
-      acceptEvidenceFor: textParam('Exact candidate SHA for merge when the user explicitly accepts its recorded evidence gaps'),
+      acceptEvidenceFor: textParam('Exact unchanged candidate SHA from the current Ticket receipt when the user explicitly accepts its recorded evidence gaps'),
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },
     }, output,
     async execute(args, exec) {
