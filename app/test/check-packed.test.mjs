@@ -1,10 +1,35 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { createContext, runInContext, runInNewContext } from 'node:vm'
 
 const source = readFileSync(new URL('../scripts/check-packed.mjs', import.meta.url), 'utf8')
 const chatSource = source.slice(source.indexOf('async function chat(cdp)'), source.indexOf('async function checkComputerHelper('))
+
+test('the packed check looks for Office under the shipped plugin package', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'eh-packed-office-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const mac = process.platform === 'darwin'
+  const executable = join(root, ...(mac ? ['Contents', 'MacOS', 'app'] : ['app']))
+  const resources = join(root, ...(mac ? ['Contents', 'Resources'] : ['resources']))
+  const unpacked = process.platform === 'linux' ? 'app' : 'app.asar.unpacked'
+  const { name } = JSON.parse(readFileSync(new URL('../../ds-bot/package.json', import.meta.url), 'utf8'))
+  const office = join(resources, unpacked, 'node_modules', name, 'office.js')
+  mkdirSync(dirname(office), { recursive: true })
+  mkdirSync(dirname(executable), { recursive: true })
+  writeFileSync(executable, '')
+  writeFileSync(office, '')
+
+  const checker = fileURLToPath(new URL('../scripts/check-packed.mjs', import.meta.url))
+  const result = spawnSync(process.execPath, [checker, executable], { encoding: 'utf8' })
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /primary-runtime[/\\]runtime\.json/)
+  assert.doesNotMatch(result.stderr, /office\.js/)
+})
 
 // delivery says what the page does with the Enter press:
 //   sent      the press sends the message
