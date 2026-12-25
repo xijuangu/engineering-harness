@@ -476,6 +476,9 @@ test('supports valid issue numbers', () => {
     return state.activity?.[main] === 'waiting' && Object.keys(state.partsRunning ?? {}).length === 0
   })
   assert.equal((await attempts(interruptionEvidence)).length, 1)
+  // Chief may have handed off while reading the earlier receipts. Compare
+  // the two sides of this restart and keep the earlier part accountable too.
+  const beforeHardStop = (await chat()).sessionId
   signalProcess(web.child, 'SIGKILL')
   await eventually('hard stop of the test Host', () => exited(web.child))
   assert.equal((await attempts(interruptionEvidence))[0].status, 'running')
@@ -483,7 +486,12 @@ test('supports valid issue numbers', () => {
   web = await boot()
   api = await connect(web.url)
   await api('state')
-  assert.equal((await chat()).sessionId, previousSession)
+  const afterHardStop = (await chat()).sessionId
+  assert.equal(afterHardStop, beforeHardStop)
+  const restartedTeam = await loadJson(join(home, 'bot/state.json'))
+  assert.deepEqual(restartedTeam.mainBotIds, [main])
+  const earlierParts = restartedTeam.bots[main].segments?.map(part => part.sessionId) ?? []
+  assert.ok([afterHardStop, ...earlierParts].includes(previousSession), 'Chief kept the pre-handoff conversation')
   await send(batchCommands.overview)
   await reply(/工单 issue-code-interrupted 已中断，下一步确认返工。/)
   assert.equal((await attempts(interruptionEvidence))[0].status, 'interrupted')
@@ -802,6 +810,7 @@ test('supports valid issue numbers', () => {
     const result = { upstream: '5e9b7da8882da3b68d8a0624342708c2150a9156', dsh: '0.2.2-rc.1', mattRevision, node: process.version,
       fork: git(plugin, 'rev-parse', 'HEAD'), workingTreeChanges: Boolean(git(plugin, 'status', '--porcelain')),
       base, ticket: example.id, mainStableAfterRestart: true, isolatedTaskSessions: sessions.length,
+      chiefContinuity: { main, previousSession, beforeHardStop, afterHardStop, earlierParts },
       attempts: [first, second].map(({ number, candidate, branch, checks, reviews, status }) => ({ number, candidate, branch, checks, reviews, status })) }
     await writeFile(join(output, 'verification.json'), `${JSON.stringify(result, null, 2)}\n`)
     await copyFile(join(noStandardsDir, 'attempt-1', 'verification.md'), join(output, 'failed-skill-verification.md'))

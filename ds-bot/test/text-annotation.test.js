@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { dirname } from 'node:path'
@@ -85,7 +86,12 @@ function bench({ team = true, sessionId = 'bot' } = {}) {
 }
 const key = patch => ({ key: 'Enter', prevented: 0, stopped: 0, preventDefault() { this.prevented += 1 }, stopPropagation() { this.stopped += 1 }, ...patch })
 
-const settle = () => new Promise(resolve => setTimeout(resolve, 5))
+// The async send schedules the reduced-motion dismiss timer after it resolves.
+// Enter the next turn before queuing our timer so it cannot race the dismissal.
+async function settle() {
+  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setTimeout(resolve, 0))
+}
 
 test('an annotation becomes one Markdown message with a multiline quote', () => {
   assert.equal(quoteMarkdown('First\r\nSecond\rThird'), '> First\n> Second\n> Third')
