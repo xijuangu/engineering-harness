@@ -280,7 +280,7 @@ export function install(rt) {
 
   async function save(ticket) {
     checkWrite()
-    await atomicWrite(join(root, ticket.id, 'state.json'), `${JSON.stringify(ticket, null, 2)}\n`)
+    await atomicWrite(join(root, ticket.id, 'state.json'), `${JSON.stringify(ticket, null, 2)}\n`, checkWrite)
   }
 
   const REVIEW_AXES = ['standards', 'spec']

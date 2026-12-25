@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { replaceFile } from './files.js'
 import { headOf } from './text.js'
 
 export const ticketId = /^[a-z0-9][a-z0-9-]{0,39}$/
@@ -12,11 +13,11 @@ export function requiredText(value, label) {
   return value.trim()
 }
 
-export async function atomicWrite(path, content) {
+export async function atomicWrite(path, content, checkWrite) {
   const temp = `${path}.${randomUUID()}.tmp`
   try {
     await writeFile(temp, content, { flag: 'wx', mode: 0o600 })
-    await rename(temp, path)
+    await replaceFile(temp, path, checkWrite)
   } finally {
     await rm(temp, { force: true })
   }

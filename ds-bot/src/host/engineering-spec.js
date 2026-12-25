@@ -85,7 +85,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
 
   async function save(batch) {
     checkWrite()
-    await atomicWrite(pathOf(batch.id, 'state.json'), `${JSON.stringify(batch, null, 2)}\n`)
+    await atomicWrite(pathOf(batch.id, 'state.json'), `${JSON.stringify(batch, null, 2)}\n`, checkWrite)
   }
 
   async function manifests() {

@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import assert from 'node:assert/strict'
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import fsp from 'node:fs/promises'
@@ -7,6 +8,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { clearTimeout as realClearTimeout, setTimeout as realTimeout } from 'node:timers'
 import { replaceFile } from '../src/host/files.js'
+import { atomicWrite } from '../src/host/engineering-state.js'
 
 const folder = (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'ds-bot-files-'))
@@ -45,6 +47,34 @@ test('gives up at once on an error that waiting does not fix', async (t) => {
   const wait = t.mock.method(globalThis, 'setTimeout')
   await assert.rejects(replaceFile(join(dir, 'missing.tmp'), join(dir, 'state.json')), { code: 'ENOENT' })
   assert.equal(wait.mock.callCount(), 0)
+})
+
+test('an engineering state write survives a Windows reader but stops if the home lock was lost', async t => {
+  const dir = folder(t)
+  const path = join(dir, 'state.json')
+  writeFileSync(path, 'old')
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')
+  const rename = fsp.rename
+  let busy = true
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  fsp.rename = async (...args) => {
+    if (!busy) return rename(...args)
+    busy = false
+    throw Object.assign(new Error('file is busy'), { code: 'EPERM' })
+  }
+  syncBuiltinESMExports()
+  try {
+    await atomicWrite(path, 'saved')
+    assert.equal(readFileSync(path, 'utf8'), 'saved')
+    busy = true
+    await assert.rejects(atomicWrite(path, 'stale', () => { throw new Error('lost the lock') }), /lost the lock/)
+    assert.equal(readFileSync(path, 'utf8'), 'saved')
+    assert.deepEqual(await fsp.readdir(dir), ['state.json'])
+  } finally {
+    fsp.rename = rename
+    syncBuiltinESMExports()
+    Object.defineProperty(process, 'platform', platform)
+  }
 })
 
 test('a Windows file retry finishes while the application clock is frozen', async (t) => {

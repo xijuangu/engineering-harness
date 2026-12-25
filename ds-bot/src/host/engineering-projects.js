@@ -92,7 +92,7 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
   async function saveRegistry(registry) {
     checkWrite()
     await mkdir(root, { recursive: true, mode: 0o700 })
-    await atomicWrite(filePath, `${JSON.stringify(registry, null, 2)}\n`)
+    await atomicWrite(filePath, `${JSON.stringify(registry, null, 2)}\n`, checkWrite)
   }
 
   function combinedMap(registry) {
