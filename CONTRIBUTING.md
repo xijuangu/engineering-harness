@@ -79,22 +79,23 @@ Keep one pull request to one issue. Split a large change into several pull reque
 
 You need:
 
-- Node.js `22.19` or later (or `24` and later).
+- Node.js `24.9` or later and npm.
 - Git.
 - For the test bench only: pnpm `11` and a checkout of DeepSeek Harness at the DSH version that the plugin is tested with.
 
 ```sh
-git clone https://github.com/Fei2411/DS-Bot.git ds-bot-repo
-cd ds-bot-repo/ds-bot
+git clone https://github.com/xijuangu/engineering-harness.git
+cd engineering-harness/ds-bot
 
-# The plugin's own build tool (esbuild only).
+# Plugin dependencies and the shared phone link build.
 npm ci
+npm ci --prefix ../link
 
 # The DSH packages that the unit tests and the linter load, from npm, into dev/harness/.
 npm run harness
 ```
 
-For the test bench, add the DeepSeek Harness checkout next to the plugin folder (this folder is ignored by Git):
+The [engineering Web checks](README.md#development-and-feedback) use the installed DSH packages. Only the additional upstream test bench below needs a DeepSeek Harness checkout beside the plugin folder.
 
 ```sh
 cd ..

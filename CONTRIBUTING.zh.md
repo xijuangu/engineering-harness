@@ -79,22 +79,23 @@
 
 需要：
 
-- Node.js `22.19` 或更高（或 `24` 及以上）。
+- Node.js `24.9` 或更高版本和 npm。
 - Git。
 - 仅测试台需要：pnpm `11`，以及插件测试所用 DSH 版本的 DeepSeek Harness 源码。
 
 ```sh
-git clone https://github.com/Fei2411/DS-Bot.git ds-bot-repo
-cd ds-bot-repo/ds-bot
+git clone https://github.com/xijuangu/engineering-harness.git
+cd engineering-harness/ds-bot
 
-# 插件自己的构建工具（只有 esbuild）。
+# 插件依赖和手机连接模块的构建依赖。
 npm ci
+npm ci --prefix ../link
 
 # 单元测试和 lint 要加载的 DSH 包，从 npm 装进 dev/harness/。
 npm run harness
 ```
 
-测试台需要把 DeepSeek Harness 源码放在插件目录旁边（这个目录被 Git 忽略）：
+[工程 Web 验收](README.zh.md#开发与反馈)直接使用上述步骤装好的 DSH 依赖。只有下方额外的上游测试台需要在插件目录旁边检出 DeepSeek Harness 源码。
 
 ```sh
 cd ..

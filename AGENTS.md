@@ -30,12 +30,15 @@ The Bot team:
 Run in `ds-bot/`. The unit tests and the linter load the `@deepseek-ai/*` packages from `dev/harness/`, which `npm run harness` installs from npm at the DSH version in `dev/harness/package.json`. `DSH_HARNESS` points them at another install or at a DeepSeek Harness checkout instead. The test bench needs a checkout at `../deepseek-harness` (or `DSH_HARNESS`), at the DSH version in the README.
 
 ```sh
-npm ci                                 # build tool only (esbuild)
+npm ci                                 # plugin dependencies
+npm ci --prefix ../link                # link.js build dependencies
 npm run harness                        # once: the DSH packages for the tests and the linter
-npm run build                          # src/client → client.js
+npm run build                          # client.js, office.js and link.js
 npm test                               # unit tests; also fail if client.js is stale
 node scripts/build-client.mjs --check  # client.js matches src/client
 npm run lint                           # oxlint
+node dev/engineering-smoke.mjs --continuity --launcher ../start-web.sh  # standalone Web check
+node dev/engineering-budget-smoke.mjs   # standalone timeout and recovery checks
 CONTEXT_WINDOW=100000 CHECK_RATIO=0.45 dev/bench.sh smoke 3096 8796 reset && node dev/smoke.mjs smoke 3096   # smoke test
 dev/bench.sh smoke 3096 8796 stop
 ```

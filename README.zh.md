@@ -100,11 +100,21 @@ npm run lint --prefix ds-bot
 npm test --prefix ds-bot
 ```
 
-脚本模型的工程验收使用临时 Git 仓库和独立数据目录。
+Web 和下列两项工程验收使用本仓库安装的 DSH 与内置 Matt Skills，无需额外检出。验收使用脚本模型、临时 Git 仓库和独立数据目录。第二项只在测试中设置运行预算，检查超时后能否保留进度。
 
 ```sh
+evidence=$(mktemp -d)
 node ds-bot/dev/engineering-smoke.mjs --continuity --launcher ./start-web.sh \
-  --evidence /tmp/engineering-harness-evidence
+  --evidence "$evidence/web"
+node ds-bot/dev/engineering-budget-smoke.mjs --evidence "$evidence/budget"
+```
+
+需要核对桌面包时，在插件构建后执行下列命令。App 安装时会复制本地插件，修改插件后应重新安装。首次打包会下载运行时。构建结果在 `app/dist-pack/`，检查时会用临时数据打开和关闭应用。详见[桌面开发说明](app/README.md#package)。
+
+```sh
+npm ci --prefix app
+npm run build --prefix app
+npm run check-packed --prefix app
 ```
 
 发布反馈请带上版本、DSH 版本、操作系统和复现步骤。分享前去除凭证、本机路径和聊天内容。 [提交反馈](https://github.com/xijuangu/engineering-harness/issues/new)

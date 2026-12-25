@@ -100,11 +100,21 @@ npm run lint --prefix ds-bot
 npm test --prefix ds-bot
 ```
 
-The engineering smoke flow uses a scripted model, temporary Git repositories, and an isolated DSH home.
+Web and both engineering checks use this checkout's DSH installation and bundled Matt Skills. Each check uses a scripted model, temporary Git repositories, and an isolated DSH home. The second check sets a test-only runtime budget to verify that progress survives a timeout.
 
 ```sh
+evidence=$(mktemp -d)
 node ds-bot/dev/engineering-smoke.mjs --continuity --launcher ./start-web.sh \
-  --evidence /tmp/engineering-harness-evidence
+  --evidence "$evidence/web"
+node ds-bot/dev/engineering-budget-smoke.mjs --evidence "$evidence/budget"
+```
+
+For a desktop package, run the following after building the plugin. App installation copies the local plugin, so reinstall after plugin changes. The first build downloads the runtime. The app goes into `app/dist-pack/` and the check opens and closes it with temporary data. See [desktop packaging](app/README.md#package).
+
+```sh
+npm ci --prefix app
+npm run build --prefix app
+npm run check-packed --prefix app
 ```
 
 Include the plugin version, DSH version, OS, and reproduction steps in a report. Remove credentials, local paths, and chat contents before sharing. [Report an issue](https://github.com/xijuangu/engineering-harness/issues/new)
