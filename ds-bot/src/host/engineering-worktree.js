@@ -246,11 +246,11 @@ async function retainedWorktree(config, base, retained, signal) {
     throw new Error('The retained Ticket worktree is missing.')
   }
   if (path !== retained) throw new Error('The retained Ticket worktree was relocated.')
-  if (!within(path, root) || within(path, base.repo)) {
+  if (within(path, base.repo)) {
     throw new Error('A retained Ticket worktree must stay outside the project checkout.')
   }
   const name = basename(path)
-  if (!CHECKOUT_NAME.test(name) || await checkoutPath(config, base, name) !== path) {
+  if (!within(path, root) || !CHECKOUT_NAME.test(name) || await checkoutPath(config, base, name) !== path) {
     throw new Error('The retained Ticket worktree is outside the configured worktrees root.')
   }
   const registered = (await git(base.repo, ['worktree', 'list', '--porcelain', '-z'], signal)).split('\0')

@@ -115,10 +115,10 @@ test('a retained worktree must keep its marker, branch, and registered path', as
     /marker/)
   await writeFile(markerFile, marker)
 
-  const moved = join(home, 'moved-retained-1')
+  const moved = join(await realpath(home), 'moved-retained-1')
   await execFileSync('git', ['-C', config.repo, 'worktree', 'move', checkout.path, moved])
   await assert.rejects(worktree.openRetainedCheckout(config, base, { path: moved, branch: checkout.branch }),
-    /relocated|outside the configured worktrees root/)
+    /outside the configured worktrees root/)
 })
 
 test('a manual candidate must belong to the project, descend from the base, and name a source', async t => {
