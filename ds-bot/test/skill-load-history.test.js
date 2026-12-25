@@ -109,7 +109,11 @@ test('a Skill load line needs the skill call, not just its text', () => {
 
 test('the indexed history keeps only the Skill calls, across the pages that hold them', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'dsb-skill-index-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let current
+  t.after(async () => {
+    await current?.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
   const home = join(dir, 'home')
   mkdirSync(home)
   const events = [
@@ -119,7 +123,8 @@ test('the indexed history keeps only the Skill calls, across the pages that hold
     toolCall(3, 's1', 'skill', { name: 'tdd' }),
     userMessage(4, 'Keep working.'),
   ]
-  const { rt, dispose } = indexed(events, { home })
+  current = indexed(events, { home })
+  const { rt } = current
   await rt.searchOwnChat('b1', 'Read')
   // A read indexed the call before its result arrived: the result must find the
   // call in an earlier page.
@@ -140,13 +145,13 @@ test('the indexed history keeps only the Skill calls, across the pages that hold
   ])
 
   // The same lines come back after the index is thrown away and rebuilt.
-  await dispose()
+  await current.dispose()
+  current = undefined
   rmSync(join(home, 'chat-index.sqlite'), { force: true })
   rmSync(join(home, 'chat-index.sqlite-wal'), { force: true })
   rmSync(join(home, 'chat-index.sqlite-shm'), { force: true })
-  const rebuilt = indexed(events, { home })
-  t.after(() => rebuilt.dispose())
-  const again = await rebuilt.rt.searchOwnChat('b1', 'tdd')
+  current = indexed(events, { home })
+  const again = await current.rt.searchOwnChat('b1', 'tdd')
   assert.deepEqual(again.lines.map(line => line.replace(/^\[#\d+ · [^\]]+\] /, '')), [
     '[Skill load] tdd · loaded · Session s1',
   ])
@@ -154,7 +159,6 @@ test('the indexed history keeps only the Skill calls, across the pages that hold
 
 test('the latest read keeps its message count when Skill rows are newer', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'dsb-skill-latest-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
   const home = join(dir, 'home')
   mkdirSync(home)
   const events = Array.from({ length: 12 }, (_, index) => userMessage(index, `message number ${index + 1}`))
@@ -162,7 +166,11 @@ test('the latest read keeps its message count when Skill rows are newer', async 
     events.push(toolCall(12 + index * 2, `s${index}`, 'skill', { name: `skill-${index}` }))
     events.push(skillBody(13 + index * 2, `s${index}`, `skill-${index}`))
   }
-  const { rt } = indexed(events, { home })
+  const { rt, dispose } = indexed(events, { home })
+  t.after(async () => {
+    await dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
   const lines = await rt.latestOwnChat('b1')
   assert.equal(lines.length, 12, 'Skill rows do not take the place of recent messages')
   assert.ok(lines[0].endsWith('User: message number 1'))

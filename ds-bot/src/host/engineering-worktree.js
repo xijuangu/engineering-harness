@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { within } from './folders.js'
 
@@ -26,6 +26,20 @@ async function git(cwd, args, signal, maxBuffer = 512 * 1024) {
 
 const gitDiff = (repo, revisions, signal) =>
   git(repo, ['diff', '--no-ext-diff', '--no-textconv', ...revisions], signal, GIT_EVIDENCE_BUFFER)
+
+// Git for Windows prints forward slashes, even for paths supplied by Node.
+// Keep POSIX backslashes literal and compare marker paths without following aliases.
+const nativeGitPath = path => path.replaceAll('/', sep)
+
+async function projectRoot(repo, signal) {
+  const top = await git(repo, ['rev-parse', '--show-toplevel'], signal)
+  return realpath(top.trim())
+}
+
+async function registeredWorktree(repo, path, signal) {
+  const records = await git(repo, ['worktree', 'list', '--porcelain', '-z'], signal)
+  return records.split('\0').some(field => field.startsWith('worktree ') && nativeGitPath(field.slice(9)) === path)
+}
 
 function validate(config) {
   if (![config?.repo, config?.worktrees].every(path => typeof path === 'string' && isAbsolute(path))) {
@@ -94,7 +108,7 @@ export async function projectBase(config, signal, pinned) {
   validate(config)
   if (pinned !== undefined && !SHA.test(pinned)) throw new Error('An engineering base must be a full commit SHA.')
   const repo = await realpath(config.repo)
-  if ((await git(repo, ['rev-parse', '--show-toplevel'], signal)).trim() !== repo) throw new Error('Engineering repo must be the Git project root.')
+  if (await projectRoot(repo, signal) !== repo) throw new Error('Engineering repo must be the Git project root.')
   const commit = (await git(repo, ['rev-parse', `${pinned ?? 'HEAD'}^{commit}`], signal)).trim()
   if (pinned !== undefined && pinned !== commit) throw new Error('The engineering base must name a commit.')
   const { standards, standardsFiles } = await discoverStandards(repo, commit, signal)
@@ -253,8 +267,7 @@ async function retainedWorktree(config, base, retained, signal) {
   if (!within(path, root) || !CHECKOUT_NAME.test(name) || await checkoutPath(config, base, name) !== path) {
     throw new Error('The retained Ticket worktree is outside the configured worktrees root.')
   }
-  const registered = (await git(base.repo, ['worktree', 'list', '--porcelain', '-z'], signal)).split('\0')
-  if (!registered.includes(`worktree ${path}`)) throw new Error('The retained Ticket worktree is not registered with the project.')
+  if (!await registeredWorktree(base.repo, path, signal)) throw new Error('The retained Ticket worktree is not registered with the project.')
   const marker = await regularMarker(path, 'The retained Ticket worktree marker is missing or changed.')
   const expectedMarker = await readFile(marker, 'utf8')
   const pointer = /^gitdir: (.+)\n?$/.exec(expectedMarker)
@@ -266,7 +279,7 @@ async function retainedWorktree(config, base, retained, signal) {
     throw new Error('The retained Ticket worktree marker points outside this project.')
   }
   const backPointer = await readFile(join(gitDir, 'gitdir'), 'utf8').catch(() => '')
-  if (backPointer.trim() !== marker.trim()) throw new Error('The retained Ticket worktree marker does not match its Git record.')
+  if (nativeGitPath(backPointer.trim()) !== marker) throw new Error('The retained Ticket worktree marker does not match its Git record.')
   let currentBranch
   try {
     currentBranch = (await git(path, ['symbolic-ref', '--quiet', '--short', 'HEAD'], signal)).trim()
@@ -295,7 +308,7 @@ export async function manualCandidate(repoPath, baseCommit, commit, source = {},
   requireCommit(baseCommit)
   requireCommit(commit)
   const repo = await realpath(repoPath)
-  if ((await git(repo, ['rev-parse', '--show-toplevel'], signal)).trim() !== repo) {
+  if (await projectRoot(repo, signal) !== repo) {
     throw new Error('A manual completion must belong to the Git project root.')
   }
   const verified = await git(repo, ['rev-parse', '--verify', `${commit}^{commit}`], signal).catch(() => '')
@@ -323,8 +336,7 @@ export async function manualCandidate(repoPath, baseCommit, commit, source = {},
   if (source.worktree !== undefined) {
     if (typeof source.worktree !== 'string' || !isAbsolute(source.worktree)) throw new Error('The source worktree path must be absolute.')
     worktree = await realpath(source.worktree).catch(() => { throw new Error('The source worktree is missing.') })
-    const registered = (await git(repo, ['worktree', 'list', '--porcelain', '-z'], signal)).split('\0')
-    if (!registered.includes(`worktree ${worktree}`)) throw new Error('The source worktree is not registered with this project.')
+    if (!await registeredWorktree(repo, worktree, signal)) throw new Error('The source worktree is not registered with this project.')
     if ((await git(worktree, ['rev-parse', 'HEAD'], signal)).trim() !== commit) {
       throw new Error('The source worktree is not at the manual completion commit.')
     }
@@ -490,7 +502,7 @@ export async function removeTicketCheckout(config, base, name, candidate) {
 export async function mergeDelivered(repoPath, { branch, commit, base, targetBranch }, signal) {
   requireCommit(commit)
   const repo = await realpath(repoPath)
-  if ((await git(repo, ['rev-parse', '--show-toplevel'], signal)).trim() !== repo) {
+  if (await projectRoot(repo, signal) !== repo) {
     throw new Error('Engineering merge target must be the Git project root.')
   }
   const verified = (await git(repo, ['rev-parse', '--verify', `${commit}^{commit}`], signal)).trim()
