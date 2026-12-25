@@ -1,8 +1,9 @@
 // Short real-Web smoke for the Implementer run budget: one Ticket ends at its
 // budget with preserved verification, and one healthy Ticket collects a real
 // background command result before delivery. Usage:
-//   node dev/engineering-budget-smoke.mjs /path/to/Matt-Skills [evidence-dir] \
+//   node dev/engineering-budget-smoke.mjs [--evidence /path/to/results] \
 //     [--launcher /path/to/scripts/launch-web.mjs] [--timeout-budget 5000] [--healthy-budget 30000]
+// The optional positional arguments remain [extra-skills-checkout] [evidence-dir].
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
@@ -14,27 +15,29 @@ import { parseArgs } from 'node:util'
 import { modelsFor } from '../src/client/agent-routes.js'
 import { beforeSource, beforeTests, budget, example, fixedSource, sampleStandards } from './engineering-fixture.mjs'
 
-const { values: { launcher: launcherArg, 'timeout-budget': timeoutBudget, 'healthy-budget': healthyBudget, delay: mockDelay }, positionals: [skillsArg, evidenceArg] } = parseArgs({
+const { values: { launcher: launcherArg, evidence, 'timeout-budget': timeoutBudget, 'healthy-budget': healthyBudget, delay: mockDelay }, positionals: [skillsArg, evidenceArg] } = parseArgs({
   options: {
     launcher: { type: 'string' },
+    evidence: { type: 'string' },
     'timeout-budget': { type: 'string', default: '8000' },
     'healthy-budget': { type: 'string', default: '40000' },
     delay: { type: 'string', default: '300' },
   },
   allowPositionals: true,
 })
-if (!skillsArg) throw new Error('Usage: node dev/engineering-budget-smoke.mjs /path/to/Matt-Skills [evidence-directory]')
 const plugin = resolve(import.meta.dirname, '..')
-const launcherScript = await realpath(launcherArg ?? resolve(plugin, '../../scripts/launch-web.mjs'))
-const skills = await realpath(skillsArg)
-const output = evidenceArg && resolve(evidenceArg)
+const packageName = JSON.parse(await readFile(join(plugin, 'package.json'), 'utf8')).name
+const launchScript = await realpath(launcherArg ?? resolve(plugin, '../scripts/launch-web.mjs'))
+const destination = evidence ?? evidenceArg
+const output = destination && resolve(destination)
 const sandbox = await realpath(await mkdtemp(join(tmpdir(), 'ds-bot-budget-smoke-')))
 const home = join(sandbox, 'dsh')
 const repo = join(sandbox, 'fixture')
 const mockLog = join(home, 'model.jsonl')
 const children = []
 let mockUrl
-let launchScript
+const launchArgs = [launchScript, '--home', home, '--repo', repo]
+if (skillsArg) launchArgs.push('--skills', await realpath(skillsArg))
 const processGroups = process.platform !== 'win32'
 const harness = process.env.DSH_HARNESS ?? join(plugin, 'dev', 'harness')
 const harnessModules = join(plugin, 'dev', 'harness', 'node_modules')
@@ -125,7 +128,7 @@ const git = (cwd, ...args) => new Promise((resolvePromise, reject) => {
 })
 
 async function boot(patch) {
-  const webArgs = [launchScript, '--home', home, '--skills', skills, '--repo', repo, '--patch', patch,
+  const webArgs = [...launchArgs, '--patch', patch,
     '--no-open', '--host', '127.0.0.1', '--port', '0']
   const web = await start(process.execPath, webArgs,
     { DEEPSEEK_BASE_URL: mockUrl, DEEPSEEK_API_KEY: 'mock-key', DSH_NODE: process.execPath, DSH_PATCH: '' },
@@ -165,14 +168,8 @@ test('supports valid issue numbers', () => {
   if (!existsSync(join(harness, 'node_modules', '.bin', 'dsh'))) throw new Error(`Missing DSH harness at ${harness}`)
   if (addedHarnessLink) await symlink(join(harness, 'node_modules'), harnessModules, 'dir')
 
-  const launch = join(sandbox, 'launch')
-  await mkdir(join(launch, 'scripts'), { recursive: true })
-  launchScript = join(launch, 'scripts', 'launch-web.mjs')
-  await copyFile(launcherScript, launchScript)
-  await symlink(resolve(plugin, '..'), join(launch, 'ds-bot-fork'), 'dir')
   const prepared = JSON.parse(await new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, [launchScript, '--prepare-only', '--home', home,
-      '--skills', skills, '--repo', repo], { cwd: home })
+    const child = spawn(process.execPath, [...launchArgs, '--prepare-only'], { cwd: home })
     let out = ''
     let err = ''
     child.stdout.setEncoding('utf8').on('data', text => { out += text })
@@ -180,8 +177,8 @@ test('supports valid issue numbers', () => {
     child.on('error', reject)
     child.on('close', code => code === 0 ? resolvePromise(out.trim()) : reject(new Error(err)))
   }))
-  const loadedPlugin = await realpath(join(home, 'profiles', 'web', 'node_modules', 'ds-bot'))
-  assert.equal(loadedPlugin, join(await realpath(resolve(plugin, '..')), 'ds-bot'))
+  const loadedPlugin = await realpath(join(home, 'profiles', 'web', 'node_modules', packageName))
+  assert.equal(loadedPlugin, await realpath(plugin))
   const loadedSha = await git(plugin, 'rev-parse', 'HEAD')
   assert.equal(prepared.repo, repo)
 
