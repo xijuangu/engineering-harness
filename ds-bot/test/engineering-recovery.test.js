@@ -271,6 +271,33 @@ test('resume continues a failed attempt in its retained worktree and keeps its e
   assert.equal(receiptAfter.history[0].evidence, join(testHarness.home, 'engineering', 'recover-ticket', 'attempt-1'))
 })
 
+test('the receipt distinguishes a reported pipeline red from the shell status and keeps per-attempt Skill calls', async t => {
+  const host = await harness(t, async ({ cwd }) => {
+    await writeFile(join(cwd, 'checked.mjs'), 'export const checked = true\n')
+    return {
+      text: 'Red then green', skills: ['tdd'],
+      commandResults: [
+        { command: 'node --test | tail -30; echo "EXIT:${PIPESTATUS[0]}"', output: 'fail 1\nEXIT:1\n[exit code: 0]' },
+        { command: 'node --test', output: 'diagnostic: EXIT:9\n[exit code: 0]' },
+      ],
+    }
+  }, { roster: true })
+  await host.call({ action: 'start', id: 'shell-check', spec: 'Approved', ticket: 'Test', review: false })
+  const result = await host.settle('shell-check', 1)
+  const receipt = JSON.parse(await host.call({ action: 'status', id: 'shell-check' }))
+  assert.equal(receipt.status, 'delivered')
+  assert.equal(receipt.checks.failedCommands, 0)
+  assert.equal(receipt.checks.reportedPipelineFailures, 1)
+  assert.match(receipt.verification, /shell: ok, first pipeline command reported exit 1/)
+  assert.deepEqual(receipt.history[0].skills, result.skills)
+  assert.equal(receipt.history[0].skills[0].name, 'tdd')
+  const log = JSON.parse(await readFile(join(receipt.attemptEvidence, 'verification.json'), 'utf8'))
+  assert.equal(log.commands[0].exitCode, 0)
+  assert.equal(log.commands[0].reportedPipelineExit, 1)
+  assert.equal(log.commands[1].reportedPipelineExit, undefined)
+  assert.match(host.prompts.get(result.sessions.implementer), /preserve the exit status/)
+})
+
 test('a Merger and a batch review continue interrupted conversations only on the same integration commit', async t => {
   const calls = []
   const host = await harness(t, async ({ title, cwd, sessionId }) => {

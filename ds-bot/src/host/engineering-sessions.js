@@ -69,6 +69,14 @@ function commandOutcome(output, isError) {
   return { status: 'ok' }
 }
 
+// A test piped to tail can fail while a trailing echo succeeds. Keep its
+// self-reported exit separate from DSH's shell status and delivery decisions.
+function reportedPipelineExit(command, output) {
+  if (!command.includes('${PIPESTATUS[0]}')) return
+  const match = /(?:^|\n)EXIT:\s*(\d{1,3})(?:\s*\[exit code: \d+\])?\s*$/.exec(output)
+  if (match && Number(match[1]) <= 255) return Number(match[1])
+}
+
 // A background job settles with the job runtime's public status line. Its terminal
 // result is only known when the Implementer reads it back.
 function jobOutcome(output) {
@@ -112,6 +120,9 @@ function finalizeCommands(commands, endReason) {
 function commandHeader(entry) {
   const detail = entry.status === 'failed' && entry.exitCode !== undefined ? ` (exit ${entry.exitCode})` : ''
   const job = entry.jobId ? ` (background job ${entry.jobId})` : ''
+  if (entry.reportedPipelineExit !== undefined) {
+    return `$ ${entry.command} [shell: ${entry.status}${detail}, first pipeline command reported exit ${entry.reportedPipelineExit}]`
+  }
   return `$ ${entry.command} [status: ${entry.status}${detail}${job}]`
 }
 
@@ -125,13 +136,16 @@ function formatVerificationTrace(commands, skills, counts) {
   const unloaded = names.filter(name => !loaded.includes(name))
   if (loaded.length > 0) head.push(`Loaded Skill bodies: ${loaded.join(', ')}`)
   if (unloaded.length > 0) head.push(`Skill calls without a loaded body: ${unloaded.join(', ')}`)
-  if (skills.length === 0) head.push('No Skill load was recorded in this session.')
+  if (skills.length === 0) head.push('No Skill load was recorded in this run.')
   if (commands.length === 0) {
-    head.push('No shell verification commands were executed in the Implementer session.')
+    head.push('No shell verification commands were executed in this run.')
     return head.join('\n\n')
   }
   const cleanup = counts.stopped > 0 ? `, ${counts.stopped} stopped by request` : ''
   head.push(`Verification evidence: ${counts.ok} completed, ${counts.failed} failed, ${counts.aborted} aborted, ${counts.unknown} unknown${cleanup}`)
+  if (commands.some(entry => entry.reportedPipelineExit > 0)) {
+    head.push('A pipeline reported a non-zero exit for its first command. Check its output separately from the shell status.')
+  }
   const summary = head.join('\n\n')
   const headers = commands.map(commandHeader)
   const missing = commands.filter(entry => entry.status === 'unknown').length
@@ -178,6 +192,7 @@ export function verificationRecord(commands, skills) {
       command: entry.command,
       status: entry.status,
       ...(entry.exitCode === undefined ? {} : { exitCode: entry.exitCode }),
+      ...(entry.reportedPipelineExit === undefined ? {} : { reportedPipelineExit: entry.reportedPipelineExit }),
       ...(entry.jobId ? { jobId: entry.jobId } : {}),
       ...(entry.output ? { output: entry.output } : {}),
       ...(entry.status === 'unknown' ? { note: MISSING_RESULT } : {}),
@@ -410,6 +425,9 @@ export function sessionRunner(rt, recorded = new Set()) {
       ({ sessionId, record: taskRecord } = await startTask({ bot, task, title, cwd, role, controller }))
       requested = sessionId
     }
+    if (role !== 'review') {
+      prompt += '\n\nRun checks directly to preserve the exit status. If you need a Bash pipeline, use pipefail. A trailing echo can mask failures.'
+    }
     const disposers = []
     let stopObserving
     let answer
@@ -505,6 +523,8 @@ export function sessionRunner(rt, recorded = new Set()) {
           } else if (call.entry) {
             Object.assign(call.entry, commandOutcome(rawText, isError))
             call.entry.output = rawText.slice(-1500)
+            const reported = reportedPipelineExit(call.entry.command, rawText)
+            if (reported !== undefined) call.entry.reportedPipelineExit = reported
             if (call.entry.jobId) jobs.set(call.entry.jobId, call.entry)
           } else if ((call.name === 'job_output' || call.name === 'job_kill') && typeof call.args.job_id === 'string') {
             const entry = jobs.get(call.args.job_id)

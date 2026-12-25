@@ -261,7 +261,7 @@ test('role instructions alone leave no load record', async t => {
   assert.deepEqual(Object.keys(attempt.sessions).sort(), ['implementer', 'spec', 'standards'])
   assert.deepEqual(attempt.skills, [])
   const verification = await readFile(join(home, 'engineering', 'case', 'attempt-1', 'verification.md'), 'utf8')
-  assert.match(verification, /^No Skill load was recorded in this session\.$/m)
+  assert.match(verification, /^No Skill load was recorded in this run\.$/m)
   const receipt = receiptOf(app.delivered)
   assert.deepEqual(receipt.skills, [])
   assert.equal(receipt.sessions.standards, attempt.sessions.standards)

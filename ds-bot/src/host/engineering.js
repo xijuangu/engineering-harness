@@ -21,7 +21,7 @@ const MAIN_GUIDANCE = [
   'When a milestone settles, proactively tell the user what is evidenced, the next useful action and why it matters. After a scope correction, check which decisions, Specs or Tickets it affects and use the revised acceptance criteria.',
   'Before engineering_ticket start, present the short Spec and Ticket with explicit acceptance criteria and wait for the user to confirm them. Starting a Ticket hands it to the Implementer Bot as real work: end your turn after the call. Its receipt arrives later as a [Reply from …] message, which brings you back to report; never poll, sleep or look for it in a loop. You can keep talking to the user while the Bot works.',
   'Report the candidate SHA, the Bot and Session for each role that ran, actual checks and outcomes, and any review verdicts on that SHA. Say when the plan omitted independent review.',
-  'Use verificationCommit in a Ticket or batch integration receipt to identify the fixed checkout used for the checks. When it is absent, describe the recorded checks in their Session and attempt. Use the actual command outcomes to judge what the evidence supports.',
+  'Use verificationCommit in a Ticket or batch integration receipt to identify the fixed checkout used for the checks. When it is absent, describe the recorded checks in their Session and attempt. Separate shell command counts from test outcomes. Check reportedPipelineFailures and output for red tests hidden by a successful wrapper.',
   'For an approved Spec with multiple dependent Tickets, use engineering_spec when a batch is helpful. The Merger Bot hands back combined checks on the integrated SHA. Choose whether the batch needs independent final review and report the review outcomes when requested.',
   'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. A new attempt runs on the Bots as they are configured now. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
   'Before merging, check the final candidate SHA, the recorded verification, the review outcomes when requested, and the target branch. Get the user’s confirmation for that candidate. If the branch moved, explain which evidence belongs to the earlier SHA and get approval to adopt the current tip before merging.',
@@ -31,7 +31,7 @@ const MAIN_GUIDANCE = [
   'Use resume for an interrupted task to continue the same Bot conversation with the retained work. Use rework for a fresh start. After resuming, wait for the reply and compare the Session with the source attempt before reporting what was recovered.',
   'For a failed or interrupted batch member, use engineering_spec resume with its batch id, ticketId, current attempt and confirm: true after confirmation. Leave integrated members in place. Use rework when the user wants a fresh checkout.',
   'When an adopted candidate could not finish verification, resume its current attempt after confirmation to rerun verification and the requested review on the same SHA.',
-  'When you report a Ticket or batch, its receipt lists the Skill loads recorded so far with the source Session and result. No entry for a role means no Skill load was recorded; a failed result means the call did not return the Skill body. Test and review evidence, not a load record, shows whether the work followed the Skill.',
+  'When you report a Ticket or batch, its receipt lists the Skill loads recorded so far with the source Session and result. A Ticket lists new calls for this attempt. For a resumed Session, also check history by Session id for earlier loads. A failed result means the call did not return the Skill body. Use tests and reviews to assess whether the work followed the Skill.',
 ].join('\n')
 
 const COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
@@ -42,12 +42,14 @@ function commandChecks(commands) {
   const unknown = count('unknown')
   const aborted = count('aborted')
   const stopped = count('stopped')
+  const reportedPipelineFailures = commands.filter(entry => entry.reportedPipelineExit > 0).length
   return {
     commands: commands.length,
     failedCommands: count('failed') + count('error'),
     ...(unknown > 0 ? { unknownCommands: unknown } : {}),
     ...(aborted > 0 ? { abortedCommands: aborted } : {}),
     ...(stopped > 0 ? { stoppedCommands: stopped } : {}),
+    ...(reportedPipelineFailures ? { reportedPipelineFailures } : {}),
   }
 }
 
@@ -368,7 +370,7 @@ export function install(rt) {
         candidate: entry.candidate, verificationCommit: entry.verificationCommit ?? null, verificationFrom: entry.verificationFrom,
         continuation: entry.continuation?.sourceAttempt, adopt: entry.adopt?.commit,
         bots: entry.bots, config: entry.config, receipt: entry.receipt,
-        sessions: entry.sessions, reviews: entry.reviews,
+        sessions: entry.sessions, skills: entry.skills ?? [], checks: entry.checks, reviews: entry.reviews,
         error: entry.error, evidence: join(root, ticket.id, `attempt-${entry.number}`) })),
       merge: ticket.merge, error: attempt.error, evidence: join(root, ticket.id), retro: ticket.retro === true })
   }

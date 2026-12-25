@@ -1205,7 +1205,7 @@ test('role instructions alone do not record a loaded Skill', async () => {
     signal: new AbortController().signal })
   assert.deepEqual(review.skills, [])
   assert.doesNotMatch(review.verification, /Loaded Skill bodies|Skill calls without a loaded body/)
-  assert.match(review.verification, /^No Skill load was recorded in this session\.$/m)
+  assert.match(review.verification, /^No Skill load was recorded in this run\.$/m)
 })
 
 test('reviewPair records an axis Skill load even when the other axis fails', async () => {

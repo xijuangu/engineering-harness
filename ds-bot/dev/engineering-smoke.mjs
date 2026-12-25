@@ -552,6 +552,8 @@ test('supports valid issue numbers', () => {
   assert.deepEqual(recoveredReceipt.sessions, resumed.sessions)
   assert.deepEqual(recoveredReceipt.history[1].sessions, resumed.sessions)
   assert.deepEqual(recoveredReceipt.history[0].sessions, retained.sessions)
+  assert.deepEqual(recoveredReceipt.history[0].skills, (await attempts(recoveredEvidence))[0].skills)
+  assert.deepEqual(recoveredReceipt.history[1].skills, resumed.skills)
   console.log('PASS Main resumed the same Bot Session and worktree after a hard stop, and both reviewers saw the pinned candidate')
 
   // A manually finished local commit is adopted by its full SHA and reviewed.
