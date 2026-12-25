@@ -12,7 +12,7 @@
   "type": "module",
   "main": "src/main.mjs",
   "scripts": {
-    "build": "vite build",
+    "build": "npm run pack",
     "start": "electron .",
     "pack": "electron-builder --dir --publish never",
     "dist": "node scripts/dist.mjs",

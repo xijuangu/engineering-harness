@@ -1,6 +1,6 @@
 node_modules/
 *.tgz
-# The desktop app's window build (npm run build in app/), its packages (npm run pack, npm run dist)
+# The experimental UI output, desktop packages (npm run build, npm run dist)
 # and the next version that checks its update (see app/README.md). The Office runtime payload
 # (npm run runtime in app/) is downloaded per machine.
 /app/ui/dist/
