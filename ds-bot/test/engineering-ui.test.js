@@ -52,7 +52,8 @@ function makeGitRepo(root, name) {
   execFileSync('git', ['-C', dir, 'init', '-q'])
   execFileSync('git', ['-C', dir, 'add', '.'])
   execFileSync('git', ['-C', dir, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'init'])
-  return realpathSync(dir)
+  // Match the host's fs.promises.realpath expansion of Windows 8.3 temp paths.
+  return realpathSync.native(dir)
 }
 
 test('api/bot engineering endpoints manage projects and require confirmation for merge', async t => {

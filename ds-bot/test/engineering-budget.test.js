@@ -25,6 +25,13 @@ async function project(t) {
 const answer = text => [{ event: { data: { message: { content: [{ type: 'text', text }] } } } }]
 const aborted = () => Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })
 
+// A DSH timeout consumes the requested slice. Immediate timeouts instead stress
+// the state file with a tight loop of concurrent reads and replacements.
+async function waitForTimeout({ timeoutMs }) {
+  await new Promise(resolve => setTimeout(resolve, timeoutMs))
+  return { reason: 'timeout', output: { records: [] } }
+}
+
 // The DSH Session controller is the only seam replaced here. Everything above it is the
 // real install(): the Main-facing tool call, the Ticket state, the Git worktree, and the
 // receipt delivered back to Main.
@@ -351,7 +358,7 @@ test('a running Ticket reports heartbeat progress with its budget until it settl
       emit({ type: 'tool/call', data: { callId: 'c1', name: 'bash', arguments: JSON.stringify({ command: 'npm test' }) } })
       emit({ type: 'tool/result', data: { callId: 'c1', message: { toolCallId: 'c1', content: 'ok\n[exit code: 0]' } } })
     },
-    async wait() { return { reason: 'timeout', output: { records: [] } } },
+    wait: waitForTimeout,
   }
   const app = host(t, { repo, home, budgetMs: 3_000, heartbeatMs: 100, session })
   await app.call('start', { spec: 'Spec', ticket: 'Ticket' })
@@ -395,13 +402,13 @@ test('a Ticket that reaches its budget keeps partial verification evidence, reas
       emit({ type: 'tool/result', data: { callId: 'c3', message: { toolCallId: 'c3', content: 'verified\n[status: completed, exit code: 0]' } } })
       emit({ type: 'tool/call', data: { callId: 'c4', name: 'bash', arguments: JSON.stringify({ command: 'sleep 30 && npm run e2e' }) } })
     },
-    async wait() { return { reason: 'timeout', output: { records: [] } } },
+    wait: waitForTimeout,
   }
   const app = host(t, { repo, home, budgetMs: 400, heartbeatMs: 100, session })
   await app.call('start', { spec: 'Spec', ticket: 'Ticket' })
   const { attempt } = await settle(app.state, 30_000)
   assert.equal(attempt.status, 'failed')
-  assert.equal(attempt.endReason, 'timeout')
+  assert.equal(attempt.endReason, 'timeout', attempt.error)
   assert.deepEqual(attempt.checks, { commands: 3, failedCommands: 0, unknownCommands: 1 })
   assert.deepEqual(attempt.skills, [
     { role: 'implementer', name: 'tdd', result: 'loaded', session: attempt.sessions.implementer },
@@ -515,13 +522,13 @@ test('long command output keeps every command and the unfinished results in the 
           message: { toolCallId: entry.callId, content: `${entry.output}\n[exit code: ${entry.exitCode}]` } } })
       }
     },
-    async wait() { return { reason: 'timeout', output: { records: [] } } },
+    wait: waitForTimeout,
   }
   const app = host(t, { repo, home, budgetMs: 400, heartbeatMs: 100, session })
   await app.call('start', { spec: 'Spec', ticket: 'Ticket' })
   const { ticket, attempt } = await settle(app.state, 30_000)
   assert.equal(attempt.status, 'failed')
-  assert.equal(attempt.endReason, 'timeout')
+  assert.equal(attempt.endReason, 'timeout', attempt.error)
   assert.equal(attempt.checks.commands, 10)
   assert.equal(attempt.checks.failedCommands, 1)
   assert.equal(attempt.candidate, undefined)

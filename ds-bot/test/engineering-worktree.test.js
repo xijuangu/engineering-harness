@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -98,6 +98,16 @@ test('a ticket refuses symlinks, .git edits, path traversal, and symlinked commi
   await assert.rejects(checkout.commit(), /regular/)
 })
 
+// Git hides this file on Windows. Opening with the create flag would fail before the guard runs.
+async function changeMarker(file) {
+  const handle = await open(file, 'r+')
+  try {
+    const { size } = await handle.stat()
+    await handle.write('\n', size)
+    return size
+  } finally { await handle.close() }
+}
+
 test('a retained worktree must keep its marker, branch, and registered path', async t => {
   const { config, base, home } = await project(t)
   const checkout = await openCheckout(config, base, 'retained-1')
@@ -109,11 +119,10 @@ test('a retained worktree must keep its marker, branch, and registered path', as
   await assert.rejects(worktree.openRetainedCheckout(config, base, { path: checkout.path, branch: 'engineering/other' }),
     /is on engineering\/retained-1/)
   const markerFile = join(checkout.path, '.git')
-  const marker = await readFile(markerFile, 'utf8')
-  await writeFile(markerFile, `${marker}\n`)
+  const originalSize = await changeMarker(markerFile)
   await assert.rejects(worktree.openRetainedCheckout(config, base, { path: checkout.path, branch: checkout.branch }),
     /marker/)
-  await writeFile(markerFile, marker)
+  await truncate(markerFile, originalSize)
 
   const moved = join(await realpath(home), 'moved-retained-1')
   await execFileSync('git', ['-C', config.repo, 'worktree', 'move', checkout.path, moved])
@@ -153,9 +162,8 @@ test('a ticket refuses a changed Git worktree marker before staging', async t =>
   const { config, base } = await project(t)
   const checkout = await openCheckout(config, base, 'worktree-marker')
   const file = join(checkout.path, '.git')
-  const marker = await readFile(file, 'utf8')
   await checkout.write('docs/notes.md', '# Notes\n')
-  await writeFile(file, `${marker}\n`)
+  await changeMarker(file)
   await assert.rejects(checkout.commit(), /Git worktree marker changed/)
   assert.equal(git(checkout.path, 'rev-parse', 'HEAD'), base.commit)
   assert.equal(git(checkout.path, 'diff', '--cached', '--name-only'), '')
