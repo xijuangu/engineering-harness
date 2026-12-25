@@ -40,6 +40,7 @@ With the verified DSH command and the downloaded plugin package:
 
 ```sh
 export DSH_HOME="$HOME/.engineering-harness"
+export DSH_AGENTS_HOME="$DSH_HOME/agents"
 dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.0.tgz
 dsh --profile web --host 127.0.0.1 --port 3080
 ```

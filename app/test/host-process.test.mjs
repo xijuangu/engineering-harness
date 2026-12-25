@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { writeFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -37,6 +37,23 @@ test('the Linux Host loads sharp only in its plain Node child', { skip: process.
   } finally {
     await child.stop()
     rmSync(work, { recursive: true, force: true })
+  }
+})
+
+test('the desktop Host keeps the Skill catalog inside the chosen data directory', async t => {
+  const work = mkdtempSync(join(tmpdir(), 'eh-app-catalog-'))
+  t.after(() => rmSync(work, { recursive: true, force: true }))
+  const entry = join(work, 'probe.mjs')
+  writeFileSync(entry, `process.send({ type: 'ready', injections: [process.env.DSH_AGENTS_HOME] })
+    process.on('message', () => process.disconnect())`)
+  const child = new host.HostProcess({
+    entry, cwd: work, env: { ...process.env, DSH_HOME: work, DSH_AGENTS_HOME: join(work, 'unrelated') },
+    pnpm: 'unused', onFailure: assert.fail,
+  }, 'darwin')
+  try {
+    assert.deepEqual((await child.start()).injections, [join(work, 'agents')])
+  } finally {
+    await child.stop()
   }
 })
 

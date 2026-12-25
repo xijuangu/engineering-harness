@@ -47,6 +47,7 @@ if (!existsSync(executable)) {
     join('office-skills', 'office', 'SKILL.md'),
     join(unpacked, 'node_modules', '@deepseek-ai', 'libreoffice-kit', 'lib', 'cli.js'),
     join(unpacked, 'node_modules', botPackage, 'office.js'),
+    join(unpacked, 'node_modules', botPackage, 'src', 'host', 'skills', 'matt', 'engineering', 'grill-with-docs', 'SKILL.md'),
   ]
   const missing = required.filter((entry) => !existsSync(join(resources, entry)))
   // macOS carries the signed "DSH Computer Use" helper outside the asar, in a
@@ -277,7 +278,7 @@ function checkComputerUse(app) {
 
 function startMock() {
   const mock = spawn(process.execPath, [join(root, '..', 'ds-bot', 'dev', 'mock-llm.mjs')], {
-    env: { ...process.env, MOCK_PORT: '0', MOCK_LOG: join(work, 'mock.log') }, stdio: ['ignore', 'pipe', 'inherit'],
+    env: { ...process.env, MOCK_PORT: '0', MOCK_ENGINEERING: '1', MOCK_LOG: join(work, 'mock.log') }, stdio: ['ignore', 'pipe', 'inherit'],
   })
   children.push(mock)
   return new Promise((done, reject) => {
@@ -555,6 +556,14 @@ async function chat(cdp) {
   }
   await sleep(1000)
   console.log(`check-packed: chat ${JSON.stringify(await evaluate('document.body.innerText.slice(-200)'))}`)
+  // A working chat is possible even when the packaged catalog cannot resolve Skill bodies.
+  const request = JSON.stringify({ endpoint: 'send', payload: { sessionId: main, text: 'Engineering skill check: wayfinder' } })
+  const result = await evaluate(`fetch('api/bot', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(request)},
+  }).then(r => r.json())`)
+  if (!result?.ok) throw new Error('could not request the bundled planning Skill')
+  await until(text('Skill loaded: wayfinder'), 'the bundled planning Skill', 30_000)
+  console.log('check-packed: Chief loaded the bundled wayfinder Skill')
   if (process.platform === 'darwin') await checkComputerHelper(evaluate, until)
 }
 

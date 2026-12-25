@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // Runs the Host in plain Node on Linux, Electron's Node mode elsewhere, and owns its lifetime.
 // Follows DeepSeek Harness apps/desktop/src/host-process.ts (MIT); see NOTICE.
 import { spawn } from 'node:child_process'
@@ -52,8 +53,10 @@ export class HostProcess {
   start() {
     this.#ready ??= new Promise((resolve, reject) => {
       const { entry, cwd, env, pnpm, output = (stream, text) => { process[stream].write(text) } } = this.#options
+      // A desktop profile must not import the shell's unrelated global Agents catalog.
+      const agents = env.DSH_HOME ? { DSH_AGENTS_HOME: join(env.DSH_HOME, 'agents') } : {}
       const child = spawn(hostExecutable(env.DS_BOT_RUNTIME_DIR, this.#platform), ['--expose-internals', entry, pnpm], {
-        cwd, env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+        cwd, env: { ...env, ...agents, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       })
       this.#child = child
       child.stdout.setEncoding('utf8')

@@ -41,6 +41,7 @@ test('the packed check looks for Office under the shipped plugin package', (t) =
 async function runChat(delivery) {
   let now = 0
   let reply = ''
+  const sent = []
   let presses = 0
   let clicks = 0
   let focused = delivery !== 'unfocused'
@@ -65,7 +66,14 @@ async function runChat(delivery) {
   }
   const page = createContext({
     document, performance: { now: () => now }, setTimeout: callback => timers.push(callback),
-    fetch: async () => ({ json: async () => ({ value: { mainBotId: 'chief' } }) }),
+    fetch: async (_, options) => {
+      const { endpoint, payload } = JSON.parse(options.body)
+      if (endpoint === 'send') {
+        sent.push(payload)
+        reply += delivery === 'missing' ? ' Skill missing: wayfinder' : ' Skill loaded: wayfinder'
+      }
+      return { json: async () => ({ ok: true, value: { mainBotId: 'chief' } }) }
+    },
     addEventListener: (type, listener) => listeners.set(type, listener),
     innerWidth: 1280, innerHeight: 800, outerWidth: 1280, outerHeight: 800,
     screen: { width: 1280, height: 800 }, devicePixelRatio: 1,
@@ -102,7 +110,7 @@ async function runChat(delivery) {
     listeners.get(type)?.(event)
     if (type === 'keydown') {
       event.defaultPrevented = true
-      if (delivery === 'sent' || delivery === 'unfocused' || (delivery === 'second' && presses >= 2)) {
+      if (delivery === 'sent' || delivery === 'missing' || delivery === 'unfocused' || (delivery === 'second' && presses >= 2)) {
         field.innerText = ''
         reply = '收到：packaged app check'
       }
@@ -111,8 +119,14 @@ async function runChat(delivery) {
     for (const callback of timers.splice(0)) callback()
     return {}
   } }).then(() => undefined, error => error)
-  return { error, keys, presses, clicks, trace: page.__packedEnter }
+  return { error, keys, presses, clicks, sent, trace: page.__packedEnter }
 }
+
+test('a packaged app must load the planning Skill in Chief’s actual conversation after the echo', async () => {
+  const { error, sent } = await runChat('missing')
+  assert.deepEqual(sent, [{ sessionId: 'chief', text: 'Engineering skill check: wayfinder' }])
+  assert.match(error.message, /bundled planning Skill/)
+})
 
 test('even when bare JS focus already reports true, chat clicks the composer once through the input pipeline and sends on Enter', async () => {
   const { error, keys, presses, clicks } = await runChat('sent')

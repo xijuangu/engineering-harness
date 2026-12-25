@@ -34,6 +34,18 @@ test('sharp native modules and versioned libvips libraries are unpacked together
   assert.equal(filter(join(root, 'node_modules/yaml/dist/index.js'), stat), false)
 })
 
+test('packaged DSH can scan the bundled Skills and their reference files as ordinary files', () => {
+  const config = parse(readFileSync(new URL('../electron-builder.yml', import.meta.url), 'utf8'))
+  const { name } = JSON.parse(readFileSync(new URL('../../ds-bot/package.json', import.meta.url), 'utf8'))
+  const root = resolve('app-fixture')
+  const filter = new FileMatcher(root, root, value => value, config.asarUnpack).createFilter()
+  const skills = join(root, 'node_modules', name, 'src', 'host', 'skills')
+  for (const file of ['matt/engineering/grill-with-docs/SKILL.md', 'matt/engineering/prototype/LOGIC.md',
+    'matt/productivity/grilling/SKILL.md', 'engineering/verify-candidate/SKILL.md']) {
+    assert.equal(filter(join(skills, file), { isDirectory: () => false }), true, file)
+  }
+})
+
 // The kit resolves its engine package and starts the program in it. Electron cannot start a
 // program by a path inside the asar, so every file preview failed (#679).
 test('the LibreOffice engine ships as plain files beside the asar, the kit inside it', () => {
