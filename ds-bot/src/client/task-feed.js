@@ -13,6 +13,14 @@ export function taskTitle(task) {
   return parts.length > 0 ? parts.join(' · ') : t('Engineering task')
 }
 
+export function taskStatus({ status = 'running' }) {
+  if (status === 'running') return t('Running')
+  if (status === 'completed') return t('Done')
+  if (status === 'cancelled') return t('Cancelled')
+  if (status === 'interrupted') return t('Stopped before finishing')
+  return t('Failed')
+}
+
 // The engineering tasks one Bot worked, newest first.
 export function BotTaskList({ bot, actions }) {
   const tasks = (bot?.tasks ?? []).slice(0, 8)
@@ -20,10 +28,9 @@ export function BotTaskList({ bot, actions }) {
   return h('div', { className: 'bt-drawer-model' },
     h('div', { className: 'bt-section-title' }, t('Engineering tasks')),
     h('div', { className: 'bt-eng-tasks' }, tasks.map(task => {
-      const status = task.status ?? 'running'
       return h('div', { key: task.sessionId, className: 'bt-eng-task' },
         h('span', { className: 'bt-eng-mono bt-eng-task-id' }, taskTitle(task)),
-        h('span', { className: 'bt-tag' }, t(status === 'running' ? 'Running' : status === 'completed' ? 'Done' : status === 'cancelled' ? 'Cancelled' : 'Failed')),
+        h('span', { className: 'bt-tag' }, taskStatus(task)),
         h('button', {
           type: 'button', className: 'bt-soft bt-soft-sm', 'data-session': task.sessionId,
         onClick: () => actions.openTaskSession({ ...task, botId: bot.id, botName: bot.name }),

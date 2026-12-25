@@ -13,7 +13,7 @@ const TOOL_NAMES = new Set(['read', 'write', 'edit', 'str_replace_editor', 'appl
 
 const pass = '{"verdict":"pass","findings":[]}'
 
-async function harness(t, behavior) {
+async function harness(t, behavior, { roster = false } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-recovery-'))
   const repoRaw = join(home, 'project')
   await mkdir(repoRaw)
@@ -84,7 +84,7 @@ async function harness(t, behavior) {
           },
         }
         const agent = {
-          id: sessionId, session,
+          id: sessionId, session, status: 'idle',
           ctx: {
             tools: {
               restrict(options) {
@@ -139,6 +139,7 @@ async function harness(t, behavior) {
     sessionTitle: { async rename(session, title) { session.title = title } },
     sessions: { async flush() {} },
     workspaceRegistry: {
+      async unarchiveSession(id) { assert.ok(archived.includes(id)) },
       async archiveSession(id) {
         archived.push(id)
       },
@@ -162,11 +163,27 @@ async function harness(t, behavior) {
     approveFolder: async () => {},
     updateBot: async () => {},
   }
+  if (roster) {
+    const bots = { main: { id: 'main', name: 'Chief', model: 'mock/mock-model', workDir: repo } }
+    Object.assign(runtime, {
+      state: { bots, mainBotIds: ['main'] },
+      botOf: id => bots[id],
+      findBot: name => Object.values(bots).find(bot => bot.name === name),
+      saveSection: async ({ name }) => ({ id: 'section', name }),
+      createBot: async bot => (bots[bot.name] = { ...bot, id: bot.name }),
+      createSession: async (title, { dir }) => (await ctx.sessionController.create({ sessionId: 's-' + sessions.size, cwd: dir })).sessionId,
+      desiredModel: async bot => bot.model,
+      taskOwners: new Map(),
+      taskOf: id => runtime.taskOwners.get(id),
+      save: async () => {},
+    })
+  }
   install(runtime)
 
   const mainAgent = { id: 'main-chat', session: { requestHeader: () => ({ config: { provider: 'mock', model: 'mock-model' } }) } }
   const workerAgent = { id: 'worker-chat', session: mainAgent.session }
   const call = (args, agent = mainAgent) => tools.get('engineering_ticket').execute(args, { agent, signal: new AbortController().signal })
+  const spec = async args => JSON.parse(await tools.get('engineering_spec').execute(args, { agent: mainAgent, signal: new AbortController().signal }))
   const state = async id => JSON.parse(await readFile(join(home, 'engineering', id, 'state.json'), 'utf8'))
   async function settle(id, number) {
     const end = Date.now() + 15_000
@@ -181,7 +198,7 @@ async function harness(t, behavior) {
     for (const dispose of disposers.reverse()) await dispose()
     await rm(home, { recursive: true, force: true })
   })
-  return { home, repo, targetBranch, base, sessions, prompts, archived, deliveries, warnings, call, state, settle, workerAgent, runtime }
+  return { home, repo, targetBranch, base, sessions, prompts, archived, deliveries, warnings, call, spec, state, settle, workerAgent, runtime }
 }
 
 test('resume continues a failed attempt in its retained worktree and keeps its evidence', async t => {
@@ -254,6 +271,127 @@ test('resume continues a failed attempt in its retained worktree and keeps its e
   assert.equal(receiptAfter.history[0].evidence, join(testHarness.home, 'engineering', 'recover-ticket', 'attempt-1'))
 })
 
+test('a Merger and a batch review continue interrupted conversations only on the same integration commit', async t => {
+  const calls = []
+  const host = await harness(t, async ({ title, cwd, sessionId }) => {
+    calls.push({ title, sessionId })
+    if (title === 'module Implementer') await writeFile(join(cwd, 'item.mjs'), 'export const item = 1\n')
+    if (/Merger|spec Reviewer/.test(title) && calls.filter(call => call.title === title).length === 1) throw new Error('connection lost')
+    if (title.endsWith('Reviewer')) return pass
+    return { text: 'Passed', commandResults: [{ command: 'npm test', output: 'ok\n[exit code: 0]' }] }
+  }, { roster: true })
+  const id = 'integration-retry'
+  async function run(action) {
+    await host.spec({ action, id, spec: 'Approved', tickets: [{ id: 'module', ticket: 'Build module' }] })
+    for (let i = 0; i < 200; i++) {
+      const result = await host.spec({ action: 'status', id })
+      if (result.status !== 'running') return result
+      await delay(50)
+    }
+    assert.fail('The batch did not settle')
+  }
+  const interrupted = await run('start')
+  assert.equal(interrupted.status, 'blocked')
+  const reviewing = await run('resume')
+  assert.equal(reviewing.status, 'blocked')
+  assert.equal(reviewing.integration.session, interrupted.integration.session)
+  assert.equal(reviewing.reviews.standards.verdict, 'pass')
+  const complete = await run('resume')
+  assert.equal(complete.status, 'delivered', complete.error)
+  assert.equal(complete.commit, interrupted.integration.commit)
+  assert.equal(complete.sessions.spec, reviewing.sessions.spec)
+  assert.equal(complete.sessions.standards, reviewing.sessions.standards)
+  assert.equal(calls.filter(call => call.title.endsWith('Merger')).length, 2)
+  assert.equal(calls.filter(call => call.title.endsWith('standards Reviewer')).length, 1)
+})
+
+test('Chief resumes a failed batch member in the same Bot Session without redoing integrated work', async t => {
+  let first = true
+  const host = await harness(t, async ({ title, cwd }) => {
+    if (title === 'member Implementer' && first) {
+      first = false
+      await writeFile(join(cwd, 'retained.mjs'), 'export const retained = true\n')
+      throw new Error('connection lost')
+    }
+    if (title === 'member Implementer') assert.match(await readFile(join(cwd, 'retained.mjs'), 'utf8'), /true/)
+    if (title === 'setup Implementer') await writeFile(join(cwd, 'setup.mjs'), 'export const ready = true\n')
+    return { text: 'Checked', commandResults: [{ command: 'npm test', output: 'ok\n[exit code: 0]' }] }
+  }, { roster: true })
+  const batch = 'two-tickets'
+  const settled = async () => {
+    for (let i = 0; i < 200; i++) {
+      const result = await host.spec({ action: 'status', id: batch })
+      if (result.status !== 'running') return result
+      await delay(50)
+    }
+    assert.fail('The batch did not settle')
+  }
+  await host.spec({ action: 'start', id: batch, spec: 'Approved', review: false, tickets: [
+    { id: 'setup', ticket: 'Prepare' }, { id: 'member', ticket: 'Finish', blockedBy: ['setup'] },
+  ] })
+  const failed = await settled()
+  assert.equal(failed.status, 'blocked')
+  const prior = await host.settle('member', 1)
+  assert.equal(prior.status, 'failed')
+  const request = { action: 'resume', id: batch, ticketId: 'member', attempt: 1 }
+  await assert.rejects(host.spec(request), /confirmation/)
+  await host.spec({ ...request, confirm: true })
+  const done = await settled()
+  assert.equal(done.status, 'delivered', done.error)
+  const next = await host.settle('member', 2)
+  assert.equal(next.sessions.implementer, prior.sessions.implementer)
+  assert.equal(next.worktree, prior.worktree)
+  assert.equal(done.tickets[0].commit, failed.tickets[0].commit)
+  assert.equal((await host.state('setup')).attempts.length, 1)
+})
+
+test('an interrupted review resumes only the missing axis on its original candidate and Session', async t => {
+  const calls = []
+  const host = await harness(t, async ({ title, cwd }) => {
+    calls.push(title)
+    if (title.endsWith('Implementer')) {
+      await writeFile(join(cwd, 'result.mjs'), 'export const checked = true\n')
+      return { text: 'Candidate ready', commandResults: [{ command: 'npm test', output: 'ok\n[exit code: 0]' }] }
+    }
+    if (title.endsWith('spec Reviewer') && calls.filter(value => value === title).length === 1) throw new Error('connection lost')
+    return pass
+  }, { roster: true })
+  await host.call({ action: 'start', id: 'axis-retry', spec: 'Approved Spec', ticket: 'Approved Ticket' })
+  const first = await host.settle('axis-retry', 1)
+  assert.equal(first.status, 'failed')
+  assert.equal(first.reviews.standards.verdict, 'pass')
+  assert.match(first.error, /connection lost/)
+  const resume = { action: 'resume', id: 'axis-retry', attempt: 1, confirm: true }
+  const file = join(first.worktree, 'result.mjs')
+  const original = await readFile(file)
+  await writeFile(file, 'modified after the first verdict')
+  await assert.rejects(host.call(resume), /clean candidate/)
+  await writeFile(file, original)
+  const reviewing = host.runtime.taskOf(first.sessions.spec)
+  reviewing.botId = first.bots.standards
+  await assert.rejects(host.call(resume), /no longer belongs/)
+  reviewing.botId = first.bots.spec
+  host.runtime.live = new Map([[first.sessions.spec, { turn: {} }]])
+  await assert.rejects(host.call(resume), /busy/)
+  host.runtime.live.clear()
+  assert.equal((await host.state('axis-retry')).attempts.length, 1)
+  await host.call(resume)
+  const next = await host.settle('axis-retry', 2)
+  assert.equal(next.status, 'delivered', next.error)
+  assert.deepEqual(calls.slice(3), ['axis-retry spec Reviewer'])
+  assert.equal(next.candidate, first.candidate)
+  assert.equal(next.sessions.spec, first.sessions.spec)
+  assert.equal(next.sessions.standards, first.sessions.standards)
+  assert.equal(next.reviews.spec.verdict, 'pass')
+  assert.equal(next.reviews.standards.verdict, 'pass')
+  assert.equal(next.continuation.reviewCommit, first.candidate)
+  const receipt = JSON.parse(await host.call({ action: 'status', id: 'axis-retry' }))
+  assert.equal(receipt.verificationFrom, 1)
+  assert.equal(receipt.history[1].verificationFrom, 1)
+  assert.equal(host.sessions.get(next.sessions.spec).session.mode, 'read-only')
+  assert.equal((await host.state('axis-retry')).attempts[0].reviews.spec, undefined)
+})
+
 test('a resumed candidate is reviewed by two fresh read-only Sessions on the same pinned evidence', async t => {
   let implementations = 0
   const testHarness = await harness(t, async ({ title, cwd }) => {
@@ -268,7 +406,7 @@ test('a resumed candidate is reviewed by two fresh read-only Sessions on the sam
     }
     if (title.endsWith('Reviewer')) return { text: pass }
     throw new Error(`Unexpected Session ${title}`)
-  })
+  }, { roster: true })
 
   await testHarness.call({ action: 'start', id: 'review-resume', spec: 'Approved Spec', ticket: 'Approved Ticket' })
   const first = await testHarness.settle('review-resume', 1)
@@ -277,6 +415,9 @@ test('a resumed candidate is reviewed by two fresh read-only Sessions on the sam
   const second = await testHarness.settle('review-resume', 2)
   assert.equal(second.status, 'delivered', second.error)
 
+  assert.equal(second.sessions.implementer, first.sessions.implementer)
+  assert.equal(second.bots.implementer, first.bots.implementer)
+  assert.equal(testHarness.runtime.botOf(first.bots.implementer).tasks.length, 1)
   const ids = second.sessions
   assert.equal(new Set([ids.implementer, ids.standards, ids.spec]).size, 3)
   assert.ok(![ids.implementer, ids.standards, ids.spec].includes('main-chat'))
@@ -523,7 +664,7 @@ test('a delivered Ticket takes a post-review tip through a failed adoption, resu
     }
     if (title.endsWith('Reviewer')) return { text: pass }
     throw new Error(`Unexpected Session ${title}`)
-  })
+  }, { roster: true })
 
   await testHarness.call({ action: 'start', id: 'drift-ticket', spec: 'Approved Spec', ticket: 'Approved Ticket' })
   const first = await testHarness.settle('drift-ticket', 1)
@@ -592,7 +733,9 @@ test('a delivered Ticket takes a post-review tip through a failed adoption, resu
   assert.equal(resumed.status, 'delivered', resumed.error)
   assert.equal(resumed.candidate, final)
   assert.equal(resumed.verificationCommit, final)
-  assert.notEqual(resumed.sessions.verifier, failed.sessions.verifier)
+  assert.equal(resumed.sessions.verifier, failed.sessions.verifier)
+  assert.equal(resumed.worktree, failed.worktree)
+  assert.equal(resumed.bots.verifier, failed.bots.verifier)
   assert.equal(resumed.checks.commands, 1)
   assert.equal(resumed.checks.failedCommands, 0)
   assert.match(resumed.verification, /\$ node --test \[status: ok\]/)

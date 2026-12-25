@@ -161,6 +161,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         const failure = batch.failures[id]
         const waitingFor = blockedBy.filter(dependency => !batch.integrated[dependency])
         return { id, attempt: attempt?.number, candidate: attempt?.candidate, commit: integrated?.commit, waitingFor,
+          sessions: attempt?.sessions, bots: attempt?.bots,
           status: integrated ? 'integrated' : failure ? 'blocked' : attempt?.status ?? (waitingFor.length ? 'waiting' : 'queued'),
           error: failure?.error ?? attempt?.error }
       }),
@@ -237,10 +238,25 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       blockForReview(batch)
       return
     }
+    const prior = batch.review?.commit === tip && batch.integration?.commit === tip && batch.integration.checkout
+      ? batch.integration : undefined
+    const checkout = prior?.checkout ?? `integration-${randomUUID()}`
+    const reviewing = prior !== undefined && prior.verificationCommit === tip && prior.integrityChecked && prior.failed === 0
     const evidence = pathOf(batch.id, `review-${randomUUID()}`)
     await mkdir(evidence, { mode: 0o700 })
     batch.stage = 'review'
-    batch.review = { commit: tip, sessions: {}, reviews: {}, skills: [], evidence }
+    const previous = reviewing ? batch.review : undefined
+    batch.review = { commit: tip, sessions: {}, reviews: {}, skills: [], ...previous, evidence }
+    if (previous) batch.review.previousEvidence = previous.previousEvidence ?? previous.evidence
+    const taskFor = role => {
+      const merger = role === 'merger'
+      const task = { kind: 'batch', id: batch.id, owner: batch.owner, role, ...(merger ? { attempt: 1 } : {}) }
+      const sessionId = merger ? prior?.session : previous?.sessions[role]
+      if (sessionId && rt.taskOf?.(sessionId)?.botId === batch.bots?.[role] && batch.bots?.[role]) {
+        task.resume = { sessionId, attempt: task.attempt }
+      }
+      return task
+    }
     await save(batch)
     let writing = Promise.resolve()
     const persist = () => {
@@ -253,88 +269,91 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       return `### Ticket ${id}\n${text || 'No shell verification commands recorded.'}`
     }).join('\n\n')
 
-    await inspectIntegration(batch.project, batch.base, { tip, signal }, async ({ path, commit, diff, verifyUnchanged }) => {
+    await inspectIntegration(batch.project, batch.base, { tip, signal, checkout }, async ({ path, commit, diff, verifyUnchanged }) => {
       const patch = await diff()
       const diffPath = join(evidence, 'integrated.diff')
       const standardsPath = join(evidence, 'base-standards.md')
       await atomicWrite(diffPath, patch)
       if (batch.base.standards) await atomicWrite(standardsPath, `${batch.base.standards}\n`)
       await atomicWrite(join(evidence, 'members-verification.md'), `${memberVerification}\n`)
-      // The Merger's own task: run the project's verification on the integrated SHA
-      // in the integration worktree, with its own model and role description. Git
-      // writes stay with the Host; the Merger only reads and runs the checks.
-      batch.stage = 'verification'
-      batch.integration = { commit, at: Date.now() }
-      await save(batch)
-      const mergerBot = batch.bots?.merger === undefined ? undefined : rt.botOf(batch.bots.merger)
-      const merger = await runSession({
-        title: `${batch.id} Merger`, cwd: path, route: batch.route, role: 'verify', signal,
-        ...(mergerBot === undefined ? {} : { bot: mergerBot, task: { kind: 'batch', id: batch.id, owner: batch.owner, attempt: 1, role: 'merger' } }),
-        record: async (sessionId) => { batch.integration.session = sessionId; await persist() },
-        onConfig: (config) => { batch.integration.config = config; void persist().catch(() => {}) },
-        onSkill: (entry) => {
-          if (typeof entry?.name !== 'string') return
-          batch.integration.skills = [...(batch.integration.skills ?? []), { name: entry.name, result: entry.result, session: entry.session }]
-          void persist().catch(() => {})
-        },
-        budgetMs: rt.config.engineering?.mergerBudgetMs ?? rt.config.engineering?.verifierBudgetMs,
-        heartbeatMs: rt.config.engineering?.mergerHeartbeatMs ?? rt.config.engineering?.verifierHeartbeatMs,
-        onProgress: async (progress) => { batch.integration.progress = progress; await persist() },
-        prompt: [
-          'Engineering Merger. The batch is integrated at this commit inside its integration worktree.',
-          'Use the verify-candidate Skill to check the combined behavior and report the actual results on this SHA. Keep tracked files and branches intact.',
-          ...(mergerBot === undefined ? [] : [`You work as ${mergerBot.name}.`]),
-          `Integrated candidate ${commit}`,
-          `Approved base ${batch.base.commit}`,
-          `Approved Spec\n${batch.spec}`,
-          `Approved Tickets\n${batch.tickets.map(member => member.ticket).join('\n\n')}`,
-        ].join('\n\n'),
-      })
-      const commands = typeof merger === 'string' ? [] : merger?.commands ?? []
-      const checks = commands.filter(entry => entry.status !== 'stopped')
-      const verification = typeof merger === 'string' ? '' : merger?.verification ?? ''
-      await atomicWrite(join(evidence, 'merger.md'), `${typeof merger === 'string' ? merger : merger?.text ?? ''}\n`)
-      await atomicWrite(join(evidence, 'integrated-verification.md'), `${verification}\n`)
-      await atomicWrite(join(evidence, 'integrated-verification.json'),
-        `${JSON.stringify(verificationRecord(commands, typeof merger === 'string' ? [] : merger?.skills ?? []), null, 2)}\n`)
-      batch.integration.commands = commands.length
-      batch.integration.failed = checks.filter(entry => entry.status !== 'ok').length
-      batch.integration.verification = verification
-      await verifyUnchanged()
-      batch.integration.integrityChecked = true
-      batch.integration.finishedAt = Date.now()
-      if (checks.length > 0) batch.integration.verificationCommit = commit
-      await save(batch)
-      // No run, or a command that did not pass, means the combined candidate has no
-      // recorded verification: the batch cannot be reviewed or delivered from it.
-      if (checks.length === 0) {
-        batch.status = 'blocked'
-        batch.stage = 'integration'
-        batch.error = 'The Merger recorded no project verification command for the integrated SHA; delivery needs completed combined evidence.'
+      if (!reviewing) {
+        // The Merger's own task: run the project's verification on the integrated SHA
+        // in the integration worktree, with its own model and role description. Git
+        // writes stay with the Host; the Merger only reads and runs the checks.
+        batch.stage = 'verification'
+        batch.integration = { commit, at: Date.now(), checkout }
         await save(batch)
-        return
-      }
-      if (batch.integration.failed > 0) {
-        batch.status = 'blocked'
-        batch.stage = 'integration'
-        batch.error = `The integrated SHA did not pass the project verification: ${batch.integration.failed} of ${checks.length} check(s) were not ok. See ${join(evidence, 'integrated-verification.md')}.`
+        const mergerBot = batch.bots?.merger === undefined ? undefined : rt.botOf(batch.bots.merger)
+        const merger = await runSession({
+          title: `${batch.id} Merger`, cwd: path, route: batch.route, role: 'verify', signal,
+          ...(mergerBot === undefined ? {} : { bot: mergerBot, task: taskFor('merger') }),
+          record: async (sessionId) => { batch.integration.session = sessionId; await persist() },
+          onConfig: (config) => { batch.integration.config = config; void persist().catch(() => {}) },
+          onSkill: (entry) => {
+            if (typeof entry?.name !== 'string') return
+            batch.integration.skills = [...(batch.integration.skills ?? []), { name: entry.name, result: entry.result, session: entry.session }]
+            void persist().catch(() => {})
+          },
+          budgetMs: rt.config.engineering?.mergerBudgetMs ?? rt.config.engineering?.verifierBudgetMs,
+          heartbeatMs: rt.config.engineering?.mergerHeartbeatMs ?? rt.config.engineering?.verifierHeartbeatMs,
+          onProgress: async (progress) => { batch.integration.progress = progress; await persist() },
+          prompt: [
+            'Engineering Merger. The batch is integrated at this commit inside its integration worktree.',
+            'Use the verify-candidate Skill to check the combined behavior and report the actual results on this SHA. Keep tracked files and branches intact.',
+            ...(mergerBot === undefined ? [] : [`You work as ${mergerBot.name}.`]),
+            `Integrated candidate ${commit}`,
+            `Approved base ${batch.base.commit}`,
+            `Approved Spec\n${batch.spec}`,
+            `Approved Tickets\n${batch.tickets.map(member => member.ticket).join('\n\n')}`,
+          ].join('\n\n'),
+        })
+        const commands = typeof merger === 'string' ? [] : merger?.commands ?? []
+        const checks = commands.filter(entry => entry.status !== 'stopped')
+        const verification = typeof merger === 'string' ? '' : merger?.verification ?? ''
+        await atomicWrite(join(evidence, 'merger.md'), `${typeof merger === 'string' ? merger : merger?.text ?? ''}\n`)
+        await atomicWrite(join(evidence, 'integrated-verification.md'), `${verification}\n`)
+        await atomicWrite(join(evidence, 'integrated-verification.json'),
+          `${JSON.stringify(verificationRecord(commands, typeof merger === 'string' ? [] : merger?.skills ?? []), null, 2)}\n`)
+        batch.integration.commands = commands.length
+        batch.integration.failed = checks.filter(entry => entry.status !== 'ok').length
+        batch.integration.verification = verification
+        await verifyUnchanged()
+        batch.integration.integrityChecked = true
+        batch.integration.finishedAt = Date.now()
+        if (checks.length > 0) batch.integration.verificationCommit = commit
         await save(batch)
-        return
+        // No run, or a command that did not pass, means the combined candidate has no
+        // recorded verification: the batch cannot be reviewed or delivered from it.
+        if (checks.length === 0) {
+          batch.status = 'blocked'
+          batch.stage = 'integration'
+          batch.error = 'The Merger recorded no project verification command for the integrated SHA; delivery needs completed combined evidence.'
+          await save(batch)
+          return
+        }
+        if (batch.integration.failed > 0) {
+          batch.status = 'blocked'
+          batch.stage = 'integration'
+          batch.error = `The integrated SHA did not pass the project verification: ${batch.integration.failed} of ${checks.length} check(s) were not ok. See ${join(evidence, 'integrated-verification.md')}.`
+          await save(batch)
+          return
+        }
       }
+      const verification = batch.integration.verification
       if (await tipOf(batch, signal) !== tip) throw new Error('The integration branch changed during the combined verification.')
       if (!wantsFinalReview(batch)) return
       // Both axes review the same integrated SHA as the Merger's own sub-work.
-      const holder = { work: batch.work, bots: batch.bots }
+      const holder = { work: batch.work, bots: batch.bots, reviews: batch.review.reviews }
       const reviewWorks = openReviewWorks(holder)
       batch.reviewWorks = holder.reviewWorks
       batch.stage = 'review'
       await save(batch)
       await reviewPair(runSession, { title: batch.id, cwd: path, route: batch.route, signal,
-        base: batch.base, commit, diff: patch, diffPath, standardsPath, verification,
+        base: batch.base, commit, diff: patch, diffPath, standardsPath, verification, completed: batch.review.reviews,
         scope: `Approved Spec\n${batch.spec}\n\nApproved Tickets\n${batch.tickets.map(member => member.ticket).join('\n\n')}`,
         record: async (role, id) => { batch.review.sessions[role] = id; await persist() },
         botFor: role => (batch.bots?.[role] === undefined ? undefined : rt.botOf(batch.bots[role])),
-        taskFor: role => ({ kind: 'batch', id: batch.id, owner: batch.owner, role }),
+        taskFor,
         onAxis: (role, text) => settleReviewWork(holder, reviewWorks, role, text),
         onConfig: (role, config) => {
           batch.review.config = { ...batch.review.config, [role]: config }
@@ -419,7 +438,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
           const next = await tipOf(batch, signal)
           if (!next || !await includes(batch, signal)(batch.base.commit, next)) throw new Error('The integration branch lost its approved base.')
           const base = await projectBase(batch.project, signal, next)
-          const { finished } = await beginMember(batch, member, base, signal, batch.retry?.id === id ? batch.retry.reason : undefined)
+          const { finished } = await beginMember(batch, member, base, signal, batch.retry?.id === id ? batch.retry : undefined)
           workers.set(id, finished.then(() => id))
         }
         if (workers.size) {
@@ -559,7 +578,9 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     if (wasActive || active.has(batch.id)) throw new Error('This Spec is still running.')
     if (batch.status === 'delivered') throw new Error('This Spec already has a delivered integration commit.')
     if (args.action === 'resume' && needsRework) return report(batch)
-    if (args.action === 'rework') {
+    const resumeMember = args.action === 'resume' && args.ticketId !== undefined
+    if (args.action === 'rework' || resumeMember) {
+      if (resumeMember && args.confirm !== true) throw new Error('Resuming a batch Ticket requires explicit confirmation.')
       if (!batch.tickets.some(member => member.id === args.ticketId)) throw new Error('Select a Ticket from this Spec.')
       const current = await records(batch, true)
       if (batch.retry && batch.retry.id !== args.ticketId && (current.get(batch.retry.id)?.attempts.at(-1).number ?? 0) <= batch.retry.attempt) {
@@ -568,13 +589,16 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       const ticket = current.get(args.ticketId)
       const last = ticket?.attempts.at(-1)
       if (!last || !Number.isSafeInteger(args.attempt) || args.attempt !== last.number) {
-        throw new Error(`Rework requires the current attempt${last ? ` (${last.number})` : ''} of this Ticket.`)
+        throw new Error(`${resumeMember ? 'Resume' : 'Rework'} requires the current attempt${last ? ` (${last.number})` : ''} of this Ticket.`)
+      }
+      if (resumeMember && (batch.integrated[args.ticketId] || !['failed', 'interrupted'].includes(last.status))) {
+        throw new Error('Only a failed or interrupted batch Ticket can resume in its retained worktree.')
       }
       const findings = Object.values(batch.review?.reviews ?? {}).flatMap(review => review.findings)
       if (!batch.failures[args.ticketId] && !['failed', 'rework', 'interrupted'].includes(last.status) && !findings.length) {
         throw new Error('Use resume for a verified candidate or select a Ticket that needs rework.')
       }
-      batch.retry = { id: args.ticketId, attempt: last.number, reason: batch.failures[args.ticketId]?.error ?? (findings.join('\n') || last.error) }
+      batch.retry = { id: args.ticketId, attempt: last.number, ...(resumeMember ? { resume: true } : {}), reason: batch.failures[args.ticketId]?.error ?? (findings.join('\n') || last.error) }
       delete batch.integrated[args.ticketId]
       delete batch.failures[args.ticketId]
       delete batch.review
@@ -590,8 +614,8 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       id: { type: 'string', required: true, description: 'Stable lowercase Spec slug' },
       spec: textParam('Approved Spec for start'), tickets: { type: 'array', items: memberSchema },
       review: { type: 'boolean', description: 'Run independent final review after combined verification (default true for start)' },
-      ticketId: textParam('Batch Ticket id for rework'), attempt: { type: 'integer', description: 'Current Ticket attempt for rework' },
-      confirm: { type: 'boolean', description: 'Explicit user confirmation for merge' },
+      ticketId: textParam('Batch Ticket id for rework or resuming an interrupted member in its Bot conversation'), attempt: { type: 'integer', description: 'Current Ticket attempt for rework or resume' },
+      confirm: { type: 'boolean', description: 'Explicit user confirmation for merge or resuming a member' },
       acceptEvidenceFor: textParam('Exact integrated SHA for merge when the user explicitly accepts its recorded evidence gaps'),
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },
     }, output,

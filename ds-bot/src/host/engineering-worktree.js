@@ -228,7 +228,7 @@ export async function openCheckout(config, base, name, signal) {
 // A failed or interrupted attempt keeps its worktree. Continue in that same
 // worktree only when Git still registers it under the configured worktrees root,
 // its marker is intact, and its history still descends from the pinned base.
-export async function openRetainedCheckout(config, base, { path: retained, branch }, signal) {
+async function retainedWorktree(config, base, retained, signal) {
   validate(config)
   if (typeof retained !== 'string' || !isAbsolute(retained)) throw new Error('A retained Ticket worktree path must be absolute.')
   let root
@@ -273,6 +273,11 @@ export async function openRetainedCheckout(config, base, { path: retained, branc
   } catch (error) {
     if (error.code !== 1) throw error
   }
+  return { path, name, currentBranch, expectedMarker }
+}
+
+export async function openRetainedCheckout(config, base, { path: retained, branch }, signal) {
+  const { path, name, currentBranch, expectedMarker } = await retainedWorktree(config, base, retained, signal)
   if (!currentBranch) throw new Error('The retained Ticket worktree must stay on its Ticket branch.')
   if (branch !== undefined && branch !== currentBranch) {
     throw new Error(`The retained Ticket worktree is on ${currentBranch}, not ${branch}.`)
@@ -333,11 +338,17 @@ export async function manualCandidate(repoPath, baseCommit, commit, source = {},
   return { commit, diff, branch, branchTip, worktree, branches }
 }
 
-export async function openAdoptedCheckout(config, base, name, commit, signal) {
+export async function openAdoptedCheckout(config, base, name, commit, signal, retained) {
   validate(config)
   requireCommit(commit)
   const path = await checkoutPath(config, base, name)
-  await git(base.repo, ['worktree', 'add', '--detach', '--quiet', path, commit], signal)
+  if (retained === undefined) {
+    await git(base.repo, ['worktree', 'add', '--detach', '--quiet', path, commit], signal)
+  } else {
+    const saved = await retainedWorktree(config, base, retained, signal)
+    if (saved.path !== path || saved.currentBranch) throw new Error('The Verifier needs its original detached worktree.')
+    await verifyCheckout(path, commit, signal)
+  }
   const marker = join(path, '.git')
   const expectedMarker = await readFile(marker, 'utf8')
 
@@ -431,12 +442,19 @@ export async function advanceIntegration(repo, branch, expected, commit, signal)
   return true
 }
 
-export async function inspectIntegration(config, base, { tip, candidate, signal }, inspect) {
+export async function inspectIntegration(config, base, { tip, candidate, signal, checkout }, inspect) {
   validate(config)
   requireCommit(tip)
   if (candidate !== undefined) requireCommit(candidate)
-  const path = await checkoutPath(config, base, `integration-${randomUUID()}`)
-  await git(base.repo, ['worktree', 'add', '--detach', '--quiet', path, tip], signal)
+  const name = checkout ?? `integration-${randomUUID()}`
+  if (!/^integration-[0-9a-f-]{36}$/.test(name)) throw new Error('Invalid integration checkout.')
+  const path = await checkoutPath(config, base, name)
+  // A hard stop can leave the inspection tree registered. A clean shutdown
+  // removes it, in which case recreate the same path for the same task.
+  const retained = checkout && await lstat(path).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  await openAdoptedCheckout(config, base, name, tip, signal, retained ? path : undefined)
   try {
     if (candidate !== undefined) {
       try { await git(path, [...AUTHOR, 'merge', '--no-ff', '--no-edit', '--no-gpg-sign', candidate], signal) } catch (error) {
@@ -454,7 +472,7 @@ export async function inspectIntegration(config, base, { tip, candidate, signal 
     await verifyCheckout(path, commit, signal)
     return result
   } finally {
-    await git(base.repo, ['worktree', 'remove', '--force', path])
+    await git(base.repo, ['worktree', 'remove', ...(retained ? [] : ['--force']), path])
   }
 }
 

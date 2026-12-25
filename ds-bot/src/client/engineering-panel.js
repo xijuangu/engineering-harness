@@ -1,5 +1,5 @@
 import { createElement as h, useEffect, useState } from 'react'
-import { taskTitle } from './task-feed.js'
+import { taskStatus, taskTitle } from './task-feed.js'
 import { hostText, t } from './i18n.js'
 
 const shortSha = sha => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '')
@@ -81,10 +81,9 @@ function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
 // The task a Bot worked, read back from its own Session: the real work behind a role,
 // not a copy kept in this panel.
 function TaskRow({ task, onOpen }) {
-  const status = task.status ?? 'running'
   return h('div', { className: 'bt-eng-task' },
     h('span', { className: 'bt-eng-mono bt-eng-task-id' }, taskTitle(task)),
-    h('span', { className: 'bt-tag' }, t(status === 'running' ? 'Running' : status === 'completed' ? 'Done' : status === 'cancelled' ? 'Cancelled' : 'Failed')),
+    h('span', { className: 'bt-tag' }, taskStatus(task)),
     task.model ? h('span', { className: 'bt-eng-mono bt-eng-task-model' }, task.model) : null,
     h('button', { type: 'button', className: 'bt-soft bt-soft-sm', 'data-session': task.sessionId, onClick: onOpen }, t('View session')))
 }

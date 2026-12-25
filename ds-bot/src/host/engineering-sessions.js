@@ -211,13 +211,14 @@ export function reviewResult(text) {
 }
 
 export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, diffPath, standardsPath,
-  verification = '', scope, record, store, onSkill, onAxis, onConfig, botFor, taskFor }) {
+  verification = '', completed, scope, record, store, onSkill, onAxis, onConfig, botFor, taskFor }) {
   const standardsSection = base.standards
     ? `Pinned repository standards\n${promptEvidence(base.standards, standardsPath)}\n\n${SMELL_BASELINE}`
     : `No repository standards file was found in this commit; apply the code-smell baseline below (judgement calls only; skip anything tooling enforces).\n\n${SMELL_BASELINE}`
   const verificationSection = `Pinned Verification Evidence\n${verification.trim() || 'No shell verification commands were recorded in the Implementer session.'}`
 
   const review = async (role, requirements) => {
+    if (completed?.[role]) return
     const seen = new Set()
     let writing = Promise.resolve()
     // Each Skill result is saved as it arrives, so a failure later in this axis does
@@ -330,25 +331,55 @@ export function sessionRunner(rt, recorded = new Set()) {
     return { ...split, ...(effort === undefined ? {} : { reasoningEffort: effort }) }
   }
 
+  function checkResume(botId, task, cwd) {
+    const { sessionId } = task.resume
+    const entry = rt.taskOf(sessionId)
+    const old = entry?.task
+    if (!old || entry.botId !== botId || old.owner !== task.owner || old.kind !== task.kind ||
+        old.id !== task.id || old.role !== task.role || old.attempt !== task.resume.attempt || old.cwd !== cwd) {
+      throw new Error('The saved Session no longer belongs to this Bot, Ticket, attempt and worktree.')
+    }
+    if (taskCancels.has(sessionId) || rt.live?.get(sessionId)?.turn !== undefined) {
+      throw new Error('The saved task Session is busy. Wait for its current turn to finish.')
+    }
+  }
+
   async function startTask({ bot, task, title, cwd, route, role, controller }) {
     if (typeof rt.createSession !== 'function' || typeof rt.taskOwners?.set !== 'function') {
       throw new Error('This Host cannot open an engineering task Session for a Bot.')
     }
     const selected = route ?? await botRoute(bot)
-    const sessionId = await rt.createSession(title, { dir: cwd })
+    const resume = task?.resume
+    let sessionId
+    if (resume) {
+      sessionId = resume.sessionId
+      checkResume(bot.id, task, cwd)
+      await ctx.workspaceRegistry.unarchiveSession(sessionId)
+      const agent = await rt.resolveAgent(sessionId)
+      if (agent.session.header.cwd !== cwd || agent.status !== 'idle') {
+        throw new Error('The saved task Session must be idle in its original worktree.')
+      }
+    } else {
+      sessionId = await rt.createSession(title, { dir: cwd })
+    }
     await rt.selectSessionModel(sessionId, selected)
     const record = { sessionId, title, kind: task?.kind ?? 'task', id: task?.id, attempt: task?.attempt,
       role: task?.role ?? role, ...(task?.work === undefined ? {} : { work: task.work }),
       ...(task?.owner === undefined ? {} : { owner: task.owner }),
       cwd, status: 'running', startedAt: Date.now(), model: `${selected.provider}/${selected.model}` }
-    ;(bot.tasks ??= []).unshift(record)
-    if (bot.tasks.length > MAX_TASKS) bot.tasks.length = MAX_TASKS
+    // One conversation in the sidebar. Each run keeps its own receipt and checks on the Ticket.
+    const priorTasks = bot.tasks
+    const priorOwner = rt.taskOwners.get(sessionId)
+    bot.tasks = [record, ...(priorTasks ?? []).filter(item => item.sessionId !== sessionId)].slice(0, MAX_TASKS)
     rt.taskOwners.set(sessionId, { botId: bot.id, task: record })
     taskCancels.set(sessionId, controller)
     try {
       await rt.save()
     } catch (error) {
       taskCancels.delete(sessionId)
+      bot.tasks = priorTasks
+      if (priorOwner) rt.taskOwners.set(sessionId, priorOwner)
+      else rt.taskOwners.delete(sessionId)
       throw error
     }
     return { sessionId, record }
@@ -381,7 +412,7 @@ export function sessionRunner(rt, recorded = new Set()) {
     }
     const disposers = []
     let stopObserving
-    let answer = ''
+    let answer
     const commands = []
     const skills = []
     const startedAt = Date.now()
@@ -443,6 +474,9 @@ export function sessionRunner(rt, recorded = new Set()) {
         lastEventAt = Date.now()
         if (event.type === 'turn/end') {
           reason = event.data?.reason
+        } else if (event.type === 'assistant/message') {
+          // A reopened conversation may have older assistant replies in its wait snapshot.
+          answer = rawTextOf(event)
         } else if (event.type === 'tool/call') {
           const callId = event.data?.callId
           const name = String(event.data?.name ?? '')
@@ -514,7 +548,7 @@ export function sessionRunner(rt, recorded = new Set()) {
       }
       await ctx.sessions?.flush?.(agent.session)
       signal.throwIfAborted()
-      answer = (result.output?.records ?? []).map(entry => textOf(entry.event?.data?.message?.content)).find(Boolean) ?? ''
+      answer ??= (result.output?.records ?? []).map(entry => textOf(entry.event?.data?.message?.content)).find(Boolean) ?? ''
     } catch (error) {
       failure = error
     }
@@ -566,6 +600,7 @@ export function sessionRunner(rt, recorded = new Set()) {
     if (failure) throw failure
     return { text: answer, commands, skills, verification, endReason, durationMs: Date.now() - startedAt, budgetMs: budget }
   }
+  run.checkResume = checkResume
   run.openTask = async sessionId => {
     if (taskCancels.has(sessionId)) openedTasks.add(sessionId)
     // DSH queues this behind an archive in flight and does nothing for a live Session.

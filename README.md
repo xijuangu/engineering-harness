@@ -40,6 +40,7 @@ Download the `.tgz` from [Engineering Harness Releases](https://github.com/xijua
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.1
 export DSH_HOME="$HOME/.engineering-harness"
+export DSH_AGENTS_HOME="$DSH_HOME/agents"
 dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.0.tgz
 dsh --profile web --host 127.0.0.1 --port 3080
 ```
@@ -81,7 +82,11 @@ For the timer's pause-and-resume ticket, agree with Chief that time stops while 
 | Researcher and Prototyper | Verify facts or try a working prototype before deciding. |
 | Debugger and Architect | Reproduce and diagnose a failure or identify concrete problems in the code's structure. |
 
-An interrupted ticket can resume from its retained worktree. Chief hands off its context automatically in long chats and can look up earlier approvals and decisions in the same chat.
+### Continuing an interrupted task
+
+Tell Chief, “Continue that ticket with the same Bot in its original conversation. Keep the changes so far.” Once confirmed, `resume` reopens the retained worktree and conversation. A new attempt on the ticket separates the earlier failure from the checks run this time. If one review stops, only that reviewer needs to continue while the commit and worktree stay unchanged. A batch member can resume individually too.
+
+Ask for `rework` to start fresh. For older tickets that kept only the worktree, or if the original Bot was deleted, ask Chief which parts it could recover. Chief hands off its own context automatically and can look up earlier approvals and decisions in the same chat.
 
 ## Development and feedback
 

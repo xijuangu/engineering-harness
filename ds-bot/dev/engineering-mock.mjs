@@ -21,18 +21,18 @@ export function engineeringReply(messages, tools, system) {
   const last = messages.at(-1)
   // After a restart, a new user message can share a block with the old tool result.
   const lastText = textOf(last?.content)
-  const fresh = mainMessages.find(message => lastText.includes(message))
+  const newTask = text => text.match(/(?:^|\n)(Engineering (?:Implementer|Verifier|Merger|(?:standards|spec) Reviewer)\.[\s\S]*)$/)?.[1]
+  const fresh = newTask(lastText) ?? mainMessages.find(message => lastText.includes(message))
   const result = fresh === undefined ? blocks(last).find(block => block.type === 'tool_result') : undefined
   const history = messages.flatMap(blocks)
   const previousTool = result === undefined ? undefined : history.find(block => block.type === 'tool_use' && block.id === result.tool_use_id)
   const response = textOf(result?.content)
   const user = messages.findLast(message => message.role === 'user'
     && (!blocks(message).some(block => block.type === 'tool_result')
-      || mainMessages.some(candidate => textOf(message.content).includes(candidate))))
+      || newTask(textOf(message.content)) || mainMessages.some(candidate => textOf(message.content).includes(candidate))))
   const userText = textOf(user?.content)
   let request = fresh ?? mainMessages.find(message => userText.includes(message)) ?? userText
-  const taskPrompt = /(?:^|\n)(Engineering (?:Implementer|(?:standards|spec) Reviewer)\.[\s\S]*)$/.exec(request)?.[1]
-  if (taskPrompt) request = taskPrompt
+  request = newTask(request) ?? request
   const currentInput = messages.slice(messages.findLastIndex(message => message.role === 'assistant') + 1)
     .map(message => textOf(message.content)).join('\n')
   const catalogs = messages.flatMap(message => textOf(message.content).match(/<available_skills>[\s\S]*?<\/available_skills>/g) ?? [])
@@ -124,6 +124,10 @@ export function engineeringReply(messages, tools, system) {
   if (request.startsWith('Engineering Implementer.')) {
     if ([...tools].some(name => ['ticket_file', 'ticket_test', 'subagent', 'workflow', 'ralph'].includes(name))) {
       return say('Unexpected delegation or PoC tool exposed to Implementer.')
+    }
+    if (request.includes(recovered.note) && request.includes('Continuing attempt')
+        && !history.some(block => block.type === 'tool_use' && block.name === 'write' && block.input?.file_path === recovered.retainedFile)) {
+      return say('The original tool call was missing from this continuation.')
     }
     if (request.includes(recovered.note) && !request.includes('Continuing attempt')) {
       if (!previousTool) return use('skill', { name: 'tdd' })

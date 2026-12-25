@@ -36970,6 +36970,13 @@ function taskTitle(task) {
   if (TASK_ROLE_LABEL[task.role]) parts.push(t(TASK_ROLE_LABEL[task.role]));
   return parts.length > 0 ? parts.join(" · ") : t("Engineering task");
 }
+function taskStatus({ status = "running" }) {
+  if (status === "running") return t("Running");
+  if (status === "completed") return t("Done");
+  if (status === "cancelled") return t("Cancelled");
+  if (status === "interrupted") return t("Stopped before finishing");
+  return t("Failed");
+}
 function BotTaskList({ bot, actions }) {
   const tasks = (bot?.tasks ?? []).slice(0, 8);
   if (tasks.length === 0) return null;
@@ -36978,12 +36985,11 @@ function BotTaskList({ bot, actions }) {
     { className: "bt-drawer-model" },
     (0, import_react51.createElement)("div", { className: "bt-section-title" }, t("Engineering tasks")),
     (0, import_react51.createElement)("div", { className: "bt-eng-tasks" }, tasks.map((task) => {
-      const status = task.status ?? "running";
       return (0, import_react51.createElement)(
         "div",
         { key: task.sessionId, className: "bt-eng-task" },
         (0, import_react51.createElement)("span", { className: "bt-eng-mono bt-eng-task-id" }, taskTitle(task)),
-        (0, import_react51.createElement)("span", { className: "bt-tag" }, t(status === "running" ? "Running" : status === "completed" ? "Done" : status === "cancelled" ? "Cancelled" : "Failed")),
+        (0, import_react51.createElement)("span", { className: "bt-tag" }, taskStatus(task)),
         (0, import_react51.createElement)("button", {
           type: "button",
           className: "bt-soft bt-soft-sm",
@@ -37085,12 +37091,11 @@ function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
   );
 }
 function TaskRow3({ task, onOpen }) {
-  const status = task.status ?? "running";
   return (0, import_react52.createElement)(
     "div",
     { className: "bt-eng-task" },
     (0, import_react52.createElement)("span", { className: "bt-eng-mono bt-eng-task-id" }, taskTitle(task)),
-    (0, import_react52.createElement)("span", { className: "bt-tag" }, t(status === "running" ? "Running" : status === "completed" ? "Done" : status === "cancelled" ? "Cancelled" : "Failed")),
+    (0, import_react52.createElement)("span", { className: "bt-tag" }, taskStatus(task)),
     task.model ? (0, import_react52.createElement)("span", { className: "bt-eng-mono bt-eng-task-model" }, task.model) : null,
     (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", "data-session": task.sessionId, onClick: onOpen }, t("View session"))
   );

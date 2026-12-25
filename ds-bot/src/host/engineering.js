@@ -27,6 +27,9 @@ const MAIN_GUIDANCE = [
   'Before merging, check the final candidate SHA, the recorded verification, the review outcomes when requested, and the target branch. Get the user’s confirmation for that candidate. If the branch moved, explain which evidence belongs to the earlier SHA and get approval to adopt the current tip before merging.',
   'When the branch tip still matches the candidate SHA in the Ticket receipt, explain any evidence gaps and their effect. If the user explicitly accepts those gaps for that SHA, pass it as acceptEvidenceFor along with confirm: true. A conditional approval only applies when its stated conditions are met.',
   'When an attempt failed or the Host stopped it, keep its worktree: report what was retained and, only after the user confirms continuing that attempt, use engineering_ticket resume with the current attempt number and confirm: true. When the user finished the work by hand and identifies its commit, use engineering_ticket adopt with the full local commit SHA, its source branch or worktree, and confirm: true. The Verifier Bot then runs the project verification in an isolated worktree and the usual independent review follows on the resulting candidate.',
+  'A message_bot follow-up goes to the Bot’s current chat. For a formal Ticket, use the engineering tools to continue its task Session.',
+  'Use resume for an interrupted task to continue the same Bot conversation with the retained work. Use rework for a fresh start. After resuming, wait for the reply and compare the Session with the source attempt before reporting what was recovered.',
+  'For a failed or interrupted batch member, use engineering_spec resume with its batch id, ticketId, current attempt and confirm: true after confirmation. Leave integrated members in place. Use rework when the user wants a fresh checkout.',
   'When an adopted candidate could not finish verification, resume its current attempt after confirmation to rerun verification and the requested review on the same SHA.',
   'When you report a Ticket or batch, its receipt lists the Skill loads recorded so far with the source Session and result. No entry for a role means no Skill load was recorded; a failed result means the call did not return the Skill body. Test and review evidence, not a load record, shows whether the work followed the Skill.',
 ].join('\n')
@@ -357,12 +360,12 @@ export function install(rt) {
       bots: attempt.bots, config: attempt.config, receipt: attempt.receipt,
       skills: attempt.skills ?? [], reviews: attempt.reviews,
       verification: attempt.status === 'running' ? undefined : attempt.verification,
-      verificationCommit: attempt.verificationCommit ?? null,
+      verificationCommit: attempt.verificationCommit ?? null, verificationFrom: attempt.verificationFrom,
       delivery: await deliveryOf(ticket),
       attemptEvidence: join(root, ticket.id, `attempt-${attempt.number}`),
       history: ticket.attempts.map(entry => ({ number: entry.number, status: entry.status, stage: entry.stage,
         base: (entry.base ?? ticket.base).commit, worktree: entry.worktree, branch: entry.branch, checkout: entry.checkout,
-        candidate: entry.candidate, verificationCommit: entry.verificationCommit ?? null,
+        candidate: entry.candidate, verificationCommit: entry.verificationCommit ?? null, verificationFrom: entry.verificationFrom,
         continuation: entry.continuation?.sourceAttempt, adopt: entry.adopt?.commit,
         bots: entry.bots, config: entry.config, receipt: entry.receipt,
         sessions: entry.sessions, reviews: entry.reviews,
@@ -500,6 +503,7 @@ export function install(rt) {
     if (from === undefined) return undefined
     const works = {}
     for (const role of REVIEW_AXES) {
+      if (attempt.reviews?.[role]) continue
       const to = attempt.bots?.[role]
       if (to === undefined) continue
       const id = `${attempt.work}:${role}`
@@ -579,6 +583,27 @@ export function install(rt) {
       { reply, closeParent: true, label: 'Spec' })
   }
 
+  function ticketTask(ticket, attempt, prior, role) {
+    const task = { kind: ticket.batch === undefined ? 'ticket' : 'batch', id: ticket.id, owner: ticket.owner,
+      attempt: attempt.number, role, ...(attempt.work === undefined ? {} : { work: attempt.work }) }
+    const { continuation } = attempt
+    const resumeRole = continuation?.reviewCommit ? REVIEW_AXES.includes(role) && !prior.reviews?.[role] : role === workRoleOf(attempt)
+    const sessionId = prior?.sessions?.[role]
+    if (continuation && resumeRole && sessionId && prior.bots?.[role] && prior.bots[role] === attempt.bots?.[role]) {
+      task.resume = { sessionId, attempt: prior.number }
+    }
+    return task
+  }
+
+  async function retainedReview(project, base, prior, signal) {
+    if (prior.adopt) {
+      const saved = await openAdoptedCheckout(project, base, prior.checkout, prior.candidate, signal, prior.worktree)
+      return () => saved.verifyUnchanged()
+    }
+    const saved = await openRetainedCheckout(project, base, { path: prior.worktree, branch: prior.branch }, signal)
+    return () => saved.verifyCandidate(prior.candidate)
+  }
+
   async function execute(ticket, attempt, signal) {
     const directory = join(root, ticket.id, `attempt-${attempt.number}`)
     let writing = Promise.resolve()
@@ -639,8 +664,8 @@ export function install(rt) {
       if (bot === undefined) throw new Error(`The ${label} Bot of this attempt is no longer on the team. Prepare the project roster and start a new attempt.`)
       return bot
     }
-    const taskOf = (role) => ({ kind: ticket.batch === undefined ? 'ticket' : 'batch', id: ticket.id, owner: ticket.owner,
-      attempt: attempt.number, role, ...(attempt.work === undefined ? {} : { work: attempt.work }) })
+    const prior = ticket.attempts.at(-2)
+    const taskOf = role => ticketTask(ticket, attempt, prior, role)
     try {
       await mkdir(directory, { recursive: true, mode: 0o700 })
       signal.throwIfAborted()
@@ -649,16 +674,35 @@ export function install(rt) {
       const standardsText = base.standards
         ? `Pinned repository standards\n${promptEvidence(base.standards, standardsPath)}`
         : 'No repository standards file was present in the pinned commit.'
-      const prior = ticket.attempts.at(-2)
       const priorFindings = prior === undefined ? '' : `\nPrevious attempt to address\n${JSON.stringify({ reviews: prior.reviews, error: prior.error, integration: attempt.retryReason })}`
       let verification = ''
       let candidate
       let reviewerCwd
       let verifyCandidate
-      if (adoption !== undefined) {
+      if (continuation?.reviewCommit) {
+        // Only the missing verdict is new. The earlier evidence still belongs to
+        // the original attempt and can only be used on that exact, clean tree.
+        reviewerCwd = prior.worktree
+        verifyCandidate = await retainedReview(ticket.project, base, prior, signal)
+        await verifyCandidate()
+        candidate = await manualCandidate(ticket.project.repo, base.commit, prior.candidate,
+          { branch: prior.branch, worktree: reviewerCwd }, signal)
+        verification = prior.verification
+        attempt.verification = verification
+        attempt.checks = prior.checks
+        attempt.verificationCommit = prior.verificationCommit
+        attempt.verificationFrom = prior.verificationFrom ?? prior.number
+        attempt.reviews = { ...prior.reviews }
+        for (const role of [workRoleOf(attempt), ...Object.keys(attempt.reviews)]) {
+          if (prior.sessions?.[role]) attempt.sessions[role] = prior.sessions[role]
+          if (prior.config?.[role]) recordConfig(role, prior.config[role])
+          if (prior.bots?.[role]) attempt.bots[role] = prior.bots[role]
+        }
+        await evidence('verification.md', `From attempt ${attempt.verificationFrom} on ${prior.candidate}\n\n${verification}\n`)
+      } else if (adoption !== undefined) {
         const source = await manualCandidate(ticket.project.repo, base.commit, adoption.commit,
           { branch: adoption.branch, worktree: adoption.worktree }, signal)
-        const adopted = await openAdoptedCheckout(ticket.project, base, attempt.checkout, adoption.commit, signal)
+        const adopted = await openAdoptedCheckout(ticket.project, base, attempt.checkout, adoption.commit, signal, continuation?.worktree)
         reviewerCwd = adopted.path
         attempt.worktree = adopted.path
         attempt.stage = 'verification'
@@ -688,6 +732,7 @@ export function install(rt) {
           },
           prompt: [
             'Engineering Verifier. Check a manually finished candidate inside its isolated Git worktree.',
+            ...(continuation ? [`Continuing attempt ${continuation.sourceAttempt}. Run the checks again on this fixed SHA and report only the new results.`] : []),
             'Use the verify-candidate Skill to choose project checks and report their real results on the fixed SHA. Keep tracked files and branches intact.',
             ...(verifierBot === undefined ? [] : [`You work as ${verifierBot.name}.`]),
             `Approved base ${base.commit}\nManual candidate ${source.commit}`,
@@ -779,7 +824,7 @@ export function install(rt) {
         // comes back under the same Ticket.
         const reviewWorks = openReviewWorks(attempt)
         await reviewPair(runSession, { title: ticket.id, cwd: reviewerCwd, route: attempt.route, signal,
-          base, commit: candidate.commit, diff: candidate.diff, verification,
+          base, commit: candidate.commit, diff: candidate.diff, verification, completed: attempt.reviews,
           diffPath: join(directory, 'candidate.diff'), standardsPath,
           scope: `Approved Spec\n${ticket.spec}\n\nApproved Ticket\n${ticket.body}`,
           record: (role, id) => recordSession(role)(id),
@@ -860,14 +905,22 @@ export function install(rt) {
   }
 
   async function archiveSessions(sessions) {
+    let changed = false
     await Promise.all(Object.values(sessions ?? {}).map(async id => {
+      const task = rt.taskOf?.(id)?.task
+      if (task?.status === 'running') {
+        task.status = 'interrupted'
+        task.settledAt = Date.now()
+        changed = true
+      }
       try { await ctx.workspaceRegistry.archiveSession(id, { stopActivity: true }) } catch (error) {
         rt.warn('engineering: could not archive interrupted Session %s: %s', id, error)
       }
     }))
+    if (changed) await rt.save()
   }
 
-  // A Host that stopped before recording an attempt cannot bring its Sessions back.
+  // Only an explicitly confirmed resume can reopen a stopped task for formal work.
   // The attempt is interrupted, its Sessions are archived, and the work it was doing
   // is closed so the next Chief turn can report the interruption from the Ticket.
   async function reconcileTicket(current) {
@@ -913,8 +966,17 @@ export function install(rt) {
     const project = await projectOfTicket(ticket.owner, ticket.project, signal)
     const roster = await rosterFor(ticket.owner, project, { create: true })
     if (roster !== undefined) {
-      await checkRoles(ticket.owner, roster, [workRoleOf(attempt), ...(wantsReview(ticket) ? REVIEW_AXES : [])])
+      const prior = ticket.attempts.at(-1)
+      const roles = attempt.continuation?.reviewCommit
+        ? REVIEW_AXES.filter(role => !prior.reviews?.[role])
+        : [workRoleOf(attempt), ...(wantsReview(ticket) ? REVIEW_AXES : [])]
+      await checkRoles(ticket.owner, roster, roles)
       attempt.bots = roleBots(ticket.owner, roster)
+      // Reject stale or busy conversations before adding an attempt, then check again when opening it.
+      for (const role of roles) {
+        const task = ticketTask(ticket, attempt, prior, role)
+        if (task.resume) runSession.checkResume(attempt.bots[role], task, prior.worktree)
+      }
       if (ticket.batch !== undefined) {
         const batchWork = batchWorkId(ticket.batch)
         if (rt.state?.works?.[batchWork] !== undefined && attempt.bots.merger !== undefined) {
@@ -940,7 +1002,59 @@ export function install(rt) {
     return reconcile ? inOrder(commands, id, read) : read()
   }
 
-  function beginMember(batch, member, base, signal, retryReason) {
+  async function continuationOptions(current, previous, signal) {
+    const sourceBase = previous.base ?? current.base
+    const continuation = {
+      sourceAttempt: previous.number, sourceRunId: previous.runId ?? null,
+      sourceStatus: previous.status, sourceError: previous.error,
+    }
+    if (['failed', 'interrupted'].includes(previous.status) && previous.stage === 'review'
+        && previous.candidate && previous.worktree && previous.verification !== undefined) {
+      const verify = await retainedReview(current.project, sourceBase, previous, signal)
+      await verify()
+      return {
+        base: sourceBase, stage: 'review', worktree: previous.worktree, branch: previous.branch,
+        checkout: previous.checkout, adopt: previous.adopt, continuation: { ...continuation, reviewCommit: previous.candidate },
+      }
+    }
+    if (previous.adopt !== undefined && (previous.status !== 'delivered' || previous.error !== undefined)) {
+      const retained = previous.worktree && previous.checkout && previous.sessions?.verifier
+      if (retained) {
+        await openAdoptedCheckout(current.project, sourceBase, previous.checkout, previous.adopt.commit, signal, previous.worktree)
+        continuation.worktree = previous.worktree
+      }
+      return {
+        base: sourceBase, stage: 'verification', checkout: retained ? previous.checkout : `adopt-${randomUUID()}`,
+        adopt: previous.adopt, continuation,
+      }
+    }
+    if (previous.status === 'delivered') throw new Error('The Ticket already has a delivered candidate.')
+    if (!previous.worktree) throw new Error(`Attempt ${previous.number} has no retained worktree to continue.`)
+    const retained = await openRetainedCheckout(current.project, sourceBase,
+      { path: previous.worktree, branch: previous.branch }, signal)
+    const changed = await retained.changes()
+    const evidence = {}
+    for (const name of ['implementer.md', 'verification.md', 'verification.json', 'candidate.diff']) {
+      evidence[name] = await exists(join(root, current.id, `attempt-${previous.number}`, name))
+    }
+    return {
+      base: sourceBase,
+      worktree: retained.path,
+      branch: retained.branch,
+      checkout: retained.name,
+      continuation: {
+        ...continuation,
+        worktree: retained.path,
+        branch: retained.branch,
+        retainedFileCount: changed.length,
+        retainedFiles: changed.slice(0, 50),
+        evidence,
+        rerunVerification: evidence['verification.md'] !== true,
+      },
+    }
+  }
+
+  function beginMember(batch, member, base, signal, retry) {
     return inOrder(commands, member.id, async () => {
       let ticket = await readMember(batch, member.id)
       if (active.has(member.id)) throw new Error('The batch Ticket is already running.')
@@ -948,7 +1062,14 @@ export function install(rt) {
         ticket = await initializeTicket({ id: member.id, batch: batch.id, owner: batch.owner,
           project: { ...batch.project }, base, spec: batch.spec, body: member.ticket, review: member.review })
       }
-      return begin(ticket, batch.route, signal, { base, retryReason })
+      if (retry?.resume) {
+        const last = ticket.attempts.at(-1)
+        if (last?.number !== retry.attempt || !['failed', 'interrupted'].includes(last.status)) {
+          throw new Error('The selected batch Ticket is no longer at the interrupted attempt.')
+        }
+        return begin(ticket, batch.route, signal, await continuationOptions(ticket, last, signal))
+      }
+      return begin(ticket, batch.route, signal, { base, retryReason: retry?.reason })
     })
   }
 
@@ -1041,42 +1162,7 @@ export function install(rt) {
       if (previous.status === 'running') throw new Error(`Attempt ${previous.number} is still running. Resume was not started.`)
       if (previous.status === 'rework') throw new Error(`Attempt ${previous.number} ended with review findings. Use rework to start from the base.`)
       if (current.merge?.mergeCommit) throw new Error('The Ticket already has a delivered candidate.')
-      const sourceBase = previous.base ?? current.base
-      const continuation = {
-        sourceAttempt: previous.number, sourceRunId: previous.runId ?? null,
-        sourceStatus: previous.status, sourceError: previous.error,
-      }
-      if (previous.adopt !== undefined && (previous.status !== 'delivered' || previous.error !== undefined)) {
-        await begin(current, routeOf(exec), exec.signal, {
-          base: sourceBase, stage: 'verification', checkout: `adopt-${randomUUID()}`,
-          adopt: previous.adopt, continuation,
-        })
-        return report(current)
-      }
-      if (previous.status === 'delivered') throw new Error('The Ticket already has a delivered candidate.')
-      if (!previous.worktree) throw new Error(`Attempt ${previous.number} has no retained worktree to continue.`)
-      const retained = await openRetainedCheckout(current.project, sourceBase,
-        { path: previous.worktree, branch: previous.branch }, exec.signal)
-      const changed = await retained.changes()
-      const evidence = {}
-      for (const name of ['implementer.md', 'verification.md', 'verification.json', 'candidate.diff']) {
-        evidence[name] = await exists(join(root, current.id, `attempt-${previous.number}`, name))
-      }
-      await begin(current, routeOf(exec), exec.signal, {
-        base: sourceBase,
-        worktree: retained.path,
-        branch: retained.branch,
-        checkout: retained.name,
-        continuation: {
-          ...continuation,
-          worktree: retained.path,
-          branch: retained.branch,
-          retainedFileCount: changed.length,
-          retainedFiles: changed.slice(0, 50),
-          evidence,
-          rerunVerification: evidence['verification.md'] !== true,
-        },
-      })
+      await begin(current, routeOf(exec), exec.signal, await continuationOptions(current, previous, exec.signal))
       return report(current)
     }
     if (args.action === 'adopt') {
@@ -1162,7 +1248,7 @@ export function install(rt) {
   }), { when: async ({ agent }) => { await rt.load(); return ownerOf(agent) !== undefined } })
 
   ctx.tools.register(defineTool({
-    name: 'engineering_ticket', description: 'Read the active project overview, start an approved Ticket, check one Ticket, resume work in its retained worktree or rerun incomplete checks on an adopted SHA, adopt a manually finished local commit, rework a specific attempt, merge a delivered Ticket, or save a delivery retrospective.',
+    name: 'engineering_ticket', description: 'Read the active project overview, start an approved Ticket, check one Ticket, resume the same Bot conversation in its retained worktree or rerun incomplete checks on an adopted SHA, adopt a manually finished local commit, rework a specific attempt, merge a delivered Ticket, or save a delivery retrospective.',
     parameters: {
       action: { type: 'string', enum: ['overview', 'start', 'status', 'resume', 'adopt', 'rework', 'retro', 'merge'], required: true },
       id: { type: 'string', description: 'Stable lowercase Ticket slug, required for actions other than overview' },

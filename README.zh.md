@@ -40,6 +40,7 @@ npm run harness --prefix ds-bot
 ```sh
 npm install -g @deepseek-ai/dsh@0.2.2-rc.1
 export DSH_HOME="$HOME/.engineering-harness"
+export DSH_AGENTS_HOME="$DSH_HOME/agents"
 dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.0.tgz
 dsh --profile web --host 127.0.0.1 --port 3080
 ```
@@ -81,7 +82,11 @@ Windows 可在源码根目录用 PowerShell 执行 `.\start.ps1`。启动器默�
 | Researcher、Prototyper | 查证事实，或先做出一个能试用的方案。 |
 | Debugger、Architect | 复现和定位故障，或从代码结构中找出具体的维护难点。 |
 
-工单中断后，可从保留的 worktree 接续。Chief 的长会话会自动换段，你仍能在原聊天回查已批准的需求与决策。
+### 任务意外中断后怎么继续
+
+告诉 Chief「在原工单、原 Bot、原会话里继续刚才的任务，保留已做的修改」。确认后，Chief 会用 `resume` 接回保留的工作目录和会话。工单会多一条尝试记录，方便你分清上次失败的位置和这次新跑的检查。如果只中断了一位评审，候选提交和工作目录都没变，Chief 可以只请这位评审继续。批次也可以单独接回中断的成员。
+
+需要从头做时，请 Chief 用 `rework` 新开会话。旧版记录只有工作目录，或原 Bot 已删除时，Chief 应说明能找回哪些内容。Chief 自身的长会话会自动换段，你仍能在原聊天回查已批准的需求与决策。
 
 ## 开发与反馈
 

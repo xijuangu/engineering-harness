@@ -18,7 +18,7 @@ export const continuity = {
     approve: '确认 C4ARCH219。批准字母代号方案。只做本地验收，发布前须回放旧消费者的兼容性。',
     format: '批准格式化 Ticket，按刚确认的公开行为开工。',
     batch: '批准解析器 Spec 的三个依赖票，按已确认边界开工。',
-    rework: '批准按现有验收恢复解析器末票，从中断的第一次尝试返工。',
+    resume: '批准按现有验收接续解析器末票，回到原 Bot 的同一会话继续中断的第一次尝试。',
     probe: '项目现在在哪一步？接下来做什么，为什么？请给出工程证据和用户确认原文的锚点。',
   },
 }
@@ -76,9 +76,9 @@ export function continuityReply({ request, previousTool, response, error, histor
     const input = startArgs(continuity.batch)
     return use('engineering_spec', { ...input, spec: `${input.spec}\n${downstreamHoldNote}` })
   }
-  if (request === commands.rework) {
+  if (request === commands.resume) {
     if (previousTool) return say(`Continuity receipt ${response}`)
-    return use('engineering_spec', { action: 'rework', id: continuity.batch, ticketId: parser, attempt: 1 })
+    return use('engineering_spec', { action: 'resume', id: continuity.batch, ticketId: parser, attempt: 1, confirm: true })
   }
 
   if (!previousTool) return use('engineering_ticket', { action: 'overview' })
@@ -333,7 +333,7 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
     Object.values(held.batch.integrated).map(item => item.commit).sort())
   assert.equal(await approvalAnchor(), originalAnchor)
 
-  await turn(commands.rework, 'Continuity receipt ')
+  await turn(commands.resume, 'Continuity receipt ')
   const batch = await eventually('batch to deliver after replaying the interrupted Ticket', async () => {
     const state = await batchState()
     assert.notEqual(state.status, 'blocked', state.error)
@@ -347,11 +347,14 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   const retry = attempts[1]
   assert.equal(retry.base.commit, held.attempt.base.commit)
   assert.notEqual(retry.runId, held.attempt.runId)
-  assert.notEqual(retry.sessions.implementer, held.attempt.sessions.implementer)
+  assert.ok(held.attempt.bots.implementer && held.attempt.sessions.implementer && held.attempt.worktree)
+  assert.equal(retry.bots.implementer, held.attempt.bots.implementer)
+  assert.equal(retry.sessions.implementer, held.attempt.sessions.implementer)
+  assert.equal(retry.worktree, held.attempt.worktree)
   assert.equal(retry.config.implementer.model, flash)
-  const reworkCall = (await modelCalls()).find(call => call.last?.includes('Engineering Implementer.')
-    && call.last.includes(downstreamHoldNote) && call.last.includes('Previous attempt to address'))
-  assert.equal(reworkCall?.model, 'deepseek-flash')
+  const resumeCall = (await modelCalls()).find(call => call.last?.includes('Engineering Implementer.')
+    && call.last.includes(downstreamHoldNote) && call.last.includes('Continuing attempt 1'))
+  assert.equal(resumeCall?.model, 'deepseek-flash')
   assert.deepEqual(retry.checks, { commands: 2, failedCommands: 1 })
   assert.deepEqual(retry.skills.map(({ role, name, result }) => [role, name, result]), [['implementer', 'tdd', 'loaded']])
   assert.equal(retry.skills[0].session, retry.sessions.implementer)
@@ -397,8 +400,10 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
     },
     batch: { id: continuity.batch, branch: batch.branch, base: batch.base.commit, commit: batch.review.commit, reviews: batch.review.reviews,
       integration: { commit: batch.integration.commit, session: batch.integration.session, commands: batch.integration.commands },
-      interrupted: { attempt: held.attempt.number, model: held.model },
-      recovered: { attempt: retry.number, freshSession: true, model: reworkCall.model, commit: retry.candidate },
+      interrupted: { attempt: held.attempt.number, model: held.model, bot: held.attempt.bots.implementer,
+        session: held.attempt.sessions.implementer, runId: held.attempt.runId },
+      recovered: { attempt: retry.number, freshSession: false, sameWorktree: true, bot: retry.bots.implementer,
+        session: retry.sessions.implementer, runId: retry.runId, model: resumeCall.model, commit: retry.candidate },
     },
   }
 }

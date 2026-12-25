@@ -649,7 +649,7 @@ test('Chinese engineering panel and Bot details localize dynamic role copy, task
 
   const implDuty = 'Build each approved Ticket in its own isolated worktree. Follow the Matt Skills (tdd, implement), record the real test commands and results, and leave the candidate commit for the Host.'
   const standardsDuty = 'Review a fixed candidate against the repository’s documented coding standards, in a new read-only Session. Give blocking findings with a file and line.'
-  const newTask = { sessionId: 'session-standards', kind: 'ticket', id: 'doc-review', attempt: 1, role: 'standards', status: 'completed', model: 'deepseek/deepseek-flash' }
+  const newTask = { sessionId: 'session-standards', kind: 'ticket', id: 'doc-review', attempt: 1, role: 'standards', status: 'interrupted', model: 'deepseek/deepseek-flash' }
   const oldTask = { sessionId: 'session-old', kind: 'task', role: 'review', status: 'completed' }
   const state = {
     activeRepo: '/repos/alpha', projects: [{ repo: '/repos/alpha', name: 'alpha' }],
@@ -701,6 +701,7 @@ test('Chinese engineering panel and Bot details localize dynamic role copy, task
     assert.doesNotMatch(text(rowOf('implementer')), /Matt Skills|Host|candidate commit/)
     assert.doesNotMatch(text(rowOf('standards')), /read-only Session|blocking findings/)
 
+    assert.match(text(rowOf('standards')), /未完成即停止/)
     // A task record binds its real Ticket, attempt and axis, in the user's language.
     const implTaskId = collect(n => n.props?.className === 'bt-eng-mono bt-eng-task-id', rowOf('implementer'))[0]
     assert.equal(text(implTaskId), '任务单 doc-update · #2 · 实施者')
@@ -728,6 +729,7 @@ test('Chinese engineering panel and Bot details localize dynamic role copy, task
     renderFn = () => expand({ type: BotTaskList, props: { bot: { id: 'bot-stand', name: 'Standards', tasks: [newTask, oldTask] }, roster: { byId: {} }, actions } }, '0')
     rerender()
     await settle()
+    assert.ok(collect(n => n.props?.className === 'bt-tag').some(node => text(node) === '未完成即停止'))
     const detailIds = collect(n => n.props?.className === 'bt-eng-mono bt-eng-task-id')
     assert.equal(text(detailIds[0]), '任务单 doc-review · #1 · 规范评审')
     assert.equal(text(detailIds[1]), '工程任务')

@@ -101,7 +101,9 @@ async function connect(url) {
   return async (endpoint, payload = {}) => {
     const response = await fetch(new URL('/api/bot', url), { method: 'POST',
       headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ endpoint, payload }),
-      signal: AbortSignal.timeout(10_000) })
+      signal: AbortSignal.timeout(30_000) }).catch(error => {
+      throw new Error(`Local Web request failed for ${endpoint}: ${error.message}`, { cause: error })
+    })
     assert.ok(response.ok, `${endpoint} returned HTTP ${response.status}`)
     const body = await response.json()
     assert.equal(body.ok, true, `${endpoint}: ${body.error?.message ?? 'unknown error'}`)
@@ -513,6 +515,8 @@ test('supports valid issue numbers', () => {
   await send(batchCommands.overview)
   await reply(/工单 issue-code-recovered 已中断，下一步确认返工。/)
   assert.equal((await attempts(recoveredEvidence))[0].status, 'interrupted')
+  const pausedBot = (await api('state')).bots.find(bot => bot.id === retained.bots.implementer)
+  assert.equal(pausedBot.tasks.find(task => task.sessionId === retained.sessions.implementer)?.status, 'interrupted')
   await send(dialogue.resume)
   await reply(/Engineering ticket receipt:.*"id":"issue-code-recovered","attempt":2,"status":"running"/)
   const recoveredReview = await eventually('recovered candidate review', async () => {
@@ -521,6 +525,16 @@ test('supports valid issue numbers', () => {
   }, 60_000)
   assert.equal(recoveredReview.worktree, retained.worktree)
   assert.equal(recoveredReview.continuation.sourceAttempt, 1)
+  assert.notEqual(recoveredReview.runId, retained.runId)
+  assert.equal(recoveredReview.bots.implementer, retained.bots.implementer)
+  assert.equal(recoveredReview.sessions.implementer, retained.sessions.implementer, 'Resume must continue the interrupted Bot conversation')
+  const taskOwner = (await api('state')).bots.find(bot => bot.id === retained.bots.implementer)
+  const tasks = taskOwner.tasks.filter(task => task.id === recovered.id)
+  assert.equal(tasks.length, 1)
+  assert.equal(tasks[0].attempt, 2)
+  const replay = await api('engineering-task-page', { owner: main, sessionId: retained.sessions.implementer })
+  assert.ok(replay.items.some(item => item.text?.includes('Continuing attempt 1')))
+  assert.ok(replay.items.some(item => item.text?.includes(recovered.note) && !item.text.includes('Continuing attempt')))
   git(repo, 'switch', '-qc', 'recovered-daily')
   await writeFile(join(gates, `${recovered.id}-review`), 'go\n')
   const resumed = await outcome(2, 'delivered', recoveredEvidence)
@@ -538,7 +552,7 @@ test('supports valid issue numbers', () => {
   assert.deepEqual(recoveredReceipt.sessions, resumed.sessions)
   assert.deepEqual(recoveredReceipt.history[1].sessions, resumed.sessions)
   assert.deepEqual(recoveredReceipt.history[0].sessions, retained.sessions)
-  console.log('PASS Main resumed the retained worktree and both reviewers saw the pinned candidate after the daily checkout moved')
+  console.log('PASS Main resumed the same Bot Session and worktree after a hard stop, and both reviewers saw the pinned candidate')
 
   // A manually finished local commit is adopted by its full SHA and reviewed.
   await send(dialogue.start.replace(example.id, adopted.id))
