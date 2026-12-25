@@ -1,4 +1,8 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { execFile } from 'node:child_process'
 import { createServer } from 'node:net'
@@ -137,11 +141,11 @@ test('a verified SMTP transport opens a fresh socket when sending', async (t) =>
   assert.equal(session.usable, true)
 })
 
-test('loading the plugin does not load mailparser', async () => {
+test('loading the plugin does not load the mail decoders', async () => {
   const script = `
     import { registerHooks } from 'node:module'
     registerHooks({ resolve(specifier, context, next) {
-      if (specifier === 'mailparser') throw new Error('mailparser loaded at import time')
+      if (['postal-mime', 'htmlparser2'].includes(specifier)) throw new Error(specifier + ' loaded at import time')
       return next(specifier, context)
     } })
     await import(${JSON.stringify(new URL('../src/host/connectors/mail/transport.js', import.meta.url).href)})
@@ -149,7 +153,7 @@ test('loading the plugin does not load mailparser', async () => {
   await execFileP(process.execPath, ['--input-type=module', '-e', script])
 })
 
-test('a mail is parsed by mailparser, loaded on the first read', async () => {
+test('the first read decodes legacy mail charsets', async () => {
   const fake = transport()
   const source = Buffer.from('From: a@b.test\r\nTo: c@d.test\r\nSubject: =?GBK?B?1tDOxA==?=\r\nMessage-ID: <1@b.test>\r\n\r\nhello')
   fake.modules.ImapFlow.prototype.getMailboxLock = async () => ({ release() {} })
@@ -157,5 +161,40 @@ test('a mail is parsed by mailparser, loaded on the first read', async () => {
   const session = await connectImap(account, { ...fake, password: 'x' })
   const { messages } = await session.read({ uid: 1 })
   assert.equal(messages[0].subject, '中文')
+  assert.equal(messages[0].text.trim(), 'hello')
+  assert.equal(messages[0].from, 'a@b.test')
+  assert.equal(messages[0].date, '')
   await session.close()
+})
+
+test('HTML-only mail preserves headers, readable content and binary attachments', async t => {
+  const fake = transport()
+  const source = Buffer.from([
+    'From: Dev Team <dev@example.test>', 'To: a@example.test, b@example.test', 'Cc: c@example.test',
+    'Date: Tue, 15 Jul 2025 12:30:00 +0800', 'References: <a@example.test> <b@example.test>',
+    'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary=sample', '',
+    '--sample', 'Content-Type: text/html; charset=utf-8', '',
+    '<style>.hidden {}</style><p>One &amp; two</p><p>Next</p><script>ignore()</script>',
+    '--sample', 'Content-Type: application/octet-stream', 'Content-Transfer-Encoding: base64',
+    'Content-Disposition: attachment; filename="sample.bin"', '', 'AP+A', '--sample--', '',
+  ].join('\r\n'))
+  fake.modules.ImapFlow.prototype.getMailboxLock = async () => ({ release() {} })
+  fake.modules.ImapFlow.prototype.fetchOne = async () => ({ source, envelope: {} })
+  const session = await connectImap(account, { ...fake, password: 'x' })
+  t.after(() => session.close())
+  const { messages: [mail] } = await session.read({ uid: 1 })
+  assert.equal(mail.from, '"Dev Team" <dev@example.test>')
+  assert.equal(mail.to, 'a@example.test, b@example.test')
+  assert.equal(mail.cc, 'c@example.test')
+  assert.equal(mail.date, '2025-07-15T04:30:00.000Z')
+  assert.deepEqual(mail.references, ['<a@example.test>', '<b@example.test>'])
+  assert.match(mail.text.trim(), /^One & two\s+Next$/)
+  assert.equal(mail.attachments[0].size, 3)
+  assert.equal('_parsed' in mail, false)
+  const dir = await mkdtemp(join(tmpdir(), 'mail-binary-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const to = join(dir, 'saved')
+  const saved = await session.saveAttachment({ uid: 1, filename: 'sample.bin', to })
+  assert.equal(saved.bytes, 3)
+  assert.deepEqual(await readFile(to), Buffer.from([0, 255, 128]))
 })

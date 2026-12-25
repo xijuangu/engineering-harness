@@ -1,8 +1,43 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // Mail transports. `connectAccount(account, deps)` returns one account session
 // behind a small interface the tools and tests share; tests inject fakes
 // through rt.config.mail.connect.
 import { Socket } from 'node:net'
 import { IMAP_ID } from './presets.js'
+
+function addressText({ name, address, group }) {
+  if (group) return `${name}: ${group.map(addressText).join(', ')};`
+  if (!name || !address) return address || name || ''
+  return `${JSON.stringify(name)} <${address}>`
+}
+
+// HTML-only messages still need a readable body without evaluating remote content.
+async function plainBody(html) {
+  if (!html) return ''
+  const { Parser } = await import('htmlparser2')
+  const hidden = new Set(['head', 'style', 'script', 'template'])
+  const breaks = new Set(['br', 'div', 'p', 'li', 'tr', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+  const parts = []
+  let depth = 0
+  let link
+  const parser = new Parser({
+    onopentag(name, attrs) {
+      if (hidden.has(name)) depth++
+      if (depth) return
+      if (breaks.has(name)) parts.push('\n')
+      if (name === 'a') link = attrs.href
+    },
+    ontext(text) { if (!depth) parts.push(text) },
+    onclosetag(name) {
+      if (hidden.has(name)) depth--
+      if (depth) return
+      if (name === 'a' && link) parts.push(` [${link}]`)
+      if (breaks.has(name) || name === 'td') parts.push('\n')
+    },
+  })
+  parser.end(html)
+  return parts.join('').replace(/\n{3,}/g, '\n\n').trim()
+}
 
 // IMAP + SMTP (imapflow + nodemailer). One live IMAP connection per account is
 // kept by the caller (QQ throttles frequent logins); on a dropped connection the
@@ -102,19 +137,20 @@ export async function connectImap(account, deps = {}) {
       const message = await imap.fetchOne(uid, { source: true, envelope: true, bodyStructure: true }, { uid: true })
       if (message === false) throw new Error('No such message')
       // Keep optional mail decoding out of plugin activation.
-      const { simpleParser } = await import('mailparser')
-      const parsed = await simpleParser(message.source)
+      const { default: PostalMime } = await import('postal-mime')
+      const parsed = await PostalMime.parse(message.source)
+      const date = new Date(parsed.date)
       return {
         uid, folder,
         messageId: parsed.messageId ?? message.envelope?.messageId ?? '',
         subject: parsed.subject ?? '',
-        from: parsed.from?.text ?? '',
-        to: parsed.to?.text ?? '',
-        cc: parsed.cc?.text ?? '',
-        date: parsed.date?.toISOString?.() ?? '',
-        text: parsed.text ?? '',
-        references: parsed.references ?? [],
-        attachments: (parsed.attachments ?? []).map((a, i) => ({ filename: a.filename ?? `attachment-${i + 1}`, size: a.size ?? 0, partId: a.partId })),
+        from: parsed.from ? addressText(parsed.from) : '',
+        to: (parsed.to ?? []).map(addressText).join(', '),
+        cc: (parsed.cc ?? []).map(addressText).join(', '),
+        date: Number.isNaN(date.valueOf()) ? '' : date.toISOString(),
+        text: parsed.text ?? await plainBody(parsed.html),
+        references: parsed.references?.match(/<[^>]+>/g) ?? [],
+        attachments: parsed.attachments.map((a, i) => ({ filename: a.filename ?? `attachment-${i + 1}`, size: a.content.byteLength, partId: a.partId })),
         _parsed: parsed,
       }
     } finally { lock.release() }
@@ -165,8 +201,8 @@ export async function connectImap(account, deps = {}) {
       const part = message._parsed.attachments.find(a => (a.filename ?? '') === filename) ?? message._parsed.attachments[0]
       if (part === undefined) throw new Error('No such attachment')
       const { writeFile } = await import('node:fs/promises')
-      await writeFile(to, part.content)
-      return { path: to, filename: part.filename ?? filename, bytes: part.size ?? part.content.length }
+      await writeFile(to, new Uint8Array(part.content))
+      return { path: to, filename: part.filename ?? filename, bytes: part.content.byteLength }
     },
     async draft({ to, cc, bcc, subject, text }) {
       const { drafts } = await special()
