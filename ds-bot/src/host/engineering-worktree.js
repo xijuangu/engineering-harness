@@ -208,12 +208,12 @@ function checkoutHandle(path, branch, name, base, signal, expectedMarker) {
     return entries.map(entry => entry.file)
   }
 
-  async function commit() {
+  async function commit(message = 'Implement the project change') {
     const changed = await changes()
     if (changed.length > 0) {
       await git(path, ['add', '-A', '--', ...changed], signal)
       await git(path, ['diff', '--cached', '--check'], signal)
-      await git(path, [...AUTHOR, 'commit', '--quiet', '--no-gpg-sign', '-m', `Implement ${name}`], signal)
+      await git(path, [...AUTHOR, 'commit', '--quiet', '--no-gpg-sign', '-m', message], signal)
     }
     const candidate = (await git(path, ['rev-parse', 'HEAD'], signal)).trim()
     if (candidate === base.commit) throw new Error('A candidate requires at least one committed file change.')
@@ -454,7 +454,13 @@ export async function advanceIntegration(repo, branch, expected, commit, signal)
   return true
 }
 
-export async function inspectIntegration(config, base, { tip, candidate, signal, checkout }, inspect) {
+async function mergeCandidate(repo, candidate, subject, signal) {
+  const title = (await git(repo, ['show', '-s', '--format=%s', candidate], signal)).trim().slice(0, 200)
+  await git(repo, [...AUTHOR, 'merge', '--no-ff', '--no-edit', '--no-gpg-sign',
+    '-m', subject, '-m', title || candidate, candidate], signal)
+}
+
+export async function inspectIntegration(config, base, { tip, candidate, signal, checkout, ticketId }, inspect) {
   validate(config)
   requireCommit(tip)
   if (candidate !== undefined) requireCommit(candidate)
@@ -469,7 +475,7 @@ export async function inspectIntegration(config, base, { tip, candidate, signal,
   await openAdoptedCheckout(config, base, name, tip, signal, retained ? path : undefined)
   try {
     if (candidate !== undefined) {
-      try { await git(path, [...AUTHOR, 'merge', '--no-ff', '--no-edit', '--no-gpg-sign', candidate], signal) } catch (error) {
+      try { await mergeCandidate(path, candidate, ticketId ? `Integrate ticket ${ticketId}` : 'Integrate ticket', signal) } catch (error) {
         throw new Error(error.stdout?.trim() || error.message, { cause: error })
       }
     }
@@ -499,7 +505,7 @@ export async function removeTicketCheckout(config, base, name, candidate) {
   await git(base.repo, ['worktree', 'remove', path])
 }
 
-export async function mergeDelivered(repoPath, { branch, commit, base, targetBranch }, signal) {
+export async function mergeDelivered(repoPath, { branch, commit, base, targetBranch, subject = 'Merge verified change' }, signal) {
   requireCommit(commit)
   const repo = await realpath(repoPath)
   if (await projectRoot(repo, signal) !== repo) {
@@ -534,7 +540,7 @@ export async function mergeDelivered(repoPath, { branch, commit, base, targetBra
     return { branch: currentBranch, merged: commit, mergeCommit: head, alreadyMerged: true }
   }
   try {
-    await git(repo, [...AUTHOR, 'merge', '--no-ff', '--no-edit', '--no-gpg-sign', commit], signal)
+    await mergeCandidate(repo, commit, subject, signal)
   } catch (error) {
     await git(repo, ['merge', '--abort'], signal).catch(() => {})
     throw new Error(error.stdout?.trim() || error.message, { cause: error })

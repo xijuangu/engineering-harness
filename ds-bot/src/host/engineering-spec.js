@@ -217,7 +217,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       signal.throwIfAborted()
       const tip = await tipOf(batch, signal)
       if (!tip || !await includes(batch, signal)(batch.base.commit, tip)) throw new Error('The integration branch lost its approved base.')
-      const commit = await inspectIntegration(batch.project, batch.base, { tip, candidate: attempt.candidate, signal }, async ({ path, commit }) => {
+      const commit = await inspectIntegration(batch.project, batch.base, { tip, candidate: attempt.candidate, ticketId: id, signal }, async ({ path, commit }) => {
         if (onIntegrate) await onIntegrate({ id, path, commit, attempt })
         return commit
       })
@@ -553,7 +553,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       if ((batch.status !== 'delivered' && !accepted) || !commit) throw new Error('Merge requires a delivered Spec batch or an explicitly accepted integrated candidate.')
       checkMergeApproval(expectedCommit, commit)
       if (batch.merge?.mergeCommit) return report(batch)
-      const result = await mergeDelivered(batch.project.repo, { branch: batch.branch, commit, base: batch.base, targetBranch }, signal)
+      const result = await mergeDelivered(batch.project.repo, { branch: batch.branch, commit, base: batch.base, targetBranch, subject: `Merge batch ${batch.id}` }, signal)
       batch.merge = { ...result, mergedAt: Date.now() }
       if (accepted) {
         const verified = batch.integration.verificationCommit === commit && batch.integration.failed === 0

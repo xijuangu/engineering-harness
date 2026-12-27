@@ -678,6 +678,9 @@ test('same-name batches keep their members, combined checks and merge in the ori
   git(second, 'update-ref', 'refs/heads/' + checkedB.branch, checkedB.commit)
   await f.spec({ action: 'merge', id, expectedCommit: checkedB.commit, confirm: true })
   assert.equal(git(second, 'rev-parse', 'HEAD^2'), checkedB.commit)
+  assert.equal(git(second, 'show', '-s', '--format=%s', 'HEAD'), 'Merge batch feature')
+  assert.equal(git(second, 'show', '-s', '--format=%s', 'HEAD^2'), 'Integrate ticket module')
+  assert.equal(git(second, 'show', '-s', '--format=%s', checkedB.tickets[0].candidate), 'Implement module')
   git(second, 'update-ref', 'refs/heads/' + checkedB.branch, f.base)
   assert.equal((await status()).delivery.final, checkedB.commit)
   assert.equal(git(f.repo, 'rev-parse', 'HEAD'), f.base)
@@ -687,7 +690,7 @@ test('an approved Ticket can skip review and reports the actual evidence before 
   const fixture = await harness(t, async ({ title, cwd }) => {
     assert.equal(title, 'small-ticket Implementer')
     await writeFile(join(cwd, 'small.mjs'), 'export const small = true\n')
-    return { text: 'Finished.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
+    return { text: 'Private work log.\nGit subject: Enable compact mode\nGit reason: Keep the timer readable in narrow windows.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
   })
 
   await fixture.call({ action: 'start', id: 'small-ticket', spec: 'Approved Spec', ticket: 'Approved Ticket', review: false })
@@ -696,6 +699,8 @@ test('an approved Ticket can skip review and reports the actual evidence before 
   assert.deepEqual(Object.keys(attempt.sessions), ['implementer'])
   const receipt = JSON.parse(await fixture.call({ action: 'status', id: 'small-ticket' }))
   assert.equal(receipt.delivery.state, 'ready')
+  assert.equal(git(fixture.repo, 'show', '-s', '--format=%B', attempt.candidate),
+    'Enable compact mode\n\nKeep the timer readable in narrow windows.\n\nTicket: small-ticket')
   assert.equal(receipt.delivery.reviewRequested, false)
   assert.equal(receipt.delivery.final, attempt.candidate)
   assert.equal(receipt.delivery.reviewed, undefined)
@@ -710,6 +715,8 @@ test('an approved Ticket can skip review and reports the actual evidence before 
   assert.equal(merged.delivery.final, attempt.candidate)
   assert.deepEqual(merged.delivery.missing, ['standards', 'spec'])
   assert.equal(git(fixture.repo, 'rev-parse', 'HEAD^2'), attempt.candidate)
+  assert.equal(git(fixture.repo, 'show', '-s', '--format=%s', 'HEAD'), 'Merge ticket small-ticket')
+  assert.match(git(fixture.repo, 'show', '-s', '--format=%b', 'HEAD'), /Enable compact mode/)
 })
 
 test('the user can accept failed verification for one exact candidate with explicit confirmation', async t => {

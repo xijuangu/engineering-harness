@@ -37,6 +37,19 @@ const MAIN_GUIDANCE = [
 const COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const wantsReview = ticket => ticket.review ?? (ticket.batch === undefined)
 
+// Only the two lines deliberately written for Git may leave the private receipt.
+function candidateMessage(id, text) {
+  const lines = typeof text === 'string' ? text.split(/\r?\n/) : []
+  const field = (label, limit) => {
+    const values = lines.filter(line => line.startsWith(label))
+    if (values.length !== 1) return
+    const value = values[0].slice(label.length).trim()
+    if (value && value.length <= limit && !value.includes('\0')) return value
+  }
+  const subject = field('Git subject:', 100) ?? `Implement ${id.replaceAll('-', ' ')}`
+  return [subject, field('Git reason:', 320), `Ticket: ${id}`].filter(Boolean).join('\n\n')
+}
+
 function commandChecks(commands) {
   const count = status => commands.filter(entry => entry.status === status).length
   const unknown = count('unknown')
@@ -792,7 +805,8 @@ export function install(rt) {
           prompt: [
             'Engineering Implementer. Work only on this Ticket inside your isolated Git worktree.',
             'Use the implement Skill for the assigned scope. Select supporting Skills such as tdd when the change warrants them. Use the standard file, search, and sandboxed bash tools to change project files and run project checks.',
-            'Leave clean changes in the worktree (or commit on this branch). The Host will verify worktree safety, create the candidate commit if needed, and pass your verification command log and Git diff to independent Standards and Spec reviewers.',
+            'Leave changes in the worktree or commit on this branch. The Host checks the worktree and creates a commit if needed.',
+            'If leaving changes for the Host, include two plain lines in your report for the public Git log: "Git subject: <short imperative change>" and "Git reason: <why it matters>". Follow project conventions. Omit personal data, paths, raw prompts and logs.',
             ...(implementerBot === undefined ? [] : [`You work as ${implementerBot.name}.`]),
             retainedText,
             standardsText,
@@ -809,7 +823,7 @@ export function install(rt) {
           throw new Error(`The Implementer ended with ${unfinished.length} verification command(s) still running or stopped; the Ticket cannot be delivered from partial evidence.`)
         }
 
-        candidate = await checkout.commit()
+        candidate = await checkout.commit(candidateMessage(ticket.id, implResult?.text))
         verifyCandidate = () => checkout.verifyCandidate(candidate.commit)
       }
 
@@ -1106,7 +1120,7 @@ export function install(rt) {
     // The delivered attempt may have started from a newer base than the Ticket's
     // original base; merge, clean up, and report from that same attempt base.
     const base = last.base ?? current.base
-    const result = await mergeDelivered(current.project.repo, { branch: last.branch, commit: last.candidate, base, targetBranch }, signal)
+    const result = await mergeDelivered(current.project.repo, { branch: last.branch, commit: last.candidate, base, targetBranch, subject: `Merge ticket ${current.id}` }, signal)
     await removeTicketCheckout(current.project, base, last.checkout ?? `${current.id}-${last.runId}`, last.candidate)
       .catch(error => rt.warn('engineering: could not clean merged Ticket %s: %s', current.id, error))
     current.merge = { ...result, ...(base?.commit ? { base: base.commit } : {}), mergedAt: Date.now() }
