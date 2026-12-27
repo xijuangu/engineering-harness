@@ -10,7 +10,10 @@ function safeText(text, redact, plain = text.normalize('NFKC')) {
 export function publicLine(line, max, redact) {
   if (typeof line !== 'string' || !line.trim() || line.length > max) return false
   const plain = line.normalize('NFKC')
-  if (/[\p{Cc}\p{Zl}\p{Zp}]|\[(?:stdout|stderr|exit code|status)\b(?!\][\\/])/iu.test(plain)) return false
+  // A complete parameter inside a path (pages/[status].tsx) is not a log
+  // prefix. A slash after a log prefix can itself begin a private path.
+  const prose = plain.replace(/[\\/]\[\w+\]/gu, '/segment')
+  if (/[\p{Cc}\p{Zl}\p{Zp}]|\[(?:stdout|stderr|exit code|status)\b/iu.test(prose)) return false
   if (/(?:^|[^\p{L}\p{M}\p{N}\p{Pe}_.-])(?:~?\/|[a-z]:[\\/]|\\\\)/iu.test(plain)) return false
   return safeText(line, redact, plain)
 }
@@ -20,10 +23,11 @@ export function publicLine(line, max, redact) {
 export function ticketMessage(id, note, redact) {
   const fallback = 'Implement the project change'
   const named = publicLine(id, 40, redact)
+  const trailer = named ? '\n\nTicket: ' + id : ''
   const title = named ? 'Implement ' + id.replaceAll('-', ' ') : fallback
-  const body = note ?? title
-  const message = named ? body + '\n\nTicket: ' + id : body
-  return safeText(message, redact) ? message : fallback
+  const message = (note ?? title) + trailer
+  if (safeText(message, redact)) return message
+  return safeText(fallback + trailer, redact) ? fallback + trailer : fallback
 }
 
 // A contributor's existing subject may contain local details. Never copy a

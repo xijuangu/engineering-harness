@@ -1000,6 +1000,20 @@ test('generated Git messages keep sensitive Ticket identifiers out of fallback t
   }
 })
 
+test('a safe Ticket stays traceable if expanding its name resembles a credential', async t => {
+  const f = await harness(t, async ({ cwd }) => {
+    await writeFile(join(cwd, 'settings.mjs'), 'export const enabled = false\n')
+    return { text: 'Checked', commandResults: [{ command: 'node --test', output: 'ok' }] }
+  })
+  const id = 'basic-settings'
+  await f.call({ action: 'start', id, spec: 'Options', ticket: 'Add', review: false })
+  const done = await f.settle(id, 1)
+  assert.equal(done.status, 'delivered', done.error)
+  const message = git(f.repo, 'show', '-s', '--format=%B', done.candidate)
+  assert.match(message, /\n\nTicket: basic-settings$/)
+  assert.doesNotMatch(message, /basic settings/i)
+})
+
 test('integration and batch merge notes do not copy a private contributor title or identifiers', async t => {
   const title = 'Source note for local-only'
   const f = await harness(t, async ({ cwd, title: role }) => {
@@ -1011,6 +1025,7 @@ test('integration and batch merge notes do not copy a private contributor title 
     return { text: 'Checked', commandResults: [{ command: 'node --test', output: 'ok' }] }
   })
   f.runtime.redactSecrets = text => text.replaceAll('local-only', '[hidden]')
+  git(f.repo, 'config', 'merge.log', 'true')
   const id = ['sk', 'batchfixture'].join('-')
   const settled = Promise.withResolvers()
   f.runtime.deliver = async message => settled.resolve(JSON.parse(message.text.split('\n').at(-1)))
@@ -1032,8 +1047,8 @@ for (const allowed of [true, false]) {
       const note = tools.get('engineering_commit_message')
       const subject = 'Update shared navigation'
       const lines = allowed
-        ? ['Fix src/app/[status]/page.tsx rendering', 'Fix src/app/[id]/page.tsx rendering', 'Support src/app/(admin)/page.tsx navigation']
-        : ['Authorization: Bearer SYNTHETIC_EXAMPLE', 'API_KEY=SYNTHETIC_EXAMPLE', '[status: ok] SYNTHETIC_TRACE', '[stderr] SYNTHETIC_TRACE']
+        ? ['Fix src/app/[status]/page.tsx rendering', 'Fix src/pages/[status].tsx', 'Update src/app/[status]', 'Fix src/app/[id]/page.tsx rendering', 'Support src/app/(admin)/page.tsx navigation']
+        : ['Authorization: Bearer SYNTHETIC_EXAMPLE', 'API_KEY=SYNTHETIC_EXAMPLE', '[status: ok] SYNTHETIC_TRACE', '[stderr] SYNTHETIC_TRACE', '[stderr]' + join(cwd, 'fixture.log'), '[stdout]' + join(cwd, 'local.log')]
       for (const reason of lines) {
         assert.match(await note.execute({ subject, reason }), allowed ? /^Saved/i : /^Not saved/i)
       }

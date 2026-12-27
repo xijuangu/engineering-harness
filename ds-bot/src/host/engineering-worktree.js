@@ -479,7 +479,8 @@ export async function advanceIntegration(repo, branch, expected, commit, signal)
 
 async function mergeCandidate(repo, candidate, note, signal) {
   const title = (await git(repo, ['show', '-s', '--format=%s', candidate], signal)).trim()
-  await git(repo, [...AUTHOR, 'merge', '--no-ff', '--no-edit', '--no-gpg-sign',
+  // Local merge.log settings must not append unfiltered contributor subjects.
+  await git(repo, [...AUTHOR, 'merge', '--no-log', '--no-ff', '--no-edit', '--no-gpg-sign',
     '-m', mergeMessage(note, title), candidate], signal)
 }
 
