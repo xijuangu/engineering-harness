@@ -259,6 +259,17 @@ test('user attribute macros preserve raw bytes without activating other attribut
   assert.equal(await checkout.read('raw.bin'), 'data\n')
 })
 
+async function mergeRawText(base, checkout, eol = '\n') {
+  await checkout.write('raw.txt', 'new\n')
+  const { commit } = await checkout.commit()
+  assert.equal(git(base.repo, 'diff', '--name-only', base.commit, commit), 'raw.txt')
+  const target = join(base.repo, 'raw.txt')
+  const earlier = new Date('2020-01-01')
+  await utimes(target, earlier, earlier)
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal(await readFile(target, 'utf8'), 'new' + eol)
+}
+
 test('user attributes can refer to a project macro and the project can unset binary', async t => {
   const config = await lineEndingClone(t, {
     attributes: { path: 'settings/git/attributes', content: 'raw.txt exact\nother.txt binary\n' },
@@ -268,10 +279,7 @@ test('user attributes can refer to a project macro and the project can unset bin
   const checkout = await openCheckout(config, base, 'macro')
   assert.equal(await checkout.read('raw.txt'), 'old\n')
   assert.equal(await checkout.read('other.txt'), 'other\r\n')
-  await checkout.write('raw.txt', 'new\n')
-  const { commit } = await checkout.commit()
-  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
-  assert.equal(await readFile(join(base.repo, 'raw.txt'), 'utf8'), 'new\n')
+  await mergeRawText(base, checkout)
   assert.equal(git(base.repo, 'status', '--porcelain'), '')
 })
 
@@ -309,10 +317,7 @@ test('user attribute macros referenced from the project cannot activate nested f
   requireExternalFilter(base.repo)
   const checkout = await openCheckout(config, base, 'nested')
   assert.equal(await checkout.read('raw.txt'), 'original\n')
-  await checkout.write('raw.txt', 'new\n')
-  const { commit } = await checkout.commit()
-  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
-  assert.equal(await readFile(join(base.repo, 'raw.txt'), 'utf8'), 'new\n')
+  await mergeRawText(base, checkout)
 })
 
 for (const [name, rules, projectRules, eol] of [
@@ -324,6 +329,10 @@ for (const [name, rules, projectRules, eol] of [
     '* text=auto\n*.txt outer\n', '\n'],
   ['unrelated user attribute on another path', '[attr]platform eol=crlf\n.gitattributes ident\n',
     '[attr]ident -text\n* text=auto\n*.txt ident\n*.txt platform\n', '\n'],
+  ['nested user macro unset by the project', '[attr]outer inner\n[attr]inner -text\n',
+    '*.txt outer\n*.txt !inner\n', '\r\n'],
+  ['nested project macro unset by the project', '[attr]outer inner\n',
+    '[attr]inner -text\n*.txt outer\n*.txt !inner\n', '\r\n'],
   ['project override of a text default', '[attr]raw -text\n', '* text=auto\n*.txt raw\n', '\n'],
   ['user definition of binary', '[attr]binary text eol=crlf\n', '*.txt binary\n', '\r\n'],
   ['project ident macro', '*.txt ident\n', '[attr]ident -text\n', '\n'],
@@ -337,16 +346,66 @@ for (const [name, rules, projectRules, eol] of [
     const base = await projectBase(config)
     const checkout = await openCheckout(config, base, 'override')
     assert.equal(await checkout.read('raw.txt'), 'old' + eol)
-    await checkout.write('raw.txt', 'new\n')
-    const { commit } = await checkout.commit()
-    const target = join(base.repo, 'raw.txt')
-    const earlier = new Date('2020-01-01')
-    await utimes(target, earlier, earlier)
-    await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
-    assert.equal(await readFile(target, 'utf8'), 'new' + eol)
+    await mergeRawText(base, checkout, eol)
     assert.equal(git(base.repo, 'status', '--porcelain'), '')
   })
 }
+
+for (const [name, extra, project] of [
+  ['path rule', 'other.txt ident\n', ''],
+  ['second macro', '[attr]extra ident\n', 'other.txt extra\n'],
+]) {
+  test('a shared user attribute macro cannot transfer a ' + name + ' between files', async t => {
+    const config = await lineEndingClone(t, {
+      attributes: { path: 'settings/git/attributes', content: '[attr]platform eol=crlf\n' + extra },
+      files: {
+        '.gitattributes': '[attr]ident -text\n* text=auto\nraw.txt ident\n*.txt platform\n' + project,
+        'raw.txt': 'old\n', 'other.txt': 'other\n',
+      },
+    })
+    const base = await projectBase(config)
+    const checkout = await openCheckout(config, base, 'shared')
+    assert.equal(await checkout.read('raw.txt'), 'old\n')
+    await mergeRawText(base, checkout)
+    assert.equal(git(base.repo, 'status', '--porcelain'), '')
+  })
+}
+
+for (const [name, userRules, before, after, expected] of [
+  ['removes an override', '*.txt -text\n', '*.txt text eol=crlf\n', '# use the global defaults\n', 'candidate\n'],
+  ['starts using a user macro', '[attr]platform eol=crlf filter=external\n', '# original\n', '*.txt platform\n', 'candidate\r\n'],
+]) {
+  test('user attributes remain isolated when the target ' + name + ' after delivery', async t => {
+    const config = await lineEndingClone(t, {
+      attributes: { path: 'settings/git/attributes', content: userRules },
+      files: { '.gitattributes': before, 'seed.md': 'original\n' },
+    })
+    const base = await projectBase(config)
+    const checkout = await openCheckout(config, base, 'concurrent')
+    await checkout.write('new.txt', 'candidate\n')
+    const { commit } = await checkout.commit()
+    await writeFile(join(base.repo, '.gitattributes'), after)
+    git(base.repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qam', 'Update text rules')
+    if (userRules.includes('filter=')) requireExternalFilter(base.repo)
+    const tip = git(base.repo, 'rev-parse', 'HEAD')
+    await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+    assert.equal(git(base.repo, 'show', '-s', '--format=%P', 'HEAD'), tip + ' ' + commit)
+    assert.equal(await readFile(join(base.repo, 'new.txt'), 'utf8'), expected)
+    // Normal Git would intentionally run the fixture's failing user filter.
+    if (!userRules.includes('filter=')) assert.equal(git(base.repo, 'status', '--porcelain'), '')
+  })
+}
+
+test('a user attribute enabling text cannot invoke a project filter through text', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { path: 'settings/git/attributes', content: '[attr]platform text\n' },
+    files: { '.gitattributes': '[attr]text filter=external\n*.txt platform\n', 'raw.txt': 'original\n' },
+  })
+  const base = await projectBase(config)
+  requireExternalFilter(base.repo)
+  const checkout = await openCheckout(config, base, 'filtered')
+  assert.equal(await checkout.read('raw.txt'), 'original\r\n')
+})
 
 test('user attributes distinguish a literal bracket in a new path from a wildcard', async t => {
   const config = await lineEndingClone(t, {

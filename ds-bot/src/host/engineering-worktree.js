@@ -240,7 +240,7 @@ function checkoutHandle(path, branch, name, base, signal, expectedMarker) {
   async function commit(message = 'Implement the project change') {
     const changed = await changes()
     if (changed.length > 0) {
-      await checkoutGit(path, ['add', '-A', '--', ...changed], signal, { paths: changed })
+      await checkoutGit(path, ['add', '-A', '--', ...changed], signal)
       await checkoutGit(path, ['diff', '--cached', '--check'], signal)
       await checkoutGit(path, [...AUTHOR, 'commit', '--quiet', '--no-gpg-sign', '-m', message], signal)
     }
@@ -499,7 +499,7 @@ async function mergeCandidate(repo, candidate, note, signal) {
   const title = (await git(repo, ['show', '-s', '--format=%s', candidate], signal)).trim()
   // Local merge.log settings must not append unfiltered contributor subjects.
   await checkoutGit(repo, [...AUTHOR, 'merge', '--no-log', '--no-ff', '--no-edit', '--no-gpg-sign',
-    '-m', mergeMessage(note, title), candidate], signal, { tree: candidate })
+    '-m', mergeMessage(note, title), candidate], signal)
 }
 
 export async function inspectIntegration(config, base, { tip, candidate, signal, checkout, ticketId, redact }, inspect) {
@@ -582,7 +582,7 @@ export async function mergeDelivered(repoPath, { branch, commit, base, targetBra
   try {
     await mergeCandidate(repo, commit, { subject, id, redact }, signal)
   } catch (error) {
-    await checkoutGit(repo, ['merge', '--abort'], signal, { tree: 'HEAD' }).catch(() => {})
+    await checkoutGit(repo, ['merge', '--abort'], signal).catch(() => {})
     throw new Error(error.stdout?.trim() || error.message, { cause: error })
   }
   const mergeCommit = (await git(repo, ['rev-parse', 'HEAD'], signal)).trim()
