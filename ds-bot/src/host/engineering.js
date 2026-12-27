@@ -23,7 +23,8 @@ function commitNote(id, redact) {
   let note
   function publicLine(line, max) {
     if (typeof line !== 'string' || !line.trim() || line.length > max) return false
-    if (/[\p{Cc}\p{Zl}\p{Zp}]|\[(?:stdout|stderr|exit code|status)\b|(?:^|[\s"'(\x60=:])(?:~?\/|[a-z]:[\\/]|\\\\)/iu.test(line)) return false
+    if (/[\p{Cc}\p{Zl}\p{Zp}]|\[(?:stdout|stderr|exit code|status)\b/iu.test(line)) return false
+    if (/(?:^|[\s\p{Ps}\p{Pi}\p{Pf}"'\x60=:：])(?:~?\/|[a-z]:[\\/]|\\\\)/iu.test(line)) return false
     return !looksSecret(line) && (!redact || redact(line) === line)
   }
   const tool = defineTool({

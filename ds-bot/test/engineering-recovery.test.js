@@ -788,7 +788,9 @@ test('public commit notes stay local to the Implementer and reject unsafe values
     }
     assert.ok(note)
     const subject = 'Update settings'
-    for (const reason of ['[stdout] SYNTHETIC_TRACE', `See "${cwd}"`, 'Read C:\\private', 'PROTECTED_VALUE', 'line\nbreak']) {
+    assert.match(await note.execute({ subject, reason: 'Share src/settings defaults with the UI' }), /^saved/i)
+    for (const reason of ['[stdout] SYNTHETIC_TRACE', `See "${cwd}"`, 'Read C:\\private', 'PROTECTED_VALUE', 'line\nbreak',
+      `修复“${cwd}”的保存问题`, `查看「${cwd}」`, `目录：${cwd}`, `See [${cwd}]`, '查看“C:\\private\\log”']) {
       assert.match(await note.execute({ subject, reason }), /not saved/i)
     }
     await writeFile(join(cwd, 'setting.mjs'), 'export const result = true\n')
