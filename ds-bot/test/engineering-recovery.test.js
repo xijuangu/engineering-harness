@@ -1233,6 +1233,38 @@ test('both review axes still check the pinned candidate after the daily checkout
   }
 })
 
+test('the single batch receipt includes member review advice even without final review', async t => {
+  const suggestions = ['count.mjs:1 consider a descriptive name when another counter is added.']
+  const f = await harness(t, async ({ title, cwd }) => {
+    if (title.endsWith('Implementer')) await writeFile(join(cwd, 'count.mjs'), 'export const n = 1\n')
+    if (title.endsWith('standards Reviewer')) return JSON.stringify({ verdict: 'pass', findings: [], suggestions })
+    if (title.endsWith('spec Reviewer')) return pass
+    return { text: 'Verified', commandResults: [{ command: 'node --test', output: 'ok' }] }
+  })
+  const settled = Promise.withResolvers()
+  f.runtime.deliver = async message => {
+    f.deliveries.push(message)
+    settled.resolve()
+  }
+  const id = 'count-batch'
+  await f.spec({ action: 'start', id, spec: 'Count', review: false,
+    tickets: [{ id: 'count', ticket: 'Add a count', review: true }] })
+  await settled.promise
+  const status = await f.spec({ action: 'status', id })
+  assert.equal(status.status, 'delivered', status.error)
+  assert.equal(f.deliveries.length, 1)
+  const receipt = JSON.parse(f.deliveries[0].text.split('\n').at(-1))
+  assert.deepEqual(receipt.tickets, status.tickets)
+  assert.equal(receipt.reviewRequested, false)
+  assert.deepEqual(receipt.reviews, {})
+  const [member] = receipt.tickets
+  assert.equal(member.id, 'count')
+  assert.equal(member.attempt, 1)
+  assert.equal(member.candidate, (await f.settle('count', 1)).candidate)
+  assert.deepEqual(member.reviews?.standards?.suggestions, suggestions)
+  assert.equal(member.reviews.spec.verdict, 'pass')
+})
+
 test('a review rework starts a new candidate SHA and a fresh reviewer pair', async t => {
   let implementations = 0
   let standardsReviews = 0

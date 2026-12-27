@@ -177,7 +177,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         const failure = batch.failures[id]
         const waitingFor = blockedBy.filter(dependency => !batch.integrated[dependency])
         return { id, attempt: attempt?.number, candidate: attempt?.candidate, commit: integrated?.commit, waitingFor,
-          sessions: attempt?.sessions, bots: attempt?.bots,
+          sessions: attempt?.sessions, bots: attempt?.bots, reviews: attempt?.reviews,
           status: integrated ? 'integrated' : failure ? 'blocked' : attempt?.status ?? (waitingFor.length ? 'waiting' : 'queued'),
           error: failure?.error ?? attempt?.error }
       }),
