@@ -23,9 +23,13 @@ function commitNote(id, redact) {
   let note
   function publicLine(line, max) {
     if (typeof line !== 'string' || !line.trim() || line.length > max) return false
-    if (/[\p{Cc}\p{Zl}\p{Zp}]|\[(?:stdout|stderr|exit code|status)\b/iu.test(line)) return false
-    if (/(?:^|[\s\p{Ps}\p{Pi}\p{Pf}"'\x60=:：])(?:~?\/|[a-z]:[\\/]|\\\\)/iu.test(line)) return false
-    return !looksSecret(line) && (!redact || redact(line) === line)
+    // Check compatibility forms (including full-width punctuation) without
+    // rewriting an accepted public message in the project's Git history.
+    const plain = line.normalize('NFKC')
+    if (/[\p{Cc}\p{Zl}\p{Zp}]|\[(?:stdout|stderr|exit code|status)\b/iu.test(plain)) return false
+    if (/(?:^|[^\p{L}\p{M}\p{N}_.-])(?:~?\/|[a-z]:[\\/]|\\\\)/iu.test(plain)) return false
+    const safe = text => !looksSecret(text) && (!redact || redact(text) === text)
+    return safe(line) && (plain === line || safe(plain))
   }
   const tool = defineTool({
     name: 'engineering_commit_message',
