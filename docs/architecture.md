@@ -18,7 +18,7 @@ DSH provides the model, tools, sandbox and Sessions. DS Bot owns identity, chat 
 
 ## Reviews and handoff
 
-A reviewer explains each blocker and its impact in `findings`. A possible code smell can be a useful `suggestion` even when the change passes. The receipt preserves `suggestions` for Chief. Only blockers go back to the Implementer as required fixes. When the base matches, a fresh attempt can inspect the previous candidate by commit and keep the parts that worked.
+A reviewer explains each blocker and its impact in `findings`. A reviewer can flag a possible code smell in `suggestions` even when the change passes. The receipt preserves these notes for Chief. Only blockers go back to the Implementer as required fixes. When the base matches, a fresh attempt can inspect the previous candidate by commit and keep the parts that worked.
 
 When the plugin creates a commit, Implementer can supply a public subject and reason through `engineering_commit_message`. Without a usable note, the commit uses the Ticket name. Private reports remain separate from the public log.
 
