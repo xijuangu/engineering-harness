@@ -59,6 +59,7 @@ async function checkoutRules(cwd, signal) {
 }
 
 const TEXT_FIELDS = ['text', 'crlf', 'eol']
+const activatesMacro = fields => fields.some(field => TEXT_FIELDS.includes(field))
 const RESET_CONVERSIONS = ['!diff', '!merge', '!conflict-marker-size', '!whitespace', '!working-tree-encoding', '!ident', '!filter']
 const ATTRIBUTE_BUFFER = 64 * 1024 * 1024
 const BATCH_SIZE = 2048
@@ -91,7 +92,7 @@ function attributeField(name, value) {
 // A project may define a macro named "text" that also starts a filter.
 // Git evaluates flags right to left, so guard these indirect effects first.
 function textRule(pattern, fields, conversions = RESET_CONVERSIONS) {
-  const guards = fields.some(field => TEXT_FIELDS.includes(field)) ? conversions : []
+  const guards = activatesMacro(fields) ? conversions : []
   return [pattern, ...fields, ...guards].join(' ')
 }
 
@@ -105,54 +106,59 @@ async function withAttributes(text, run) {
   }
 }
 
-// User macros called by the project can override its defaults. Give Git
-// a unique attribute to tell which of the active names are user macros.
-// This file is used only for check-attr, never for a checkout.
-async function macroRules(cwd, file, empty, names, signal) {
-  if (!names.size) return []
-  const marker = 'probe-' + randomUUID()
-  const raw = (await readFile(file, 'utf8')).split(/\r?\n/).map(line => line ? line + ' ' + marker : '')
-  const probes = []
-  for (const key of names.keys()) {
-    const path = marker + '-' + probes.length
-    probes.push(path)
-    raw.push('/' + path + ' !' + marker + ' !text !crlf !eol', '/' + path + ' ' + key)
+// Shared macros can also affect paths that have no project text default.
+// Ask Git about every caller in batches, including those in other directories.
+async function inspectCallers(cwd, source, paths, file, signal, inspect) {
+  const entries = [...paths]
+  for (let start = 0; start < entries.length; start += BATCH_SIZE) {
+    const batch = entries.slice(start, start + BATCH_SIZE)
+    const input = batch.map(([path]) => path).join('\0') + '\0'
+    const resolved = await attributesByPath(cwd, source, input, file, signal, ['--all'])
+    for (const [path, caller] of batch) inspect(caller, resolved.get(path))
   }
-  return withAttributes(raw.join('\n') + '\n', async probe => {
-    const found = await attributesByPath(cwd, empty, probes.join('\0') + '\0', probe, signal, ['--all'])
-    const result = []
-    let i = 0
-    for (const [key, { fields, paths }] of names) {
-      const values = found.get(probes[i++])
-      if (values?.get(marker) !== 'set') continue
-      // Keep separate macros separate even when they occur on the same
-      // path. A macro referring to a project definition needs that path's
-      // resolved fields because the empty tree cannot see the definition.
-      const own = TEXT_FIELDS.filter(name => values.has(name)).map(name => attributeField(name, values.get(name)))
-      result.push({ pattern: '[attr]' + key, fields: own.length ? own : fields, paths })
-    }
-    return result
-  })
 }
 
-// The original user macro may contain resets that do not survive text-only
-// projection. Ask Git about the actual projection before using it, so we
-// neither activate a filter nor turn off a project merge driver.
+// Mask just this name for a second query with the project in scope.
+// The difference includes explicit resets and nested project macros
+// without borrowing a sibling macro's fields.
+async function macroRules(cwd, file, source, names, signal) {
+  if (!names.size) return []
+  const user = await readFile(file, 'utf8')
+  const result = []
+  for (const [name, paths] of names) {
+    const pattern = '[attr]' + name
+    const fields = new Map()
+    // Leave Git's built-in binary definition in effect in the control.
+    const mask = pattern + (name === 'binary' ? ' -diff -merge -text' : ' probe-' + randomUUID())
+    await withAttributes(user + '\n' + mask + '\n', masked =>
+      inspectCallers(cwd, source, paths, masked, signal, ({ text }, without) => {
+        for (const field of TEXT_FIELDS) {
+          const value = text?.get(field)
+          if (without?.get(field) !== value) fields.set(field, attributeField(field, value))
+        }
+      }))
+    if (fields.size) result.push({ pattern, fields: [...fields.values()], paths })
+  }
+  return result
+}
+
+// Ask Git about the actual projection before using it, so we neither
+// activate a filter nor turn off an existing project merge driver.
 async function protectMacros(cwd, source, macros, rules, signal) {
   const trial = macros.map(({ pattern, fields }) => [pattern, ...fields].join(' '))
-  if (!macros.some(({ fields }) => fields.some(field => TEXT_FIELDS.includes(field)))) return trial
+  if (!macros.some(({ fields }) => activatesMacro(fields))) return trial
   return withAttributes([...trial, ...rules].join('\n') + '\n', async file => {
     const result = []
     for (const { pattern, fields, paths } of macros) {
-      const input = [...paths.keys()].join('\0') + '\0'
-      const actual = await attributesByPath(cwd, source, input, file, signal, ['--all'])
-      const guards = RESET_CONVERSIONS.filter(reset => {
-        const key = reset.slice(1)
-        for (const [path, local] of paths) {
-          if (actual.get(path)?.get(key) !== local.get(key)) return true
-        }
-        return false
-      })
+      const guards = new Set()
+      if (activatesMacro(fields)) {
+        await inspectCallers(cwd, source, paths, file, signal, ({ local }, actual) => {
+          for (const reset of RESET_CONVERSIONS) {
+            const key = reset.slice(1)
+            if (actual?.get(key) !== local.get(key)) guards.add(reset)
+          }
+        })
+      }
       result.push(textRule(pattern, fields, guards))
     }
     return result
@@ -178,6 +184,7 @@ async function checkoutAttributes(cwd, file, context, signal, marker, baseline) 
   const empty = (await git(cwd, ['hash-object', '-t', 'tree', '--stdin'], signal, { input: Buffer.alloc(0) })).trim()
   const rules = []
   const names = new Map()
+  const overrides = new Set()
   for (let start = 0; start < paths.length; start += BATCH_SIZE) {
     const batch = paths.slice(start, start + BATCH_SIZE)
     const input = batch.join('\0') + '\0'
@@ -190,24 +197,25 @@ async function checkoutAttributes(cwd, file, context, signal, marker, baseline) 
       const fallback = defaults.get(path)
       const specified = key => local?.get(key) !== marker
       const fromUser = key => text?.get(key) !== (specified(key) ? local?.get(key) : undefined)
+      if (local) {
+        const override = TEXT_FIELDS.some(key => specified(key) && fromUser(key))
+        for (const [key, value] of local) {
+          if (value !== 'set') continue
+          if (override) overrides.add(key)
+          if (!names.has(key)) names.set(key, new Map())
+          names.get(key).set(path, { local, text })
+        }
+      }
       if (!fallback && !TEXT_FIELDS.some(fromUser)) continue
       const pattern = JSON.stringify('/' + path.replace(/[\\*?[\]]/g, '\\$&'))
       const fields = TEXT_FIELDS.map(key => attributeField(key, fromUser(key) ? text?.get(key) :
         (context.rollback || specified(key)) ? fallback?.get(key) : undefined))
-      if (local && TEXT_FIELDS.some(key => specified(key) && fromUser(key))) {
-        const overrides = TEXT_FIELDS.filter(fromUser).map(name => attributeField(name, text?.get(name)))
-        for (const [key, value] of local) {
-          if (value !== 'set') continue
-          const entry = names.get(key) ?? { fields: overrides, paths: new Map() }
-          entry.paths.set(path, local)
-          names.set(key, entry)
-        }
-      }
       rules.push(textRule(pattern, fields))
     }
   }
   if (!rules.length) return
-  const macros = await macroRules(cwd, file, empty, names, signal)
+  for (const key of names.keys()) if (!overrides.has(key)) names.delete(key)
+  const macros = await macroRules(cwd, file, source, names, signal)
   const definitions = await protectMacros(cwd, source, macros, rules, signal)
   return [...definitions, ...rules].join('\n') + '\n'
 }

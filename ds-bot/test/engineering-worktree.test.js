@@ -343,6 +343,50 @@ async function checkTextRoundTrip(config, eol = '\n') {
   assert.equal(git(base.repo, 'status', '--porcelain'), '')
 }
 
+for (const [macro, defaults, eol] of [
+  ['!text eol=crlf', '-text', '\r\n'],
+  ['text !eol', 'text=auto eol=crlf', '\n'],
+]) {
+  test('a user attribute macro keeps the reset in ' + macro, async t => {
+    const config = await lineEndingClone(t, {
+      global: '[core]\n  autocrlf = false\n',
+      attributes: { content: '[attr]platform ' + macro + '\n' },
+      files: { '.gitattributes': '* ' + defaults + '\n*.txt platform\n', 'raw.txt': 'old\n' },
+    })
+    assert.equal(await readFile(join(config.repo, 'raw.txt'), 'utf8'), 'old' + eol)
+    await checkTextRoundTrip(config, eol)
+  })
+}
+
+test('a user attribute macro can combine a project macro with its own line ending', async t => {
+  const config = await lineEndingClone(t, {
+    global: '[core]\n  autocrlf = false\n',
+    attributes: { content: '[attr]platform inner eol=crlf\n' },
+    files: { '.gitattributes': '[attr]inner -text\n*.txt !text\n*.txt platform\n', 'raw.txt': 'old\n' },
+  })
+  assert.equal(await readFile(join(config.repo, 'raw.txt'), 'utf8'), 'old\n')
+  await checkTextRoundTrip(config)
+})
+
+test('a shared user attribute macro cannot invoke a filter on a path with no text default', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { content: '[attr]platform text !filter\n' },
+    files: {
+      '.gitattributes': '[attr]text filter=external\nfoo.txt text=auto\n*.txt platform\nfoo.txt !filter\n',
+      'foo.txt': 'first\n', 'bar.txt': 'other\n',
+    },
+  })
+  const base = await projectBase(config)
+  requireExternalFilter(base.repo)
+  const checkout = await openCheckout(config, base, 'shared')
+  assert.equal(await checkout.read('bar.txt'), 'other\r\n')
+  await checkout.write('bar.txt', 'changed\n')
+  const { commit } = await checkout.commit()
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal(await readFile(join(base.repo, 'bar.txt'), 'utf8'), 'changed\r\n')
+  assert.equal(git(base.repo, 'status', '--porcelain'), '')
+})
+
 for (const [name, rules, projectRules, eol] of [
   ['existing project macro beside a user macro', '[attr]platform eol=crlf\n',
     '[attr]ident -text\n* text=auto\n*.txt ident\n*.txt platform\n', '\n'],
