@@ -37,4 +37,6 @@ Chief now gets guidance to recommend a direction and ask about consequential dec
 
 Two fresh probes (`aabed8c9` and `8c5dff39`) presented one choice before implementation. Read question cards as well as chat messages. Plain text alone missed a question. On a separate copy of the existing timer, the first probe also added yesterday's total directly and took the clean clone from 31 to 32 tests. A browser check covered two simulated midnights.
 
+Both choice cards used framework names. After a change asking Chief to describe observable outcomes, a third fresh team (`8d7c2a42`) got the same initial request. It offered a standalone app, a menu bar tool or a local web page. It explained its recommendation and platform limits, then waited with the repository still empty. This is one observation.
+
 A scripted model verified candidate comparison and the return of optional suggestions. Their effect on real rework remains unmeasured. These follow-ups are outside the ten-round totals.
