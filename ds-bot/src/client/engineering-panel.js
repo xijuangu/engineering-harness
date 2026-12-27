@@ -4,28 +4,36 @@ import { hostText, t } from './i18n.js'
 
 const shortSha = sha => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '')
 
-function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
-  const [confirming, setConfirming] = useState(false)
-  const [diffOpen, setDiffOpen] = useState(false)
-  const [diff, setDiff] = useState(null)
+function DeliveryRow({ kind, item, owner, actions, run, onReload, readOnly }) {
+  const [approved, setApproved] = useState(null)
+  const [viewing, setViewing] = useState(null)
+  const [record, setDiff] = useState(null)
   const [diffError, setDiffError] = useState(null)
   const [diffLoading, setDiffLoading] = useState(false)
   const sha = kind === 'batch' ? item.commit : item.candidate
   const mergeKey = `${kind}:${item.id}`
-  const isDelivered = item.status === 'delivered' && !item.merged
+  const confirming = Boolean(sha) && approved === sha
+  const diffOpen = Boolean(sha) && viewing === sha
+  const diff = record?.sha === sha ? record : null
+  const isDelivered = !readOnly && Boolean(sha) && item.status === 'delivered' && !item.merged && !item.batch
   const canDiff = Boolean(sha) && Boolean(actions?.engineeringDiff)
     && (item.status === 'delivered' || item.merged === true) && (kind === 'batch' || !item.batch)
   const toggleDiff = async () => {
     if (diffOpen) {
-      setDiffOpen(false)
+      setViewing(null)
       return
     }
-    setDiffOpen(true)
+    setViewing(sha)
     if (diff !== null || diffLoading) return
     setDiffLoading(true)
     setDiffError(null)
     try {
-      setDiff(await actions.engineeringDiff({ owner, kind, id: item.id }))
+      const result = await actions.engineeringDiff({ owner, kind, id: item.id })
+      if (result.sha !== sha) {
+        await onReload()
+        return
+      }
+      setDiff(result)
     } catch (error) {
       setDiffError(error?.message ?? String(error))
     } finally {
@@ -34,8 +42,8 @@ function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
   }
   const confirmMerge = async () => {
     const call = kind === 'batch' ? actions.engineeringMergeBatch : actions.engineeringMergeTicket
-    const ok = await run(call({ owner, id: item.id, confirm: true }).then(() => onReload()))
-    if (ok) setConfirming(false)
+    const ok = await run(call({ owner, id: item.id, confirm: true, expectedCommit: sha }).then(() => onReload()))
+    if (ok) setApproved(null)
   }
   return h('div', { className: 'bt-eng-item', 'data-key': mergeKey },
     h('div', { className: 'bt-eng-item-head' },
@@ -69,12 +77,13 @@ function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
       : null,
     isDelivered && !confirming
       ? h('div', { className: 'bt-eng-actions' },
-          h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setConfirming(true) }, t('Merge…')))
+          h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setApproved(sha) }, t('Merge…')))
       : null,
     isDelivered && confirming
       ? h('div', { className: 'bt-eng-actions' },
+          h('span', { className: 'bt-eng-mono' }, sha),
           h('button', { type: 'button', className: 'bt-soft bt-soft-sm bt-eng-confirm', onClick: confirmMerge }, t('Confirm merge')),
-          h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setConfirming(false) }, t('Cancel')))
+          h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setApproved(null) }, t('Cancel')))
       : null)
 }
 
@@ -219,8 +228,8 @@ export function EngineeringSection({ owner, roster, actions, run }) {
     tickets.length === 0 && batches.length === 0
       ? h('div', { className: 'bt-note' }, t('No tickets or batches yet.'))
       : h('div', { className: 'bt-eng-list' },
-          batches.map(item => h(DeliveryRow, { key: `b:${item.id}`, kind: 'batch', item, owner, actions, run, onReload: load })),
-          tickets.map(item => h(DeliveryRow, { key: `t:${item.id}`, kind: 'ticket', item, owner, actions, run, onReload: load }))))
+          batches.map(item => h(DeliveryRow, { key: JSON.stringify([owner, activeRepo, 'batch', item.id, item.attempt, item.commit]), readOnly, kind: 'batch', item, owner, actions, run, onReload: load })),
+          tickets.map(item => h(DeliveryRow, { key: JSON.stringify([owner, activeRepo, 'ticket', item.id, item.attempt, item.candidate]), readOnly, kind: 'ticket', item, owner, actions, run, onReload: load }))))
 }
 
 export function EngineeringPage({ roster, actions, run, Section }) {

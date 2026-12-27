@@ -8,6 +8,12 @@ export const ticketId = /^[a-z0-9][a-z0-9-]{0,39}$/
 const INLINE_EVIDENCE = 16_000
 export const textParam = description => ({ type: 'string', description })
 
+export function checkMergeApproval(expectedCommit, candidate) {
+  if (typeof candidate !== 'string' || expectedCommit !== candidate || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(candidate)) {
+    throw new Error('Confirm the current candidate by its full SHA. Refresh the delivery and review it again.')
+  }
+}
+
 export function requiredText(value, label) {
   if (typeof value !== 'string' || !value.trim() || value.length > 12_000) throw new Error(`${label} must be non-empty and at most 12,000 characters.`)
   return value.trim()

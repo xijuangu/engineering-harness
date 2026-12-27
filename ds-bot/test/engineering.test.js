@@ -664,15 +664,15 @@ test('delivered standalone Ticket merges via --no-ff only after explicit confirm
   }))
 
   await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'feat-1' }), /explicit confirmation/i)
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'feat-1', confirm: true }, 'worker'), /Main Bot/)
+  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'feat-1', confirm: true, expectedCommit: commit }, 'worker'), /Main Bot/)
   assert.equal(execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), baseCommit)
 
   execFileSync('git', ['-C', repo, 'switch', '-qc', 'maintenance'])
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'feat-1', confirm: true }), /expected/)
+  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'feat-1', confirm: true, expectedCommit: commit }), /expected/)
   assert.equal(execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), baseCommit)
   execFileSync('git', ['-C', repo, 'switch', '-q', targetBranch])
 
-  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'feat-1', confirm: true }))
+  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'feat-1', confirm: true, expectedCommit: commit }))
   assert.equal(merged.merge.branch, targetBranch)
   assert.equal(merged.merge.merged, commit)
   assert.equal(execFileSync('git', ['-C', repo, 'show', '-s', '--format=%P', merged.merge.mergeCommit], { encoding: 'utf8' }).trim(), `${baseCommit} ${commit}`)
@@ -680,7 +680,7 @@ test('delivered standalone Ticket merges via --no-ff only after explicit confirm
   assert.doesNotMatch(execFileSync('git', ['-C', repo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' }), /feat-1-run-1/)
 
   // Idempotent on repeat merge
-  const again = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'feat-1', confirm: true, targetBranch }))
+  const again = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'feat-1', confirm: true, expectedCommit: commit, targetBranch }))
   assert.equal(again.merge.mergeCommit, merged.merge.mergeCommit)
 
   // Non-delivered ticket rejected
@@ -745,7 +745,7 @@ test('a delivered Ticket merges, cleans, and reports from its attempt base when 
     }],
   }))
 
-  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'feat-attempt', confirm: true }))
+  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'feat-attempt', confirm: true, expectedCommit: commit }))
   assert.equal(merged.base, attemptBase)
   assert.equal(merged.merge.merged, commit)
   assert.equal(execFileSync('git', ['-C', repo, 'show', '-s', '--format=%P', merged.merge.mergeCommit], { encoding: 'utf8' }).trim(), `${attemptBase} ${commit}`)
@@ -815,7 +815,7 @@ test('delivery waits for the final SHA to match the reviewed candidate, then mer
   assert.match(blocked.delivery.reason, new RegExp(`final SHA ${moved}`))
   assert.match(blocked.delivery.reason, new RegExp(`reviewed candidate ${reviewed}`))
 
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'final-sha', confirm: true }), error =>
+  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'final-sha', confirm: true, expectedCommit: reviewed }), error =>
     error.message.includes(`final SHA ${moved}`) && /project verification/.test(error.message)
       && /Standards review/.test(error.message) && /Spec review/.test(error.message))
   assert.equal(execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), baseCommit)
@@ -824,7 +824,7 @@ test('delivery waits for the final SHA to match the reviewed candidate, then mer
   execFileSync('git', ['-C', checkout.path, 'reset', '--hard', reviewed])
   assert.equal(JSON.parse(await call('engineering_ticket', { action: 'status', id: 'final-sha' })).delivery.state, 'ready')
 
-  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'final-sha', confirm: true }))
+  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'final-sha', confirm: true, expectedCommit: reviewed }))
   assert.equal(merged.merge.merged, reviewed)
   assert.equal(merged.delivery.state, 'merged')
   assert.equal(merged.attempt, 1)
@@ -840,7 +840,7 @@ test('delivery waits for the final SHA to match the reviewed candidate, then mer
   assert.equal(afterMove.delivery.state, 'merged')
   assert.equal(afterMove.delivery.final, reviewed)
   assert.equal(afterMove.delivery.reviewed, reviewed)
-  const replay = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'final-sha', confirm: true }))
+  const replay = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'final-sha', confirm: true, expectedCommit: reviewed }))
   assert.equal(replay.merge.mergeCommit, merged.merge.mergeCommit)
   assert.equal(replay.delivery.state, 'merged')
   assert.equal(replay.delivery.final, reviewed)
@@ -897,7 +897,7 @@ test('delivery names the missing verification or review axis for the final candi
   assert.equal(noVerification.delivery.state, 'blocked')
   assert.deepEqual(noVerification.delivery.missing, ['verification'])
   assert.equal(noVerification.delivery.axes.standards, 'pass')
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'evidence', confirm: true }),
+  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'evidence', confirm: true, expectedCommit: candidate }),
     /final SHA .* missing project verification/)
 
   await put({ verification: '$ npm test [status: ok]\n$ npm run build [status: unknown]',
@@ -905,7 +905,7 @@ test('delivery names the missing verification or review axis for the final candi
     reviews: { standards: pass, spec: pass } })
   const unfinished = JSON.parse(await call('engineering_ticket', { action: 'status', id: 'evidence' }))
   assert.deepEqual(unfinished.delivery.missing, ['verification'])
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'evidence', confirm: true }),
+  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'evidence', confirm: true, expectedCommit: candidate }),
     /missing project verification/)
 
   await put({ verification: '$ npm test [status: ok]\n$ npm test -- suite [status: failed (exit 1)]',
@@ -927,7 +927,7 @@ test('delivery names the missing verification or review axis for the final candi
   assert.equal(singleAxis.delivery.state, 'blocked')
   assert.deepEqual(singleAxis.delivery.missing, ['spec'])
   assert.equal(singleAxis.delivery.verification, 'recorded')
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'evidence', confirm: true }), error =>
+  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'evidence', confirm: true, expectedCommit: candidate }), error =>
     /Spec review/.test(error.message) && !/Standards review/.test(error.message))
 
   await put({ verification: '$ npm test [status: ok]', checks: { commands: 1, failedCommands: 0 },

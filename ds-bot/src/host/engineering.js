@@ -8,7 +8,7 @@ import { branchTip, manualCandidate, mergeDelivered, openAdoptedCheckout, openCh
 import { reviewPair, reviewResult, sessionRunner, verificationRecord } from './engineering-sessions.js'
 import { ensureRoster, ROSTER_ROLES, rosterBot, rosterView } from './engineering-roster.js'
 import { installSpec } from './engineering-spec.js'
-import { atomicWrite, inOrder, promptEvidence, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
+import { atomicWrite, checkMergeApproval, inOrder, promptEvidence, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
 import { output } from './tools.js'
 
 const MAIN_GUIDANCE = [
@@ -24,7 +24,7 @@ const MAIN_GUIDANCE = [
   'Use verificationCommit in a Ticket or batch integration receipt to identify the fixed checkout used for the checks. When it is absent, describe the recorded checks in their Session and attempt. Separate shell command counts from test outcomes. Check reportedPipelineFailures and output for red tests hidden by a successful wrapper.',
   'For an approved Spec with multiple dependent Tickets, use engineering_spec when a batch is helpful. The Merger Bot hands back combined checks on the integrated SHA. Choose whether the batch needs independent final review and report the review outcomes when requested.',
   'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. A new attempt runs on the Bots as they are configured now. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
-  'Before merging, check the final candidate SHA, the recorded verification, the review outcomes when requested, and the target branch. Get the user’s confirmation for that candidate. If the branch moved, explain which evidence belongs to the earlier SHA and get approval to adopt the current tip before merging.',
+  'Before merging, check the final candidate SHA, the recorded verification, the review outcomes when requested, and the target branch. Get the user’s confirmation for that candidate. For Ticket and batch merges send the exact approved SHA in expectedCommit. Never replace it with a later SHA. If the branch moved, explain which evidence belongs to the earlier SHA and get approval to adopt the current tip before merging.',
   'When the branch tip still matches the candidate SHA in the Ticket receipt, explain any evidence gaps and their effect. If the user explicitly accepts those gaps for that SHA, pass it as acceptEvidenceFor along with confirm: true. A conditional approval only applies when its stated conditions are met.',
   'When an attempt failed or the Host stopped it, keep its worktree: report what was retained and, only after the user confirms continuing that attempt, use engineering_ticket resume with the current attempt number and confirm: true. When the user finished the work by hand and identifies its commit, use engineering_ticket adopt with the full local commit SHA, its source branch or worktree, and confirm: true. The Verifier Bot then runs the project verification in an isolated worktree and the usual independent review follows on the resulting candidate.',
   'A message_bot follow-up goes to the Bot’s current chat. For a formal Ticket, use the engineering tools to continue its task Session.',
@@ -1075,7 +1075,7 @@ export function install(rt) {
     })
   }
 
-  async function mergeTicketCore({ owner, id, confirm, targetBranch, acceptEvidenceFor }, signal) {
+  async function mergeTicketCore({ owner, id, confirm, expectedCommit, targetBranch, acceptEvidenceFor }, signal) {
     const wasActive = active.has(id)
     const current = await find(id)
     if (!current) throw new Error('No engineering Ticket with that id.')
@@ -1089,6 +1089,7 @@ export function install(rt) {
     if (!last?.candidate || !['delivered', 'rework'].includes(last.status)) {
       throw new Error('Merge requires a delivered Ticket or an explicitly accepted rework candidate.')
     }
+    checkMergeApproval(expectedCommit, last.candidate)
     if (current.merge?.mergeCommit) return current
     if (acceptEvidenceFor !== undefined && acceptEvidenceFor !== last.candidate) {
       throw new Error('Acceptance must name the exact candidate in the current Ticket receipt.')
@@ -1117,7 +1118,7 @@ export function install(rt) {
 
   async function handle(args, exec, owner) {
     if (args.action === 'merge') return report(await mergeTicketCore({ owner, id: args.id, confirm: args.confirm,
-      targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal))
+      expectedCommit: args.expectedCommit, targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal))
     const wasActive = active.has(args.id)
     const current = await find(args.id)
     if (current && current.owner !== owner) throw new Error('This Ticket belongs to another Main Bot.')
@@ -1262,6 +1263,7 @@ export function install(rt) {
       sourceWorktree: textParam('Registered worktree path that proves where the manual completion came from'),
       text: textParam('Evidence-based retrospective Markdown for retro'),
       confirm: { type: 'boolean', description: 'Explicit user confirmation for merge, resume, or adopt' },
+      expectedCommit: textParam('Required for merge. Full candidate SHA the user confirmed, from the Ticket receipt.'),
       acceptEvidenceFor: textParam('Exact unchanged candidate SHA from the current Ticket receipt when the user explicitly accepts its recorded evidence gaps'),
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },
     }, output,

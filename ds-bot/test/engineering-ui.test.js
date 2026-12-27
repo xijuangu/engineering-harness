@@ -104,7 +104,13 @@ test('api/bot engineering endpoints manage projects and require confirmation for
   assert.equal(unconfirmed.ok, false)
   assert.match(unconfirmed.error.message, /explicit confirmation/i)
 
-  const merged = await call('engineering-ticket-merge', { id: 'ui-t1', confirm: true })
+  for (const expectedCommit of [undefined, baseCommit, commit.slice(0, 8)]) {
+    const stale = await call('engineering-ticket-merge', { id: 'ui-t1', confirm: true, expectedCommit })
+    assert.equal(stale.ok, false, 'merging requires the exact commit the user viewed')
+    assert.match(stale.error.message, /candidate.*SHA/i)
+    assert.equal(execFileSync('git', ['-C', repoB, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), baseCommit)
+  }
+  const merged = await call('engineering-ticket-merge', { id: 'ui-t1', confirm: true, expectedCommit: commit })
   assert.equal(merged.ok, true, merged.error?.message)
   assert.equal(merged.value.merge.merged, commit)
 
@@ -482,7 +488,7 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   const confirmBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Confirm merge', updatedTicketRow)[0]
   assert.ok(confirmBtn, 'Confirm merge button')
   await confirmBtn.props.onClick()
-  assert.deepEqual(calls[2], ['mergeTicket', { owner: 'main-1', id: 'doc-update', confirm: true }])
+  assert.deepEqual(calls[2], ['mergeTicket', { owner: 'main-1', id: 'doc-update', confirm: true, expectedCommit: ticketSha }])
 
   // Two-step merge confirmation on delivered batch
   const batchRow = collect(n => n.props?.['data-key'] === 'batch:spec-batch')[0]
@@ -492,7 +498,7 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   const updatedBatchRow = collect(n => n.props?.['data-key'] === 'batch:spec-batch')[0]
   const batchConfirmBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Confirm merge', updatedBatchRow)[0]
   await batchConfirmBtn.props.onClick()
-  assert.deepEqual(calls[3], ['mergeBatch', { owner: 'main-1', id: 'spec-batch', confirm: true }])
+  assert.deepEqual(calls[3], ['mergeBatch', { owner: 'main-1', id: 'spec-batch', confirm: true, expectedCommit: batchSha }])
 
   // Read-only plain-text diffs with explicit commit SHAs for a Ticket and a batch.
   const ticketRowBeforeDiff = collect(n => n.props?.['data-key'] === 'ticket:doc-update')[0]
@@ -527,6 +533,19 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   rerender()
   const failedRowAfter = collect(n => n.props?.['data-key'] === 'batch:spec-failed')[0]
   assert.match(flatten(failedRowAfter).join(''), /No recorded diff for this delivery/)
+
+  // Another attempt can land while the user is looking at the previous diff.
+  const button = (label, parent) => collect(n => n.type === 'button' && flatten(n).join('') === label, parent)[0]
+  const batchView = () => collect(n => n.props?.['data-key'] === 'batch:spec-batch')[0]
+  button('Merge…', batchView()).props.onClick()
+  assert.ok(button('Confirm merge', batchView()))
+  currentState = { ...currentState, batches: currentState.batches.map(batch => batch.id === 'spec-batch'
+    ? { ...batch, commit: 'f'.repeat(40) } : batch) }
+  await button('Refresh').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(!flatten(batchView()).includes(batchSha))
+  assert.equal(button('Confirm merge', batchView()), undefined)
+  assert.ok(button('Merge…', batchView()))
 
   // Chinese panel: role names and the Ticket/Batch labels in a work title come through
   // the locale instead of the raw role or work ids.

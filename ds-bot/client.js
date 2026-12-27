@@ -37004,27 +37004,35 @@ function BotTaskList({ bot, actions }) {
 // src/client/engineering-panel.js
 var import_react52 = require("react");
 var shortSha = (sha) => typeof sha === "string" && sha ? sha.slice(0, 7) : "";
-function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
-  const [confirming, setConfirming] = (0, import_react52.useState)(false);
-  const [diffOpen, setDiffOpen] = (0, import_react52.useState)(false);
-  const [diff, setDiff] = (0, import_react52.useState)(null);
+function DeliveryRow({ kind, item, owner, actions, run: run2, onReload, readOnly }) {
+  const [approved, setApproved] = (0, import_react52.useState)(null);
+  const [viewing, setViewing] = (0, import_react52.useState)(null);
+  const [record, setDiff] = (0, import_react52.useState)(null);
   const [diffError, setDiffError] = (0, import_react52.useState)(null);
   const [diffLoading, setDiffLoading] = (0, import_react52.useState)(false);
   const sha = kind === "batch" ? item.commit : item.candidate;
   const mergeKey = `${kind}:${item.id}`;
-  const isDelivered = item.status === "delivered" && !item.merged;
+  const confirming = Boolean(sha) && approved === sha;
+  const diffOpen = Boolean(sha) && viewing === sha;
+  const diff = record?.sha === sha ? record : null;
+  const isDelivered = !readOnly && Boolean(sha) && item.status === "delivered" && !item.merged && !item.batch;
   const canDiff = Boolean(sha) && Boolean(actions?.engineeringDiff) && (item.status === "delivered" || item.merged === true) && (kind === "batch" || !item.batch);
   const toggleDiff = async () => {
     if (diffOpen) {
-      setDiffOpen(false);
+      setViewing(null);
       return;
     }
-    setDiffOpen(true);
+    setViewing(sha);
     if (diff !== null || diffLoading) return;
     setDiffLoading(true);
     setDiffError(null);
     try {
-      setDiff(await actions.engineeringDiff({ owner, kind, id: item.id }));
+      const result = await actions.engineeringDiff({ owner, kind, id: item.id });
+      if (result.sha !== sha) {
+        await onReload();
+        return;
+      }
+      setDiff(result);
     } catch (error) {
       setDiffError(error?.message ?? String(error));
     } finally {
@@ -37033,8 +37041,8 @@ function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
   };
   const confirmMerge = async () => {
     const call2 = kind === "batch" ? actions.engineeringMergeBatch : actions.engineeringMergeTicket;
-    const ok = await run2(call2({ owner, id: item.id, confirm: true }).then(() => onReload()));
-    if (ok) setConfirming(false);
+    const ok = await run2(call2({ owner, id: item.id, confirm: true, expectedCommit: sha }).then(() => onReload()));
+    if (ok) setApproved(null);
   };
   return (0, import_react52.createElement)(
     "div",
@@ -37080,13 +37088,14 @@ function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
     isDelivered && !confirming ? (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-actions" },
-      (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => setConfirming(true) }, t("Merge…"))
+      (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => setApproved(sha) }, t("Merge…"))
     ) : null,
     isDelivered && confirming ? (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-actions" },
+      (0, import_react52.createElement)("span", { className: "bt-eng-mono" }, sha),
       (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm bt-eng-confirm", onClick: confirmMerge }, t("Confirm merge")),
-      (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => setConfirming(false) }, t("Cancel"))
+      (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => setApproved(null) }, t("Cancel"))
     ) : null
   );
 }
@@ -37262,8 +37271,8 @@ function EngineeringSection({ owner, roster, actions, run: run2 }) {
     tickets.length === 0 && batches.length === 0 ? (0, import_react52.createElement)("div", { className: "bt-note" }, t("No tickets or batches yet.")) : (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-list" },
-      batches.map((item) => (0, import_react52.createElement)(DeliveryRow, { key: `b:${item.id}`, kind: "batch", item, owner, actions, run: run2, onReload: load })),
-      tickets.map((item) => (0, import_react52.createElement)(DeliveryRow, { key: `t:${item.id}`, kind: "ticket", item, owner, actions, run: run2, onReload: load }))
+      batches.map((item) => (0, import_react52.createElement)(DeliveryRow, { key: JSON.stringify([owner, activeRepo, "batch", item.id, item.attempt, item.commit]), readOnly, kind: "batch", item, owner, actions, run: run2, onReload: load })),
+      tickets.map((item) => (0, import_react52.createElement)(DeliveryRow, { key: JSON.stringify([owner, activeRepo, "ticket", item.id, item.attempt, item.candidate]), readOnly, kind: "ticket", item, owner, actions, run: run2, onReload: load }))
     )
   );
 }

@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path'
 import { within } from './folders.js'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { reviewPair, reviewResult, verificationRecord } from './engineering-sessions.js'
-import { atomicWrite, inOrder, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
+import { atomicWrite, checkMergeApproval, inOrder, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
 import { advanceIntegration, createIntegration, inspectIntegration, integrationTip, isAncestor,
   mergeDelivered, projectBase, removeTicketCheckout } from './engineering-worktree.js'
 import { output } from './tools.js'
@@ -528,7 +528,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     return launch(batch)
   }
 
-  async function merge({ owner, id, confirm, targetBranch, acceptEvidenceFor }, signal) {
+  async function merge({ owner, id, confirm, expectedCommit, targetBranch, acceptEvidenceFor }, signal) {
     if (typeof id !== 'string' || !ticketId.test(id)) throw new Error('Use a lowercase Spec slug of at most 40 characters.')
     return inOrder(commands, id, async () => {
       const wasActive = active.has(id)
@@ -547,6 +547,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       const accepted = batch.status === 'blocked' && commit !== undefined && acceptEvidenceFor === commit
         && checkedIntegrationCommit(batch) === commit
       if ((batch.status !== 'delivered' && !accepted) || !commit) throw new Error('Merge requires a delivered Spec batch or an explicitly accepted integrated candidate.')
+      checkMergeApproval(expectedCommit, commit)
       if (batch.merge?.mergeCommit) return report(batch)
       const result = await mergeDelivered(batch.project.repo, { branch: batch.branch, commit, base: batch.base, targetBranch }, signal)
       batch.merge = { ...result, mergedAt: Date.now() }
@@ -565,7 +566,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
 
   async function handle(args, exec, owner) {
     if (args.action === 'merge') return merge({ owner, id: args.id, confirm: args.confirm,
-      targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal)
+      expectedCommit: args.expectedCommit, targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal)
     const wasActive = active.has(args.id)
     const batch = await load(args.id)
     if (batch && batch.owner !== owner) throw new Error('This Spec belongs to another Main Bot.')
@@ -616,6 +617,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       review: { type: 'boolean', description: 'Run independent final review after combined verification (default true for start)' },
       ticketId: textParam('Batch Ticket id for rework or resuming an interrupted member in its Bot conversation'), attempt: { type: 'integer', description: 'Current Ticket attempt for rework or resume' },
       confirm: { type: 'boolean', description: 'Explicit user confirmation for merge or resuming a member' },
+      expectedCommit: textParam('Required for merge. Full integrated SHA the user confirmed, from the batch receipt.'),
       acceptEvidenceFor: textParam('Exact integrated SHA for merge when the user explicitly accepts its recorded evidence gaps'),
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },
     }, output,
@@ -625,7 +627,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       if (owner === undefined) throw new Error('Only a Main Bot can manage engineering Specs in its own chat.')
       if (!ticketId.test(args.id)) throw new Error('Use a lowercase Spec slug of at most 40 characters.')
       if (args.action === 'merge') return merge({ owner, id: args.id, confirm: args.confirm,
-        targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal)
+        expectedCommit: args.expectedCommit, targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal)
       const request = () => handle(args, exec, owner)
       return inOrder(commands, args.id, args.action === 'start' ? () => admit(request) : request)
     },

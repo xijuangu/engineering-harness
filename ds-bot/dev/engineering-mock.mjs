@@ -309,7 +309,7 @@ export function engineeringReply(messages, tools, system) {
     return use('engineering_ticket', { action: 'start', id: noStandardsCase.id, spec: noStandardsCase.spec, ticket: noStandardsCase.ticket })
   }
   if (request.includes(dialogue.merge)) {
-    return use('engineering_ticket', { action: 'merge', id: example.id, confirm: true })
+    return use('engineering_ticket', { action: 'merge', id: example.id, confirm: true, expectedCommit: /[0-9a-f]{40}/.exec(request)?.[0] })
   }
   if (request.includes(dialogue.rework.replace(example.id, id))) return use('engineering_ticket', { action: 'rework', id, attempt: 1 })
   if (request.includes(dialogue.retro)) return use('engineering_ticket', {
