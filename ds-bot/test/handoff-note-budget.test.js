@@ -89,7 +89,7 @@ async function switchPart({ replies, info = {}, fallback, route = {}, oldNote, r
     config: {},
     state: { bots: { b1: bot }, rooms: {}, prefs: {}, exchanges: [], capabilities: { items: {} }, switching: {}, questions: {}, views: {} },
     warn: (template, ...args) => warnings.push(say(template, ...args)),
-    async save() {},
+    async save({ handoff } = {}) { handoff?.check(); handoff?.apply(rt.state) },
     async load() {},
     readOnly: () => undefined,
     botOf: id => rt.state.bots[id],

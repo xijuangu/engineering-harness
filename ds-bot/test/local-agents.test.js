@@ -847,7 +847,7 @@ test('a fresh part carries the deterministic handoff', async () => {
     state: { bots: { b1: bot }, rooms: {}, prefs: {}, exchanges: [], capabilities: { items: {} }, switching: {}, questions: {}, views: {} },
     warn: (...args) => rt.warnings.push(args.join(' ')),
     warnings: [],
-    async save() {},
+    async save({ handoff } = {}) { handoff?.check(); handoff?.apply(rt.state) },
     async load() {},
     readOnly: () => undefined,
     botOf: id => rt.state.bots[id],

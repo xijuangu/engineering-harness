@@ -2,7 +2,7 @@
 // Store: the saved team (state.json), its migrations, the lock that keeps a second dsh
 // host on the same data from writing it, and the indexes that map a Session to the Bot
 // or group chat it belongs to.
-import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { LEGACY_THEMES, MAX_EXCHANGES, ROOM_MODES, SECTION_COLORS, SECTION_NAME_MAX, TEXT_KEPT } from './constants.js'
@@ -414,7 +414,7 @@ export function install(rt) {
     return warnReadOnly()
   }
 
-  const save = ({ required = false } = {}) => {
+  const save = ({ required = false, handoff } = {}) => {
     if (stopped) return required ? Promise.reject(new Error('The Bot team cannot be saved after this host stopped.')) : writing
     indexSessions()
     // A reading host keeps the file's revision, so its window does not skip the next change.
@@ -432,7 +432,14 @@ export function install(rt) {
       const epoch = lockEpoch
       state.revision += 1
       state.exchanges = state.exchanges.slice(-MAX_EXCHANGES)
-      const snapshot = JSON.stringify(state)
+      // Input and permission edits still belong to the old part if this write
+      // fails. Stage the new link only in the snapshot until publication.
+      const draft = handoff ? structuredClone(state) : state
+      if (handoff) {
+        handoff.check()
+        handoff.apply(draft)
+      }
+      const snapshot = JSON.stringify(draft)
       const temp = `${statePath}.${process.pid}.tmp`
       try {
         await mkdir(home, { recursive: true })
@@ -454,7 +461,15 @@ export function install(rt) {
         ensureLock()
         await writeFile(temp, snapshot, 'utf8')
         ensureLock()
-        await replaceFile(temp, statePath, ensureLock)
+        // Only the final rename and the matching ownership change must be one
+        // synchronous step. Writing the file and waiting on a busy file stay async.
+        const publish = handoff && (() => {
+          handoff.check()
+          renameSync(temp, statePath)
+          handoff.apply(state)
+          indexSessions()
+        })
+        await replaceFile(temp, statePath, ensureLock, publish)
         seen = stamp()
         rt.capabilitiesStateSaved?.()
         for (const listener of savedListeners) {

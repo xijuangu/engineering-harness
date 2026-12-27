@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import { rename } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -13,10 +14,10 @@ const WAIT_MS = 40
  * `check` runs before each new try and throws to stop, as when the lock that allows the
  * write was lost in the meantime.
  */
-export async function replaceFile(temp, path, check = () => {}) {
+export async function replaceFile(temp, path, check = () => {}, replace = rename) {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await rename(temp, path)
+      return await replace(temp, path)
     } catch (error) {
       if (process.platform !== 'win32' || attempt >= TRIES || !BUSY.has(error?.code)) throw error
       // Real filesystem contention must clear even while tests freeze application timers.

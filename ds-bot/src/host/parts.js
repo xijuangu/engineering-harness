@@ -1054,25 +1054,37 @@ export function install(rt) {
   // A read-only process (another dsh holds the team) neither condenses nor switches.
   const readOnly = () => rt.readOnly() !== undefined
 
+  // Web requests have an rpcId, while a Bot reply has a team exchangeId.
+  const sameInput = (left, right) =>
+    (left.id !== undefined && left.id === right.id)
+    || (left.source?.rpcId !== undefined && left.source.rpcId === right.source?.rpcId)
+    || (left.source?.exchangeId !== undefined && left.source.exchangeId === right.source?.exchangeId)
+
   // Input for an earlier part goes on in the current one: a browser may still show the
   // old part, and a turn stopped for a switch hands on what it claimed.
-  async function forward(owner, messages, target = currentOf(owner)) {
+  async function forward(owner, messages, target = currentOf(owner), { recovering = false } = {}) {
     if (target === undefined || messages.length === 0) return
     await rt.ensureCapabilities(target)
     const agent = await rt.resolveAgent(target)
     // A retry after a forward that stopped halfway must not deliver the same input twice.
-    const pending = [...agent.inbox.nextStep, ...agent.inbox.nextTurn]
+    const received = [...agent.inbox.nextStep, ...agent.inbox.nextTurn]
+    // Between forwarding and clearing the old inbox the new driver may have
+    // already claimed the request. Check that part's history only on recovery.
+    if (recovering) {
+      for (const item of agent.session.deriveMessages()) {
+        if (item.role === 'user' && !item.source?.handoff) received.push(item)
+      }
+    }
     for (const message of messages) {
       const kind = message.source?.kind
       // DSH's notice of a folder change is about the Session it was queued in; the part
       // that goes on has its own folder, which its handoff names.
       if (kind === 'working-directory') continue
-      const exchangeId = message.source?.exchangeId
-      if (exchangeId !== undefined && pending.some(queued => queued.source?.exchangeId === exchangeId)) continue
+      if (received.some(item => sameInput(message, item))) continue
       const copy = createUserMessage({ content: message.content, ...(message.source ? { source: message.source } : {}) })
       if (kind === 'user' || kind === SOURCE_KIND || kind === REPLY_KIND) agent.followup(copy)
       else agent.inject(copy)
-      pending.push(copy)
+      received.push(copy)
     }
     await ctx.sessions.flush(agent.session)
   }
@@ -1092,9 +1104,8 @@ export function install(rt) {
   // still work while it is being unloaded.
   const restore = (agent, messages) => {
     for (const message of [...messages].reverse()) {
-      const exchangeId = message.source?.exchangeId
       const pending = [...agent.inbox.nextStep, ...agent.inbox.nextTurn]
-      if (pending.some(queued => (message.id !== undefined && queued.id === message.id) || (exchangeId !== undefined && queued.source?.exchangeId === exchangeId))) continue
+      if (pending.some(queued => sameInput(message, queued))) continue
       agent.inbox.prepend(inboxTargetOf(message), message)
     }
   }
@@ -1129,7 +1140,7 @@ export function install(rt) {
         const held = [...agent.inbox.nextStep, ...agent.inbox.nextTurn]
         const target = threadTargetOf(sessionId, owner)
         if (target !== sessionId) {
-          await forward(owner, held, target)
+          await forward(owner, held, target, { recovering: true })
           for (const message of held) agent.inbox.remove(message.id)
           // An interrupted switch may not have finished moving the tasks over; stop
           // the earlier part only after they sit on the part that replaced it.
@@ -1306,65 +1317,35 @@ export function install(rt) {
     engineWakes.clear()
   }, 'ds-bot: wake parts that wait for their run mode')
 
-  async function publishPart(job, bot, room, segment, freshId) {
+  // This same change is applied to the private snapshot, then to the live team
+  // after the file has been replaced. It must touch only this thread.
+  function linkPart(team, { botId, roomId }, segment, freshId) {
     const oldId = segment.sessionId
-    const cards = []
-    let undo
-    if (bot === undefined) {
-      const prior = room.sessionId
+    const room = roomId === undefined ? undefined : team.rooms[roomId]
+    if (botId === undefined) {
       ;(room.parts ??= []).push(segment)
       room.sessionId = freshId
-      undo = () => {
-        if (room.sessionId !== freshId) return
-        room.sessionId = prior
-        room.parts.pop()
-      }
-    } else if (room !== undefined) {
+      return
+    }
+    if (room !== undefined) {
       room.segments ??= {}
-      ;(room.segments[bot.id] ??= []).push(segment)
-      room.sessions[bot.id] = freshId
-      undo = () => {
-        if (room.sessions[bot.id] !== freshId) return
-        room.sessions[bot.id] = oldId
-        room.segments[bot.id].pop()
-      }
-    } else {
-      pushThreadPart(bot, oldId, freshId, segment)
-      // A part opened while the note was written can make this a background thread.
-      // The restart pass must find that thread, not the new foreground chat.
-      const successor = successorOfMovedPart(bot, freshId)
-      if (successor !== undefined && state.switching[oldId]) state.switching[oldId].next = successor
-      // A pending card follows the thread, but closing it must still reach the
-      // original call. Do not reopen one the user closed during a failed save.
-      for (const table of [state.questions, state.views]) {
-        const pending = table?.[oldId]
-        if (pending === undefined) continue
-        const moved = pending.callId && !pending.callSessionId ? { ...pending, callSessionId: oldId } : pending
-        table[freshId] = moved
-        delete table[oldId]
-        cards.push({ table, pending, moved })
-      }
-      undo = () => {
-        const thread = threadOf(bot, freshId)
-        if (thread === undefined) return
-        const current = thread.thread === 'current' ? bot : bot.openParts[thread.index]
-        current.sessionId = oldId
-        current.segments.pop()
-        if (state.switching[oldId]?.next === freshId) delete state.switching[oldId].next
-        for (const { table, pending, moved } of cards) {
-          if (table[freshId] !== moved) continue
-          table[oldId] = pending
-          delete table[freshId]
-        }
-      }
+      ;(room.segments[botId] ??= []).push(segment)
+      room.sessions[botId] = freshId
+      return
     }
-    try {
-      await rt.save({ required: true })
-    } catch (error) {
-      undo()
-      throw error
+    const bot = team.bots[botId]
+    pushThreadPart(bot, oldId, freshId, segment)
+    // A part opened while the note was written can make this a background thread.
+    // A restart must find that thread, not the new foreground chat.
+    const successor = successorOfMovedPart(bot, freshId)
+    if (successor !== undefined && team.switching[oldId]) team.switching[oldId].next = successor
+    // A pending card follows the thread, but closing it must still reach the original call.
+    for (const table of [team.questions, team.views]) {
+      const pending = table?.[oldId]
+      if (pending === undefined) continue
+      table[freshId] = pending.callId && !pending.callSessionId ? { ...pending, callSessionId: oldId } : pending
+      delete table[oldId]
     }
-    if (state.switching[oldId]?.next === freshId) job.next = freshId
   }
 
   async function moveOn(agent, job, signal) {
@@ -1442,8 +1423,17 @@ export function install(rt) {
     const engine = job.engine ? rt.engineNameOf?.(bot.model ?? bot.appliedModel) : undefined
     const text = handoffPackage({ room, self: bot === undefined, segment, lines: carried, number: number + 1, resume, overflow: job.overflow, cutoff: job.cutoff === true, failed: job.failed, bare: job.bare, folder, manual: job.manual, engine })
     const handoff = createUserMessage({ content: [{ type: 'text', text }], source: handoffSource(job, resume) })
-    // Another save can publish the new id as soon as the thread changes. Make its
-    // first input durable before then, without waking an agent that has no owner yet.
+    const syncPermission = partPermission(ctx, fresh.session, bot, room)
+    const check = () => {
+      if (signal.aborted) throw signal.reason
+      const current = bot === undefined ? rt.sessionOfRoom(room)
+        : room !== undefined ? room.sessions?.[bot.id] : threadCurrent(bot, agent.id)
+      if (current !== agent.id || (room && rt.roomOf(room.id) !== room)
+        || (bot && (rt.botOf(bot.id) !== bot || (room && !room.members.includes(bot.id))))) {
+        throw new Error('The conversation changed while its handoff was being saved')
+      }
+      if (syncPermission()) throw new Error('The permission changed while the team was being saved')
+    }
     try {
       fresh.inbox.prepend('next-turn', handoff)
       // A pre-step has already taken these messages out of the old inbox.
@@ -1453,35 +1443,19 @@ export function install(rt) {
         job.carry.length = 0
         if (await ctx.sessions.flush(agent.session) === false) throw new Error('No Session storage accepted the pending input')
       }
-      const syncPermission = partPermission(ctx, fresh.session, bot, room)
       syncPermission()
       do {
         if (await ctx.sessions.flush(fresh.session) === false) throw new Error('No Session storage accepted the handoff')
         if (signal.aborted) throw signal.reason
       } while (syncPermission())
-    } catch (error) {
-      await discard()
-      throw error
-    }
-    // The fresh part took several awaits: a Bot or group deleted meanwhile, a member that
-    // left, or a part that is no longer the current one gets no fresh part.
-    const current = bot === undefined ? rt.sessionOfRoom(room)
-      : room !== undefined ? room.sessions?.[bot.id]
-        : thread === undefined ? rt.chatOf(bot.id) : threadCurrent(bot, agent.id)
-    const gone = bot === undefined ? rt.roomOf(room.id) !== room
-      : rt.botOf(bot.id) === undefined || (room !== undefined && (rt.roomOf(room.id) !== room || !room.members.includes(bot.id)))
-    if (gone || current !== agent.id) {
-      await discard()
-      return
-    }
-    freshParts.set(freshId, estimateTokens(text))
-    try {
-      await publishPart(job, bot, room, segment, freshId)
+      freshParts.set(freshId, estimateTokens(text))
+      await rt.save({ required: true, handoff: { check, apply: team => linkPart(team, job, segment, freshId) } })
     } catch (error) {
       freshParts.delete(freshId)
       await discard()
       throw error
     }
+    if (state.switching[agent.id]?.next === freshId) job.next = freshId
     if (job.resumeOrigin !== undefined) {
       job.originSent = true
       if (bot === undefined) rt.peekImOrigin?.(freshId, job.resumeOrigin)

@@ -439,7 +439,7 @@ function localPart({ context, team, decision = 'switch', note = goodNote('from-t
     config: {},
     state: { bots: { b1: bot }, rooms: {}, prefs: team === undefined ? {} : { defaultBotModel: team }, exchanges: [], capabilities: { items: {} }, switching: {}, questions: {}, views: {} },
     warn: (...args) => warnings.push(format(...args)),
-    async save() {},
+    async save({ handoff } = {}) { handoff?.check(); handoff?.apply(rt.state) },
     async load() {},
     readOnly: () => undefined,
     botOf: id => rt.state.bots[id],
