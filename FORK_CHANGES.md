@@ -11,6 +11,7 @@ Engineering Harness is a modified distribution of [DS Bot](https://github.com/Fe
 Modified upstream source files carry a fork notice. Package manifests and lockfiles identify the distribution package or version. This list also identifies changes to the following inherited configuration and project files.
 
 - `app/package-lock.json` and `ds-bot/package-lock.json` match the package manifests.
+- `.gitignore` keeps local project plans and acceptance evidence out of the tracked tree.
 - `NOTICE` retains the original attributions and adds the Engineering Harness distribution notice.
 - The agent and contributor guides, contributor templates, triage skill, branch sync script, vision and release checks describe this fork. The original team design history is retained.
 - The release workflow builds source and package archives for Engineering Harness. The package also carries [third-party licenses for bundled JavaScript](ds-bot/THIRD_PARTY_LICENSES.txt).
