@@ -405,8 +405,11 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     signal.throwIfAborted()
     if (await tipOf(batch, signal) !== tip) throw new Error('The integration branch changed during final review.')
     batch.status = batch.stage = 'delivered'
-    await save(batch)
-    for (const ticket of current.values()) {
+  }
+
+  async function cleanDelivered(batch, members) {
+    const tip = batch.review.commit
+    for (const ticket of members.values()) {
       for (const attempt of ticket.attempts) {
         try {
           if (attempt.status === 'ready' && await includes(batch)(attempt.candidate, tip)) {
@@ -422,6 +425,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
 
   async function run(batch, signal, exchangeId) {
     const workers = new Map()
+    let completed
     try {
       checkWrite()
       const tip = await tipOf(batch, signal)
@@ -468,8 +472,10 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
           workers.delete(await Promise.race(workers.values()))
           continue
         }
-        if (batch.tickets.every(member => batch.integrated[member.id])) await finish(batch, current, signal)
-        else {
+        if (batch.tickets.every(member => batch.integrated[member.id])) {
+          await finish(batch, current, signal)
+          if (batch.status === 'delivered') completed = current
+        } else {
           batch.status = 'blocked'
           batch.error = 'Some Tickets still need rework or depend on an unintegrated Ticket.'
         }
@@ -482,7 +488,10 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     }
     await inOrder(commands, batch.id, async () => {
       try {
+        // Persist before cleanup for crash recovery. Keep both under the same
+        // command lock so a ready status can immediately be acted on.
         await save(batch)
+        if (completed) await cleanDelivered(batch, completed)
         if (closing) return
         let receipt
         try {

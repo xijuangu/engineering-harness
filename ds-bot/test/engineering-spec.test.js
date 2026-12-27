@@ -426,6 +426,23 @@ test('a batch integrates an independent Ticket after another Ticket hits a merge
   assert.notEqual(conflicting, competing)
 })
 
+test('the first ready batch status can be approved without a second wait for cleanup', async t => {
+  const { base, git, call, candidate, settled } = await openBatch(t)
+  await candidate(a.id, 'project.mjs', "export const code = 'API'\n")
+  await candidate(b.id, 'number.mjs', 'export const number = 2\n')
+  const id = 'immediate'
+  let viewed = JSON.parse(await call({ action: 'start', id, spec: 'Update code and number.', tickets: [a, b] }))
+  while (viewed.status === 'running') {
+    await delay(10)
+    viewed = JSON.parse(await call({ action: 'status', id }))
+  }
+  assert.equal(viewed.delivery?.state, 'ready', viewed.error)
+  const merged = JSON.parse(await call({ action: 'merge', id, repo: viewed.repo, confirm: true, expectedCommit: viewed.commit }))
+  assert.equal(merged.merge.merged, viewed.commit)
+  assert.equal(git('show', '-s', '--format=%P', 'HEAD'), base + ' ' + viewed.commit)
+  assert.equal((await settled).commit, viewed.commit)
+})
+
 test('delivered batch merges onto target branch only after explicit confirmation', async t => {
   const { base, git, candidate, call, settled } = await openBatch(t)
   const targetBranch = git('symbolic-ref', '--short', 'HEAD')
