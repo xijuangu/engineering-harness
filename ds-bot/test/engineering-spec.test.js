@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -42,7 +42,8 @@ test('a verified pending merge recovers once when the Git branch already contain
 
 async function openProject(t, { files = {}, setup = install } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'ds-bot-spec-state-'))
-  const repo = join(home, 'project')
+  // The registry and projectBase both supply physical Git roots to installSpec.
+  const repo = join(await realpath(home), 'project')
   const tools = new Map()
   let dispose
   t.after(async () => {
