@@ -1,3 +1,4 @@
+# Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 name: Install problem / 安装问题
 description: The desktop app does not download, install or start. / 桌面应用下载不了、装不上或打不开。
 labels: [bug]
@@ -8,8 +9,8 @@ body:
         **No diagnostics needed**: the app may not have started at all. Tell us where it stopped and what the message said.
         **不需要诊断信息**：应用可能根本没跑起来。告诉我们卡在哪一步、提示框里写了什么就行。
 
-        Many warnings have a way through: see [Install](https://github.com/Fei2411/DS-Bot#install) in the README.
-        很多提示都能点过去：先看 [README 的安装说明](https://github.com/Fei2411/DS-Bot/blob/main/README.zh.md#安装)。
+        Many warnings have a way through: see [Install](https://github.com/xijuangu/engineering-harness#web-recommended) in the README.
+        很多提示都能点过去：先看 [README 的安装说明](https://github.com/xijuangu/engineering-harness/blob/main/README.zh.md#web-启动推荐)。
   - type: dropdown
     id: step
     attributes:
@@ -50,7 +51,7 @@ body:
     id: file
     attributes:
       label: File you downloaded / 下载的文件名
-      placeholder: DS-Bot-0.2.2-win-x64.exe
+      placeholder: engineering-harness-ds-bot-0.1.0.tgz
   - type: textarea
     id: more
     attributes:

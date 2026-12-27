@@ -1,4 +1,9 @@
-# docs/plans：已定的设计
+<!-- Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md. -->
+# 团队运行时设计记录
+
+本目录保留 DS Bot 的历史设计。维护 Engineering Harness 时先读[当前目标](../vision.zh.md)、[架构](../architecture.md)和[决策](../adr/)。原仓库的协作和发行约定只供历史参考。
+
+## 上游说明
 
 这里收录 DS Bot 已经定下的设计：为什么这样做、已定的行为、不做什么、已知限制。拿不准一个现象是 bug 还是设计如此时，先查这里和 [愿景](../vision.zh.md)；这里没写的，在 Issue 里问。
 

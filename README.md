@@ -90,6 +90,8 @@ Ask for `rework` to start fresh. For older tickets that kept only the worktree, 
 
 ## Development and feedback
 
+[Vision](docs/vision.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md) · [Handoff evaluation](docs/evaluation/README.md)
+
 With the Web dependencies installed, run these from the checkout root.
 
 ```sh

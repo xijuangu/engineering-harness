@@ -36,3 +36,6 @@ node_modules/
 
 # Bytecode from the record-browser-gif encoder's local media tests.
 __pycache__/
+
+# Local planning and private acceptance evidence.
+/.scratch/
