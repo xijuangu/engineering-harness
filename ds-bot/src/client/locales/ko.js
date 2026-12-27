@@ -1777,6 +1777,7 @@ export const KO = {
   "View diff": "Diff 보기",
   "Hide diff": "Diff 숨기기",
   "Commit": "커밋",
+  "Ready to merge": "병합 준비 완료",
   "Needs attention": "확인 필요",
   "Branch changed. Check the new commit before merging.": "브랜치가 변경되었습니다. 병합 전에 새 커밋을 확인하세요.",
   "Ask Chief about the missing checks or review findings.": "누락된 검사나 검토 결과를 Chief에게 문의하세요.",

@@ -54,6 +54,15 @@ const wantsFinalReview = batch => batch.reviewRequested !== false
 const checkedIntegrationCommit = batch => batch.integration?.integrityChecked === true
   && batch.integration.commit === batch.review?.commit ? batch.integration.commit : undefined
 
+function batchEvidence(batch, candidate, moved = false) {
+  const verified = !moved && batch.integration?.verificationCommit === candidate && batch.integration.failed === 0
+  const axes = Object.fromEntries(REVIEW_AXES.map(role =>
+    [role, moved ? 'missing' : batch.review?.reviews?.[role]?.verdict ?? 'missing']))
+  const missing = verified ? [] : ['verification']
+  if (wantsFinalReview(batch)) missing.push(...REVIEW_AXES.filter(role => axes[role] !== 'pass'))
+  return { axes, verification: verified ? 'recorded' : 'missing', missing }
+}
+
 function blockForReview(batch) {
   batch.status = 'blocked'
   batch.stage = 'review'
@@ -103,17 +112,20 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     if (!candidate) return
     const reviewRequested = wantsFinalReview(batch)
     if (batch.merge?.mergeCommit) return { state: 'merged', final: batch.merge.merged ?? candidate, moved: false, reviewRequested }
+    if (batch.status === 'running' || batch.status === 'interrupted') return { state: 'pending', reviewRequested }
     const moved = tip !== undefined && candidate !== tip
-    return { state: !moved && batch.status === 'delivered' ? 'ready' : 'blocked',
-      final: tip ?? candidate, moved, reviewRequested }
+    const state = !moved && batch.status === 'delivered' ? 'ready' : 'blocked'
+    return { state, final: tip ?? candidate, moved, reviewRequested, ...batchEvidence(batch, candidate, moved) }
   }
 
   async function details(owner, activeProject, panel, signal) {
+    const integrations = new Map()
     const summaries = await Promise.all((await storedIds(directory)).map(id => inOrder(commands, id.split('@')[0], async () => {
       const wasActive = active.has(id)
       const batch = await load(id)
       if (batch?.owner !== owner || !await sameProject(batch, activeProject.repo)) return
       if (!wasActive) await recover(batch)
+      integrations.set(batch.id, batch.integrated)
       const tip = batch.review?.commit && !batch.merge?.mergeCommit
         ? await branchTip(batch.project.repo, batch.branch, signal) : undefined
       const summary = { id: batch.id, status: batch.status, stage: batch.stage,
@@ -127,7 +139,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
         merge: batch.merge, merged: Boolean(batch.merge?.mergeCommit), error: batch.error,
       }
     })))
-    return summaries.filter(Boolean)
+    return { batches: summaries.filter(Boolean), integrations }
   }
 
   async function diff(owner, id, project) {
@@ -556,10 +568,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       const result = await mergeDelivered(batch.project.repo, { branch: batch.branch, commit, base: batch.base, targetBranch, subject: `Merge batch ${batch.id}` }, signal)
       batch.merge = { ...result, mergedAt: Date.now() }
       if (accepted) {
-        const verified = batch.integration.verificationCommit === commit && batch.integration.failed === 0
-        const axes = Object.fromEntries(REVIEW_AXES.map(role => [role, batch.review.reviews[role]?.verdict ?? 'missing']))
-        batch.merge.acceptedEvidence = { candidate: commit, verification: verified ? 'recorded' : 'missing', axes,
-          missing: [...(verified ? [] : ['verification']), ...REVIEW_AXES.filter(role => axes[role] !== 'pass')], error: batch.error }
+        batch.merge.acceptedEvidence = { candidate: commit, ...batchEvidence(batch, commit), error: batch.error }
         batch.status = batch.stage = 'delivered'
         delete batch.error
       }

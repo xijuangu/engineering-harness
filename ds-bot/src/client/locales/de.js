@@ -1777,6 +1777,7 @@ export const DE = {
   "View diff": "Diff anzeigen",
   "Hide diff": "Diff ausblenden",
   "Commit": "Commit",
+  "Ready to merge": "Bereit zum Zusammenführen",
   "Needs attention": "Prüfung nötig",
   "Branch changed. Check the new commit before merging.": "Branch geändert. Vor dem Zusammenführen neuen Commit prüfen.",
   "Ask Chief about the missing checks or review findings.": "Frag Chief nach fehlenden Prüfungen oder Review-Ergebnissen.",

@@ -1865,6 +1865,7 @@ var JA = {
   "View diff": "Diff を表示",
   "Hide diff": "Diff を閉じる",
   "Commit": "コミット",
+  "Ready to merge": "マージ可能",
   "Needs attention": "要確認",
   "Branch changed. Check the new commit before merging.": "ブランチが更新されました。マージ前に新しいコミットを確認してください。",
   "Ask Chief about the missing checks or review findings.": "不足しているチェックやレビュー結果を Chief に確認してください。",
@@ -4379,6 +4380,7 @@ var KO = {
   "View diff": "Diff 보기",
   "Hide diff": "Diff 숨기기",
   "Commit": "커밋",
+  "Ready to merge": "병합 준비 완료",
   "Needs attention": "확인 필요",
   "Branch changed. Check the new commit before merging.": "브랜치가 변경되었습니다. 병합 전에 새 커밋을 확인하세요.",
   "Ask Chief about the missing checks or review findings.": "누락된 검사나 검토 결과를 Chief에게 문의하세요.",
@@ -6894,6 +6896,7 @@ var ES = {
   "View diff": "Ver diff",
   "Hide diff": "Ocultar diff",
   "Commit": "Commit",
+  "Ready to merge": "Listo para fusionar",
   "Needs attention": "Requiere atención",
   "Branch changed. Check the new commit before merging.": "La rama cambió. Revisa el nuevo commit antes de fusionar.",
   "Ask Chief about the missing checks or review findings.": "Pregunta a Chief por las verificaciones pendientes o los resultados de la revisión.",
@@ -9365,6 +9368,7 @@ var FR = {
   "View diff": "Voir le diff",
   "Hide diff": "Masquer le diff",
   "Commit": "Commit",
+  "Ready to merge": "Prêt à fusionner",
   "Needs attention": "À vérifier",
   "Branch changed. Check the new commit before merging.": "La branche a changé. Vérifiez le nouveau commit avant de fusionner.",
   "Ask Chief about the missing checks or review findings.": "Demandez à Chief les vérifications manquantes ou les résultats de la revue.",
@@ -11879,6 +11883,7 @@ var DE = {
   "View diff": "Diff anzeigen",
   "Hide diff": "Diff ausblenden",
   "Commit": "Commit",
+  "Ready to merge": "Bereit zum Zusammenführen",
   "Needs attention": "Prüfung nötig",
   "Branch changed. Check the new commit before merging.": "Branch geändert. Vor dem Zusammenführen neuen Commit prüfen.",
   "Ask Chief about the missing checks or review findings.": "Frag Chief nach fehlenden Prüfungen oder Review-Ergebnissen.",
@@ -14297,6 +14302,7 @@ var ZH = {
   "View diff": "查看 Diff",
   "Hide diff": "收起 Diff",
   "Commit": "提交",
+  "Ready to merge": "可合入",
   "Needs attention": "需要处理",
   "Branch changed. Check the new commit before merging.": "分支已更新，合入前请核对新提交。",
   "Ask Chief about the missing checks or review findings.": "可询问 Chief 还缺哪些检查、评审发现了什么。",
@@ -37022,6 +37028,26 @@ function BotTaskList({ bot, actions }) {
 // src/client/engineering-panel.js
 var import_react52 = require("react");
 var shortSha = (sha) => typeof sha === "string" && sha ? sha.slice(0, 7) : "";
+function deliveryLabel(item) {
+  if (item.merged) return t("Merged");
+  if (item.integrated) return t("Done");
+  if (item.status === "ready") return t("Ready");
+  if (item.delivery?.state === "blocked" || item.status === "rework") return t("Needs attention");
+  if (item.status === "delivered") return item.batch ? t("Done") : t("Ready to merge");
+  if (item.status === "blocked") return t("Blocked");
+  if (item.status === "running") return t("In progress");
+  return taskStatus(item);
+}
+function outstandingChecks(delivery) {
+  const missing = delivery?.missing ?? [];
+  const checks = [];
+  if (missing.includes("verification")) checks.push(t("Verification needed"));
+  if (delivery.reviewRequested !== false) {
+    if (missing.includes("standards")) checks.push(t("Standards"));
+    if (missing.includes("spec")) checks.push(t("Spec"));
+  }
+  return checks.join(" · ");
+}
 function DeliveryRow({ kind, item, repo, owner, actions, run: run2, onReload, readOnly }) {
   const [approved, setApproved] = (0, import_react52.useState)(null);
   const [viewing, setViewing] = (0, import_react52.useState)(null);
@@ -37071,8 +37097,10 @@ function DeliveryRow({ kind, item, repo, owner, actions, run: run2, onReload, re
       { className: "bt-eng-item-head" },
       (0, import_react52.createElement)("span", { className: "bt-eng-item-id" }, item.id),
       (0, import_react52.createElement)("span", { className: "bt-tag" }, kind === "batch" ? t("Batch") : t("Ticket")),
-      (0, import_react52.createElement)("span", { className: `bt-tag ${item.merged ? "bt-eng-merged" : ""}`.trim() }, item.merged ? t("Merged") : blocked ? t("Needs attention") : item.status)
+      (0, import_react52.createElement)("span", { className: `bt-tag ${item.merged ? "bt-eng-merged" : ""}`.trim() }, deliveryLabel(item))
     ),
+    item.batch ? (0, import_react52.createElement)("div", { className: "bt-note" }, t("Batch"), " · ", item.batch) : null,
+    blocked && item.delivery?.missing?.length ? (0, import_react52.createElement)("div", { className: "bt-eng-err" }, outstandingChecks(item.delivery)) : null,
     item.delivery?.moved ? (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-err" },
@@ -37230,7 +37258,7 @@ function EngineeringSection({ owner, roster, actions, run: run2 }) {
   const batches = data?.batches ?? [];
   const limit = page?.repo === activeRepo ? page.limit : 24;
   const rows2 = [...batches.map((item) => ({ item, kind: "batch" })), ...tickets.map((item) => ({ item, kind: "ticket" }))];
-  const historical = ({ item }) => item.merged || item.batch && item.status === "delivered";
+  const historical = ({ item }) => item.merged || item.integrated || item.batch && item.status === "delivered";
   const current2 = rows2.filter((row) => !historical(row));
   const history = rows2.filter(historical);
   const visible = [...current2, ...history.slice(0, limit)];

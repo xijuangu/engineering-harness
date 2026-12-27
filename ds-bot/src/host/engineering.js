@@ -222,7 +222,7 @@ export function install(rt) {
     const repo = activeProject.repo
     if (typeof repo !== 'string' || !isAbsolute(repo)) throw new Error('Engineering requires an absolute project path.')
     const roster = await rosterFor(owner, activeProject, { create: true })
-    const batches = await specs.details(owner, activeProject, panel, signal)
+    const { batches, integrations } = await specs.details(owner, activeProject, panel, signal)
     const roleTickets = []
     const tickets = []
     let unreadable = 0
@@ -235,7 +235,11 @@ export function install(rt) {
           if (ticket.batch === undefined && !wasActive) await reconcileTicket(ticket)
           const attempt = ticket.attempts.at(-1)
           if (panel) roleTickets.push(roleTicket(ticket, attempt))
-          return { id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate,
+          // Members stay ready on disk after their batch incorporates them.
+          const member = integrations.get(ticket.batch)?.[ticket.id]
+          const integrated = member?.attempt === attempt.number && member?.candidate === attempt.candidate
+            ? member?.commit : undefined
+          return { id: ticket.id, integrated, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate,
             branch: attempt.branch, batch: ticket.batch,
             ...(ticket.batch === undefined && attempt.candidate ? { delivery: await deliveryOf(ticket, signal) } : {}),
             ...(attempt.endReason ? { endReason: attempt.endReason } : {}),
@@ -247,7 +251,11 @@ export function install(rt) {
         unreadable += 1
       }
     }
-    const rank = item => item.merged ? 3 : item.batch && item.status === 'delivered' ? 2 : item.status === 'delivered' ? 1 : 0
+    const rank = item => {
+      if (item.merged) return 3
+      if (item.integrated || (item.batch && item.status === 'delivered')) return 2
+      return item.status === 'delivered' && item.delivery?.state !== 'blocked' ? 1 : 0
+    }
     const order = (a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id)
     tickets.sort(order)
     batches.sort(order)

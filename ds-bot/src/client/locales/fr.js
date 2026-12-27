@@ -1742,6 +1742,7 @@ export const FR = {
   "View diff": "Voir le diff",
   "Hide diff": "Masquer le diff",
   "Commit": "Commit",
+  "Ready to merge": "Prêt à fusionner",
   "Needs attention": "À vérifier",
   "Branch changed. Check the new commit before merging.": "La branche a changé. Vérifiez le nouveau commit avant de fusionner.",
   "Ask Chief about the missing checks or review findings.": "Demandez à Chief les vérifications manquantes ou les résultats de la revue.",

@@ -1777,6 +1777,7 @@ export const ES = {
   "View diff": "Ver diff",
   "Hide diff": "Ocultar diff",
   "Commit": "Commit",
+  "Ready to merge": "Listo para fusionar",
   "Needs attention": "Requiere atención",
   "Branch changed. Check the new commit before merging.": "La rama cambió. Revisa el nuevo commit antes de fusionar.",
   "Ask Chief about the missing checks or review findings.": "Pregunta a Chief por las verificaciones pendientes o los resultados de la revisión.",

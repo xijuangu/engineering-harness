@@ -565,7 +565,12 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
     ...currentState,
     batches: [{ ...currentState.batches[0], delivery: { state: 'blocked', moved: true, final: 'e'.repeat(40) } }],
     tickets: [
-      { id: 'member', batch: 'spec-batch', status: 'delivered', candidate: ticketSha },
+      { id: 'member', batch: 'spec-batch', status: 'ready', candidate: ticketSha, integrated: batchSha },
+      { id: 'awaiting', batch: 'spec-batch', status: 'ready', candidate: ticketSha },
+      { id: 'to-fix', status: 'rework', candidate: ticketSha,
+        delivery: { state: 'blocked', reviewRequested: true, missing: ['spec'], axes: { standards: 'pass', spec: 'rework' } } },
+      { id: 'good', status: 'delivered', candidate: batchSha,
+        delivery: { state: 'ready', reviewRequested: false, missing: ['standards', 'spec'] } },
       ...Array.from({ length: 30 }, (_, i) => ({ id: 'archived-' + i, status: 'delivered', merged: true, candidate: ticketSha })),
     ],
   }
@@ -574,6 +579,16 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   assert.ok(flatten(batchView()).join('').includes('eeeeeee'))
   assert.equal(button('Merge…', batchView()), undefined)
   assert.equal(button('Merge…', collect(n => n.props?.['data-key'] === 'ticket:member')[0]), undefined)
+  const label = key => flatten(collect(n => n.props?.['data-key'] === 'ticket:' + key)[0]).join(' ')
+  assert.match(label('member'), /spec-batch/)
+  assert.match(label('member'), /Done/)
+  assert.match(label('awaiting'), /Ready/)
+  assert.doesNotMatch(label('awaiting'), /Ready to merge/)
+  assert.match(label('to-fix'), /Spec/)
+  assert.doesNotMatch(label('to-fix'), /Standards/)
+  assert.match(label('good'), /Ready to merge/)
+  assert.doesNotMatch(label('good'), /Standards|Spec/)
+  assert.ok(!flatten(concrete).includes('archived-23'))
   assert.ok(!flatten(concrete).includes('archived-29'))
   button('Load more').props.onClick()
   assert.ok(flatten(concrete).includes('archived-29'))

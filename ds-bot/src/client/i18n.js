@@ -1691,6 +1691,7 @@ const ZH = {
   "View diff": "查看 Diff",
   "Hide diff": "收起 Diff",
   "Commit": "提交",
+  "Ready to merge": "可合入",
   "Needs attention": "需要处理",
   "Branch changed. Check the new commit before merging.": "分支已更新，合入前请核对新提交。",
   "Ask Chief about the missing checks or review findings.": "可询问 Chief 还缺哪些检查、评审发现了什么。",

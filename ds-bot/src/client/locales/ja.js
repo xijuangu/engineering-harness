@@ -1742,6 +1742,7 @@ export const JA = {
   "View diff": "Diff を表示",
   "Hide diff": "Diff を閉じる",
   "Commit": "コミット",
+  "Ready to merge": "マージ可能",
   "Needs attention": "要確認",
   "Branch changed. Check the new commit before merging.": "ブランチが更新されました。マージ前に新しいコミットを確認してください。",
   "Ask Chief about the missing checks or review findings.": "不足しているチェックやレビュー結果を Chief に確認してください。",

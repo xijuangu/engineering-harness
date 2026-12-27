@@ -4,6 +4,28 @@ import { hostText, t } from './i18n.js'
 
 const shortSha = sha => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '')
 
+function deliveryLabel(item) {
+  if (item.merged) return t('Merged')
+  if (item.integrated) return t('Done')
+  if (item.status === 'ready') return t('Ready')
+  if (item.delivery?.state === 'blocked' || item.status === 'rework') return t('Needs attention')
+  if (item.status === 'delivered') return item.batch ? t('Done') : t('Ready to merge')
+  if (item.status === 'blocked') return t('Blocked')
+  if (item.status === 'running') return t('In progress')
+  return taskStatus(item)
+}
+
+function outstandingChecks(delivery) {
+  const missing = delivery?.missing ?? []
+  const checks = []
+  if (missing.includes('verification')) checks.push(t('Verification needed'))
+  if (delivery.reviewRequested !== false) {
+    if (missing.includes('standards')) checks.push(t('Standards'))
+    if (missing.includes('spec')) checks.push(t('Spec'))
+  }
+  return checks.join(' · ')
+}
+
 function DeliveryRow({ kind, item, repo, owner, actions, run, onReload, readOnly }) {
   const [approved, setApproved] = useState(null)
   const [viewing, setViewing] = useState(null)
@@ -50,7 +72,11 @@ function DeliveryRow({ kind, item, repo, owner, actions, run, onReload, readOnly
     h('div', { className: 'bt-eng-item-head' },
       h('span', { className: 'bt-eng-item-id' }, item.id),
       h('span', { className: 'bt-tag' }, kind === 'batch' ? t('Batch') : t('Ticket')),
-      h('span', { className: `bt-tag ${item.merged ? 'bt-eng-merged' : ''}`.trim() }, item.merged ? t('Merged') : blocked ? t('Needs attention') : item.status)),
+      h('span', { className: `bt-tag ${item.merged ? 'bt-eng-merged' : ''}`.trim() }, deliveryLabel(item))),
+    item.batch ? h('div', { className: 'bt-note' }, t('Batch'), ' · ', item.batch) : null,
+    blocked && item.delivery?.missing?.length
+      ? h('div', { className: 'bt-eng-err' }, outstandingChecks(item.delivery))
+      : null,
     item.delivery?.moved
       ? h('div', { className: 'bt-eng-err' }, t('Branch changed. Check the new commit before merging.'), ' ',
           h('span', { className: 'bt-eng-mono', title: item.delivery.final }, shortSha(item.delivery.final)))
@@ -190,7 +216,7 @@ export function EngineeringSection({ owner, roster, actions, run }) {
   const batches = data?.batches ?? []
   const limit = page?.repo === activeRepo ? page.limit : 24
   const rows = [...batches.map(item => ({ item, kind: 'batch' })), ...tickets.map(item => ({ item, kind: 'ticket' }))]
-  const historical = ({ item }) => item.merged || (item.batch && item.status === 'delivered')
+  const historical = ({ item }) => item.merged || item.integrated || (item.batch && item.status === 'delivered')
   const current = rows.filter(row => !historical(row))
   const history = rows.filter(historical)
   const visible = [...current, ...history.slice(0, limit)]

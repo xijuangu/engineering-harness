@@ -216,6 +216,25 @@ test('a batch merges onto an advanced integration branch tip and passes combined
   assert.equal(git('rev-parse', 'HEAD'), base)
 })
 
+test('in-flight batch checks are pending and a missing check is named only after settlement', async t => {
+  const id = 'awaiting-combination'
+  let during
+  const { candidate, call, settled } = await openBatch(t, {
+    async merger(options) {
+      await options.record('merger')
+      during = JSON.parse(await call({ action: 'status', id }))
+      return { text: 'No command run.', verification: '', commands: [] }
+    },
+  })
+  await candidate(a.id, 'project.mjs', "export const code = 'API'\n")
+  await call({ action: 'start', id, spec: 'Change the project code.', tickets: [a], review: false })
+  const result = await settled
+  assert.equal(during.status, 'running')
+  assert.equal(during.delivery.state, 'pending')
+  assert.equal(result.delivery.state, 'blocked')
+  assert.deepEqual(result.delivery.missing, ['verification'])
+})
+
 test('a batch can keep its combined verification and omit independent final review', async t => {
   const { git, base, candidate, call, settled, reviews } = await openBatch(t)
   await candidate(a.id, 'project.mjs', "export const code = 'API'\n", '$ npm test\nok 1')

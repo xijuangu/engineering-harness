@@ -667,6 +667,7 @@ test('same-name batches keep their members, combined checks and merge in the ori
   const overview = JSON.parse(await f.call({ action: 'overview' }))
   assert.deepEqual(overview.batches.map(b => b.id), [id])
   assert.deepEqual(overview.tickets.map(t => t.id), ['module'])
+  assert.equal(overview.tickets[0].integrated, checkedB.tickets[0].commit)
   assert.equal((await status()).commit, checkedB.commit)
   git(second, 'update-ref', 'refs/heads/' + checkedB.branch, f.base)
   const panel = await f.runtime.engineering.state('main')
