@@ -10,9 +10,12 @@ function safeText(text, redact, plain = text.normalize('NFKC')) {
 export function publicLine(line, max, redact) {
   if (typeof line !== 'string' || !line.trim() || line.length > max) return false
   const plain = line.normalize('NFKC')
-  // A complete parameter inside a path (pages/[status].tsx) is not a log
-  // prefix. A slash after a log prefix can itself begin a private path.
-  const prose = plain.replace(/[\\/]\[\w+\]/gu, '/segment')
+  // Require a real path component before a separator. Otherwise an escaped
+  // log prefix such as \[stderr] would look like a Windows path. A bare
+  // [status] can also start a page filename, unlike a [status: ...] result.
+  const prose = plain
+    .replace(/(?<=[\p{L}\p{M}\p{N}\p{Pe}_.-][\\/])\[\w+\]/gu, 'segment')
+    .replace(/(?<![\\/])\[status\](?=(?:[\\/][\p{L}\p{N}._-]+)?\.\w+\b)/giu, 'segment')
   if (/[\p{Cc}\p{Zl}\p{Zp}]|\[(?:stdout|stderr|exit code|status)\b/iu.test(prose)) return false
   if (/(?:^|[^\p{L}\p{M}\p{N}\p{Pe}_.-])(?:~?\/|[a-z]:[\\/]|\\\\)/iu.test(plain)) return false
   return safeText(line, redact, plain)

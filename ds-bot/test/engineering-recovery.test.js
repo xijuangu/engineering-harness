@@ -1047,8 +1047,11 @@ for (const allowed of [true, false]) {
       const note = tools.get('engineering_commit_message')
       const subject = 'Update shared navigation'
       const lines = allowed
-        ? ['Fix src/app/[status]/page.tsx rendering', 'Fix src/pages/[status].tsx', 'Update src/app/[status]', 'Fix src/app/[id]/page.tsx rendering', 'Support src/app/(admin)/page.tsx navigation']
-        : ['Authorization: Bearer SYNTHETIC_EXAMPLE', 'API_KEY=SYNTHETIC_EXAMPLE', '[status: ok] SYNTHETIC_TRACE', '[stderr] SYNTHETIC_TRACE', '[stderr]' + join(cwd, 'fixture.log'), '[stdout]' + join(cwd, 'local.log')]
+        ? ['Fix src/app/[status]/page.tsx rendering', 'Fix src/pages/[status].tsx', 'Update src/app/[status]',
+          'Fix [status]/page.tsx rendering', 'Fix [status].tsx rendering', 'Fix src\\pages\\[status].tsx',
+          'Fix src/app/[id]/page.tsx rendering', 'Support src/app/(admin)/page.tsx navigation']
+        : ['Authorization: Bearer SYNTHETIC_EXAMPLE', 'API_KEY=SYNTHETIC_EXAMPLE', '[status: ok] SYNTHETIC_TRACE', '[stderr] SYNTHETIC_TRACE',
+          '\\[stderr] SYNTHETIC_TRACE', '\\[stdout] SYNTHETIC_TRACE', '[stderr]' + join(cwd, 'fixture.log'), '[stdout]' + join(cwd, 'local.log')]
       for (const reason of lines) {
         assert.match(await note.execute({ subject, reason }), allowed ? /^Saved/i : /^Not saved/i)
       }
