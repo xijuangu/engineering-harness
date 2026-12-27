@@ -7,16 +7,21 @@ function safeText(text, redact, plain = text.normalize('NFKC')) {
   return safe(text) && (plain === text || safe(plain))
 }
 
+// Look for a boundary immediately after the filename. Looking further can
+// mistake a dotted directory for a file or consume the next quoted path.
+function pageName(name, offset, text) {
+  const after = text.slice(offset + name.length)
+  return /^[\p{Pe}\p{Pf}"'\x60]*(?:$|\s|[,;。、!?](?![\\/])|\.(?=\s|$))/u.test(after) ? 'page' : name
+}
+
 export function publicLine(line, max, redact) {
   if (typeof line !== 'string' || !line.trim() || line.length > max) return false
   const plain = line.normalize('NFKC')
-  // Require a real path component before a separator. Otherwise an escaped
-  // log prefix such as \[stderr] would look like a Windows path. A bare
-  // [status] can also start a page filename. A later separator disqualifies
-  // a dotted directory unless a closing quote or punctuation starts a new phrase.
+  // Require a directory before a separator so an escaped \[stderr] is not
+  // a Windows path. A leading [status] is ambiguous unless it names a file.
   const prose = plain
     .replace(/(?<=[\p{L}\p{M}\p{N}\p{Pe}_.-][\\/])\[\w+\]/gu, 'segment')
-    .replace(/(?<![\\/])\[status\](?=(?:[\\/][\p{L}\p{N}._-]+)?\.\w+\b(?![^\s\p{Pe}\p{Pf},"'。、;]*[\\/]))/giu, 'segment')
+    .replace(/(?<![\\/])\[status\](?:[\\/][\p{L}\p{N}._-]+)?(?:\.\w+)+/giu, pageName)
   if (/[\p{Cc}\p{Zl}\p{Zp}]|\[(?:stdout|stderr|exit code|status)\b/iu.test(prose)) return false
   if (/(?:^|[^\p{L}\p{M}\p{N}\p{Pe}_.-])(?:~?\/|[a-z]:[\\/]|\\\\)/iu.test(plain)) return false
   return safeText(line, redact, plain)
