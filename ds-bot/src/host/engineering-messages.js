@@ -12,10 +12,11 @@ export function publicLine(line, max, redact) {
   const plain = line.normalize('NFKC')
   // Require a real path component before a separator. Otherwise an escaped
   // log prefix such as \[stderr] would look like a Windows path. A bare
-  // [status] can also start a page filename, unlike a [status: ...] result.
+  // [status] can also start a page filename. A later separator disqualifies
+  // a dotted directory from being mistaken for that final filename.
   const prose = plain
     .replace(/(?<=[\p{L}\p{M}\p{N}\p{Pe}_.-][\\/])\[\w+\]/gu, 'segment')
-    .replace(/(?<![\\/])\[status\](?=(?:[\\/][\p{L}\p{N}._-]+)?\.\w+\b)/giu, 'segment')
+    .replace(/(?<![\\/])\[status\](?=(?:[\\/][\p{L}\p{N}._-]+)?\.\w+\b(?!\S*[\\/]))/giu, 'segment')
   if (/[\p{Cc}\p{Zl}\p{Zp}]|\[(?:stdout|stderr|exit code|status)\b/iu.test(prose)) return false
   if (/(?:^|[^\p{L}\p{M}\p{N}\p{Pe}_.-])(?:~?\/|[a-z]:[\\/]|\\\\)/iu.test(plain)) return false
   return safeText(line, redact, plain)
