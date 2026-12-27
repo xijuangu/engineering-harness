@@ -719,7 +719,10 @@ export function install(rt) {
       const standardsText = base.standards
         ? `Pinned repository standards\n${promptEvidence(base.standards, standardsPath)}`
         : 'No repository standards file was present in the pinned commit.'
-      const priorFindings = prior === undefined ? '' : `\nPrevious attempt to address\n${JSON.stringify({ reviews: prior.reviews, error: prior.error, integration: attempt.retryReason })}`
+      const priorFindings = prior === undefined ? '' : 'Previous attempt to address\n' + JSON.stringify({
+        findings: REVIEW_AXES.flatMap(axis => prior.reviews?.[axis]?.findings ?? []),
+        error: prior.error, integration: attempt.retryReason,
+      })
       let verification = ''
       let candidate
       let reviewerCwd
@@ -819,6 +822,10 @@ export function install(rt) {
             : 'Re-run the project verification commands for this attempt before finishing.',
         ].join('\n')
         const implementerBot = requireBot('implementer', 'Implementer')
+        const previousCandidate = prior?.status === 'rework' && (prior.base ?? ticket.base).commit === base.commit
+          && COMMIT_SHA.test(prior.candidate)
+          ? `This checkout starts at the approved base ${base.commit}. Inspect the previous candidate with git diff ${base.commit}...${prior.candidate}. Reuse the parts that still satisfy the Ticket and preserve earlier fixes. Address the blockers, then verify the new result.`
+          : ''
         const note = commitNote(ticket.id, rt.redactSecrets)
         const implResult = await runSession({
           tools: [note.tool],
@@ -840,6 +847,7 @@ export function install(rt) {
             'For a Host-created commit, suggest a short public subject and reason with engineering_commit_message. Follow project conventions. Omit personal data, local paths, raw prompts and logs.',
             ...(implementerBot === undefined ? [] : [`You work as ${implementerBot.name}.`]),
             retainedText,
+            previousCandidate,
             standardsText,
             `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`, priorFindings,
           ].filter(Boolean).join('\n\n'),

@@ -1038,6 +1038,10 @@ test('each review must give a structured, unambiguous verdict', () => {
   assert.deepEqual(reviewResult('{"verdict":"rework","findings":["index.js:7 uses let without reassignment"]}'), {
     verdict: 'rework', findings: ['index.js:7 uses let without reassignment'],
   })
+  const advice = { verdict: 'pass', findings: [], suggestions: ['index.js:4 possible duplication'] }
+  assert.deepEqual(reviewResult(JSON.stringify(advice)), advice)
+  assert.deepEqual(reviewResult(JSON.stringify({ ...advice, suggestions: ['', ...advice.suggestions] })), advice)
+  assert.deepEqual(reviewResult(JSON.stringify({ ...advice, suggestions: null })), { verdict: 'pass', findings: [] })
   assert.throws(() => reviewResult('It looks good.'), /valid review/)
   assert.throws(() => reviewResult('{"verdict":"pass","findings":["Blocking violation"]}'), /valid review/)
   assert.throws(() => reviewResult('{"verdict":"rework","findings":[]}'), /valid review/)
@@ -1496,6 +1500,8 @@ test('reviewPair includes baseline code smells even without repo standards and p
   const specCall = calls.find(call => call.title.includes('spec'))
   assert.match(standardsCall.prompt, /Mysterious Name/)
   assert.match(standardsCall.prompt, /No repository standards file/)
+  assert.match(standardsCall.prompt, /judgement.*suggestions/i)
+  assert.match(specCall.prompt, /suggestions/)
   assert.match(standardsCall.prompt, /\$ npm test/)
   assert.match(specCall.prompt, /Approved Spec/)
   assert.match(specCall.prompt, /\$ npm test/)

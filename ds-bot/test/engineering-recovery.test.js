@@ -1153,6 +1153,7 @@ test('a review rework starts a new candidate SHA and a fresh reviewer pair', asy
   let implementations = 0
   let standardsReviews = 0
   const finding = 'ROUND-ONE-FINDING: use const for the prefix.'
+  const suggestions = ['round-two.mjs:1 consider a more descriptive variable if more rounds are added.']
   const testHarness = await harness(t, async ({ title, cwd }) => {
     if (title === 'round-ticket Implementer') {
       implementations += 1
@@ -1162,7 +1163,8 @@ test('a review rework starts a new candidate SHA and a fresh reviewer pair', asy
     }
     if (title === 'round-ticket standards Reviewer') {
       standardsReviews += 1
-      return { text: standardsReviews === 1 ? JSON.stringify({ verdict: 'rework', findings: [finding] }) : pass }
+      return { text: standardsReviews === 1 ? JSON.stringify({ verdict: 'rework', findings: [finding], suggestions: ['OPTIONAL-LATER'] })
+        : JSON.stringify({ verdict: 'pass', findings: [], suggestions }) }
     }
     if (title === 'round-ticket spec Reviewer') return { text: pass }
     throw new Error(`Unexpected Session ${title}`)
@@ -1183,7 +1185,12 @@ test('a review rework starts a new candidate SHA and a fresh reviewer pair', asy
   assert.equal(new Set([...firstReviews, ...secondReviews]).size, 4)
   assert.ok(firstReviews.every(id => !secondReviews.includes(id)))
   assert.match(testHarness.prompts.get(second.sessions.implementer), /Previous attempt to address/)
-  assert.match(testHarness.prompts.get(second.sessions.implementer), /ROUND-ONE-FINDING/)
+  const prompt = testHarness.prompts.get(second.sessions.implementer)
+  assert.match(prompt, /ROUND-ONE-FINDING/)
+  assert.doesNotMatch(prompt, /OPTIONAL-LATER/)
+  assert.ok(prompt.includes(first.candidate), 'rework identifies the previous reviewed snapshot')
+  assert.ok(prompt.includes(testHarness.base), 'the point of comparison is the approved base')
+  assert.equal(git(second.worktree, 'rev-parse', 'HEAD^'), testHarness.base)
   for (const id of secondReviews) {
     const prompt = testHarness.prompts.get(id)
     assert.match(prompt, new RegExp(`Candidate ${second.candidate}`))
@@ -1193,6 +1200,9 @@ test('a review rework starts a new candidate SHA and a fresh reviewer pair', asy
 
   const receipt = JSON.parse(await testHarness.call({ action: 'status', id: 'round-ticket' }))
   assert.deepEqual(receipt.sessions, second.sessions)
+  assert.deepEqual(receipt.reviews.standards.suggestions, suggestions)
+  assert.equal(receipt.delivery.state, 'ready')
+  assert.deepEqual(receipt.delivery.missing, [])
   assert.equal(receipt.reviews.standards.verdict, 'pass')
   assert.equal(receipt.reviews.spec.verdict, 'pass')
   assert.equal(receipt.history[0].candidate, first.candidate)

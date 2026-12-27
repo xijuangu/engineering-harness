@@ -16,6 +16,12 @@ DSH provides the model, tools, sandbox and Sessions. DS Bot owns identity, chat 
 4. Task completion returns a receipt to Chief. The attempt records what actually ran. A stopped attempt may resume in its retained checkout and Session. Rework starts fresh. A different commit needs its own evidence.
 5. Inspect the current candidate before approval. User authorization is specific to the version and target. A merge records its parents. The branch can advance later without rewriting history.
 
+## Reviews and handoff
+
+A reviewer explains each blocker and its impact in `findings`. A possible code smell can be a useful `suggestion` even when the change passes. The receipt preserves `suggestions` for Chief. Only blockers go back to the Implementer as required fixes. When the base matches, a fresh attempt can inspect the previous candidate by commit and keep the parts that worked.
+
+When the plugin creates a commit, Implementer can supply a public subject and reason through `engineering_commit_message`. Without a usable note, the commit uses the Ticket name. Private reports remain separate from the public log.
+
 ## Where to look
 
 | Question | Starting point |
