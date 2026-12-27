@@ -159,7 +159,7 @@ test('the desktop app does not install plugin updates and can check the preview 
   process.env.DS_BOT_APP = '1'
   t.after(() => { delete process.env.DS_BOT_APP })
   const url = 'https://api.github.com/repos/xijuangu/engineering-harness/releases?per_page=20'
-  const { rt, fetched } = start({ source: `${PKG.name}@^${PKG.version}`, answers: { [url]: [{ tag_name: 'v0.1.1-preview.1' }] } })
+  const { rt, fetched } = start({ source: `${PKG.name}@^${PKG.version}`, answers: { [url]: [{ tag_name: 'v9.0.0-preview.1' }] } })
   const view = await rt.updateCheck()
   assert.equal(view.source, 'app')
   assert.equal(view.available, false)
@@ -174,15 +174,15 @@ test('check for updates finds the newest Engineering Harness release for a tarba
   for (const source of ['https://example.test/engineering-harness.tgz', 'file:/work/engineering-harness/ds-bot']) {
     const { rt, fetched, installs } = start({ source, answers: {
       [url]: [
-        { tag_name: 'v0.1.2' },
-        { tag_name: 'v0.1.1' },
-        { tag_name: 'v9.0.0', draft: true },
+        { tag_name: 'v9.1.0' },
+        { tag_name: 'v9.0.0' },
+        { tag_name: 'v9.2.0', draft: true },
       ],
     } })
     assert.equal(rt.updateView().repoUrl, 'https://github.com/xijuangu/engineering-harness')
     const view = await rt.updateCheck({ fresh: true })
-    assert.equal(view.latest, '0.1.2')
-    assert.equal(view.notesUrl, 'https://github.com/xijuangu/engineering-harness/releases/tag/v0.1.2')
+    assert.equal(view.latest, '9.1.0')
+    assert.equal(view.notesUrl, 'https://github.com/xijuangu/engineering-harness/releases/tag/v9.1.0')
     assert.equal(view.downloadAvailable, true)
     assert.equal(view.available, false)
     assert.deepEqual(fetched, [url])
