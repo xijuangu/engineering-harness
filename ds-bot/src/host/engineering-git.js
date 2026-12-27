@@ -60,16 +60,20 @@ async function checkoutRules(cwd, signal) {
 
 const ATTRIBUTE_BUFFER = 64 * 1024 * 1024
 const ATTRIBUTE_BATCH_SIZE = 4096
-const ATTRIBUTE_GUARD = '!filter !ident !working-tree-encoding !diff !merge !whitespace !conflict-marker-size'
+const TEXT_FIELDS = ['text', 'eol', 'crlf']
+const OTHER_FIELDS = ['filter', 'ident', 'working-tree-encoding', 'diff', 'merge', 'whitespace', 'conflict-marker-size']
+const guard = fields => Array.from(fields, name => '!' + name).join(' ')
 
-// A project can invoke a user macro after its own default. A path rule in the
-// lower-priority user file cannot replace that definition. Guard each macro
-// itself, since it may also expand another macro at the project's priority.
+// A project can invoke a user macro above its own text defaults. Keep its
+// definition at Git's native priority, including nested references.
 async function userMacros(file, signal) {
   const text = await readFile(file, { encoding: 'utf8', signal })
-  return text.replace(/^\uFEFF/, '').split(/\r?\n/)
-    .filter(line => /^[ \t]*\[attr\][\w.][\w.-]*(?:[ \t]|$)/.test(line) && !line.includes('\0'))
-    .map(line => line + ' ' + ATTRIBUTE_GUARD)
+  const macros = new Map()
+  for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const match = /^[ \t]*\[attr\]([\w.][\w.-]*)(?:[ \t]|$)/.exec(line)
+    if (match && !line.includes('\0')) macros.set(match[1], { line, blocked: new Set() })
+  }
+  return macros
 }
 
 function attributePattern(path) {
@@ -77,32 +81,57 @@ function attributePattern(path) {
   return JSON.stringify('/' + path.replace(/[\\*?[\]]/g, '\\$&'))
 }
 
+async function attributesByPath(cwd, options, input, signal) {
+  const records = (await git(cwd, options, signal, ATTRIBUTE_BUFFER, input)).split('\0')
+  const byPath = new Map()
+  for (let i = 0; i + 2 < records.length; i += 3) {
+    const [path, name, value] = records.slice(i, i + 3)
+    if (!byPath.has(path)) byPath.set(path, new Map())
+    byPath.get(path).set(name, value)
+  }
+  return byPath
+}
+
+// Mask only new effects of a macro on the paths that use it. Unconditionally
+// unsetting ident, for example, can cancel a project's own ident macro and -text.
+function isolateMacros(macros, attrs, project) {
+  for (const [name, value] of attrs) {
+    const macro = macros.get(name)
+    if (!macro || value !== 'set') continue
+    for (const field of OTHER_FIELDS) {
+      if (attrs.get(field) !== project?.get(field)) macro.blocked.add(field)
+    }
+  }
+}
+
 async function lineEndingAttributes(cwd, file, { tree, paths }, signal) {
   const list = ['ls-files', '-z', '--cached']
-  const query = ['-c', 'core.attributesFile=' + file, 'check-attr', '-z', '--stdin', 'text', 'eol', 'crlf']
+  const macros = await userMacros(file, signal)
+  const query = ['check-attr', '-z', '--stdin', ...(macros.size ? ['--all'] : TEXT_FIELDS)]
   if (tree) {
     // A fresh worktree has no index yet, and a merge can bring in new files.
     list.push('--with-tree=' + tree)
     query.push('--source=' + tree)
   }
   const files = paths ?? (await git(cwd, list, signal, ATTRIBUTE_BUFFER)).split('\0').filter(Boolean)
-  const rules = await userMacros(file, signal)
+  const rules = []
   for (let start = 0; start < files.length; start += ATTRIBUTE_BATCH_SIZE) {
     const input = files.slice(start, start + ATTRIBUTE_BATCH_SIZE).join('\0') + '\0'
-    const records = (await git(cwd, query, signal, ATTRIBUTE_BUFFER, input)).split('\0')
-    const byPath = new Map()
-    for (let i = 0; i + 2 < records.length; i += 3) {
-      const [path, name, value] = records.slice(i, i + 3)
-      if (value === 'unspecified') continue
-      if (!byPath.has(path)) byPath.set(path, [])
-      const field = value === 'set' ? name : value === 'unset' ? '-' + name : name + '=' + value
-      byPath.get(path).push(field)
-    }
-    for (const [path, fields] of byPath) {
-      rules.push([attributePattern(path), ...fields, ATTRIBUTE_GUARD].join(' '))
+    const effective = await attributesByPath(cwd, ['-c', 'core.attributesFile=' + file, ...query], input, signal)
+    const project = macros.size && await attributesByPath(cwd, query, input, signal)
+    for (const [path, attrs] of effective) {
+      if (project) isolateMacros(macros, attrs, project.get(path))
+      const fields = []
+      for (const name of TEXT_FIELDS) {
+        const value = attrs.get(name)
+        if (value === undefined || value === 'unspecified') continue
+        fields.push(value === 'set' ? name : value === 'unset' ? '-' + name : name + '=' + value)
+      }
+      if (fields.length) rules.push([attributePattern(path), ...fields, guard(OTHER_FIELDS)].join(' '))
     }
   }
-  return rules.join('\n')
+  const declarations = Array.from(macros.values(), ({ line, blocked }) => line + ' ' + guard(blocked))
+  return [...declarations, ...rules].join('\n')
 }
 
 export async function checkoutGit(cwd, args, signal, context = {}) {

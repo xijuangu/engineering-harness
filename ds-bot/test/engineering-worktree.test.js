@@ -303,7 +303,7 @@ test('a user attribute macro named ident preserves line endings without expandin
 test('user attribute macros referenced from the project cannot activate nested filters', async t => {
   const config = await lineEndingClone(t, {
     attributes: { path: 'settings/git/attributes', content: '[attr]exact internal\n' },
-    files: { '.gitattributes': '[attr]internal -text filter=external\n*.txt exact\n', 'raw.txt': 'original\n' },
+    files: { '.gitattributes': '[attr]internal -text filter=external\n* text=auto\n*.txt exact\n', 'raw.txt': 'original\n' },
   })
   const base = await projectBase(config)
   requireExternalFilter(base.repo)
@@ -316,6 +316,14 @@ test('user attribute macros referenced from the project cannot activate nested f
 })
 
 for (const [name, rules, projectRules, eol] of [
+  ['existing project macro beside a user macro', '[attr]platform eol=crlf\n',
+    '[attr]ident -text\n* text=auto\n*.txt ident\n*.txt platform\n', '\n'],
+  ['existing project macro beside a nested user macro', '[attr]outer inner\n[attr]inner eol=crlf\n',
+    '[attr]ident -text\n* text=auto\n*.txt ident\n*.txt outer\n', '\n'],
+  ['nested user override of a project default', '[attr]outer inner\n[attr]inner -text\n',
+    '* text=auto\n*.txt outer\n', '\n'],
+  ['unrelated user attribute on another path', '[attr]platform eol=crlf\n.gitattributes ident\n',
+    '[attr]ident -text\n* text=auto\n*.txt ident\n*.txt platform\n', '\n'],
   ['project override of a text default', '[attr]raw -text\n', '* text=auto\n*.txt raw\n', '\n'],
   ['user definition of binary', '[attr]binary text eol=crlf\n', '*.txt binary\n', '\r\n'],
   ['project ident macro', '*.txt ident\n', '[attr]ident -text\n', '\n'],
