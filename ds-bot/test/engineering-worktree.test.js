@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, open, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, realpath, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -230,6 +230,25 @@ test('an integration conflict leaves the original branch and worktrees intact', 
   await assert.rejects(worktree.inspectIntegration(config, base, { tip: first, candidate: candidates[1] }, assert.fail), /CONFLICT/)
   assert.equal(await worktree.integrationTip(base.repo, branch), first)
   assert.equal(git(base.repo, 'status', '--porcelain'), '')
+})
+
+test('merge approval does not follow a redirected Git root into an identical clone', async t => {
+  const { home, config, base } = await project(t)
+  const checkout = await openCheckout(config, base, 'approved')
+  await checkout.write('index.mjs', 'export const value = 42\n')
+  const { commit } = await checkout.commit()
+  const clone = join(home, 'copy')
+  git(base.repo, 'clone', '--quiet', '--no-local', base.repo, clone)
+  git(clone, 'branch', checkout.branch, commit)
+  const original = join(home, 'original')
+  await rename(base.repo, original)
+  await symlink(clone, base.repo, 'junction')
+
+  for (const branch of [undefined, checkout.branch]) {
+    await assert.rejects(mergeDelivered(base.repo, { branch, base, commit }), /project changed/i)
+    assert.equal(git(clone, 'rev-parse', 'HEAD'), base.commit)
+    assert.equal(git(original, 'rev-parse', 'HEAD'), base.commit)
+  }
 })
 
 test('mergeDelivered performs a --no-ff merge on clean matching target and aborts safely on dirty or conflicted trees', async t => {

@@ -4,6 +4,7 @@ import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { within } from './folders.js'
+import { checkSelectedProject } from './engineering-state.js'
 
 const execute = promisify(execFile)
 const MAX_FILE = 64_000
@@ -508,6 +509,8 @@ export async function removeTicketCheckout(config, base, name, candidate) {
 export async function mergeDelivered(repoPath, { branch, commit, base, targetBranch, subject = 'Merge verified change' }, signal) {
   requireCommit(commit)
   const repo = await realpath(repoPath)
+  // A registered path can become a link to another clone of the same commit.
+  if (base?.repo) checkSelectedProject(base, repo)
   if (await projectRoot(repo, signal) !== repo) {
     throw new Error('Engineering merge target must be the Git project root.')
   }
