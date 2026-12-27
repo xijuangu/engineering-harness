@@ -364,12 +364,12 @@ export function install(rt) {
     // last implementation through the whole series of detached verifications.
     const origin = ticket.attempts.findLast(run => !run.adopt)
     if (origin?.status === 'delivered') return origin.branch
-    if (origin?.status !== 'rework' || !origin.branch) return
-    // A contributor can fix a rejected version either in place or on an
-    // independent branch. Explicit provenance takes precedence over aliases.
+    if (!origin?.branch) return
+    // A contributor can move a retained worktree, or switch branches in it.
+    // A detached source has no branch. Older receipts only listed matching tips.
     const source = attempt.adopt
-    if (source.branch) return source.branch === origin.branch ? origin.branch : undefined
-    if (source.worktree) return source.worktree === origin.worktree ? origin.branch : undefined
+    const branch = source.branch ?? source.worktreeBranch
+    if (branch !== undefined) return branch === origin.branch ? branch : undefined
     return source.branches?.includes(origin.branch) ? origin.branch : undefined
   }
 
@@ -792,7 +792,7 @@ export function install(rt) {
             'Use the verify-candidate Skill to choose project checks and report their real results on the fixed SHA. Keep tracked files and branches intact.',
             ...(verifierBot === undefined ? [] : [`You work as ${verifierBot.name}.`]),
             `Approved base ${base.commit}\nManual candidate ${source.commit}`,
-            `Source provenance\n${JSON.stringify({ branch: source.branch, branchTip: source.branchTip, worktree: source.worktree, branches: source.branches })}`,
+            `Source provenance\n${JSON.stringify({ branch: source.branch, branchTip: source.branchTip, worktree: source.worktree, worktreeBranch: source.worktreeBranch, branches: source.branches })}`,
             standardsText,
             `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`,
           ].join('\n\n'),
@@ -1275,7 +1275,7 @@ export function install(rt) {
         stage: 'verification',
         checkout: `adopt-${randomUUID()}`,
         adopt: { commit, base: base.commit, branch: source.branch, branchTip: source.branchTip,
-          worktree: source.worktree, branches: source.branches },
+          worktree: source.worktree, worktreeBranch: source.worktreeBranch, branches: source.branches },
       })
       return report(current)
     }

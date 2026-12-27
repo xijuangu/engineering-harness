@@ -215,6 +215,21 @@ test('an integration prepares and merges arbitrary regular file changes and reje
   await assert.rejects(worktree.inspectIntegration(config, base, { tip: badTip }, () => badTip), /regular/)
 })
 
+test('a local tag sharing a branch name does not change approval or worktree provenance', async t => {
+  const { config, base } = await project(t)
+  const checkout = await openCheckout(config, base, 'same-tag')
+  await checkout.write('index.mjs', 'export const value = 4\n')
+  const { commit } = await checkout.commit()
+  git(base.repo, 'tag', base.branch, base.commit)
+  git(base.repo, 'tag', checkout.branch, commit)
+  assert.equal((await projectBase(config)).branch, base.branch)
+  const source = await worktree.manualCandidate(base.repo, base.commit, commit, { worktree: checkout.path })
+  assert.equal(source.worktreeBranch, checkout.branch)
+  assert.deepEqual(source.branches, [checkout.branch])
+  const result = await mergeDelivered(base.repo, { branch: checkout.branch, commit, base })
+  assert.equal(result.merged, commit)
+})
+
 test('an integration conflict leaves the original branch and worktrees intact', async t => {
   const { config, base } = await project(t)
   const branch = 'engineering/spec-conflict'

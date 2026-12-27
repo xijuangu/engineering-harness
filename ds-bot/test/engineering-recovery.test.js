@@ -1009,6 +1009,49 @@ for (const provenance of ['delivered', 'branch', 'worktree', 'inferred']) {
   })
 }
 
+for (const state of ['failed', 'interrupted', 'rework']) {
+  test('manual completion on a retained branch keeps its identity after ' + state, async t => {
+    let review = 0
+    const f = await harness(t, async ({ title, cwd }) => {
+      if (title.endsWith('Implementer')) {
+        if (state === 'failed') throw new Error('connection lost')
+        if (state === 'interrupted') throw Object.assign(new Error('stopped'), { endReason: 'cancelled' })
+        await writeFile(join(cwd, 'n.mjs'), 'export const n = 0\n')
+      }
+      if (state === 'rework' && title.endsWith('standards Reviewer') && ++review === 1) {
+        return JSON.stringify({ verdict: 'rework', findings: ['Incorrect n.'] })
+      }
+      if (title.endsWith('Reviewer')) return pass
+      return { text: 'Verified', commandResults: [{ command: 'node --test', output: 'ok' }] }
+    })
+    const id = 'manual-in-place'
+    const send = async args => JSON.parse(await f.call({ id, ...args }))
+    await send({ action: 'start', spec: 'Change', ticket: 'Set n' })
+    const first = await f.settle(id, 1)
+    assert.equal(first.status, state, first.error)
+    const sourceWorktree = state === 'rework' ? join(f.home, 'moved') : first.worktree
+    if (state === 'rework') git(f.repo, 'worktree', 'move', first.worktree, sourceWorktree)
+    async function change(value) {
+      await writeFile(join(sourceWorktree, 'n.mjs'), 'export const n = ' + value + '\n')
+      git(sourceWorktree, 'add', 'n.mjs')
+      git(sourceWorktree, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'Set n')
+      return git(sourceWorktree, 'rev-parse', 'HEAD')
+    }
+    const commit = await change(1)
+    await send({ action: 'adopt', sourceWorktree, commit, confirm: true })
+    const second = await f.settle(id, 2)
+    assert.equal(second.status, 'delivered', second.error)
+    const later = await change(2)
+    const status = await send({ action: 'status' })
+    assert.equal(status.delivery.state, 'blocked')
+    assert.equal(status.delivery.final, later)
+    assert.equal(status.branch, first.branch)
+    await assert.rejects(send({ action: 'merge', repo: f.repo, confirm: true, expectedCommit: commit,
+      acceptEvidenceFor: commit }), /branch moved/)
+    assert.equal(git(f.repo, 'rev-parse', 'HEAD'), f.base)
+  })
+}
+
 test('an independently finished rework follows its chosen commit, not the rejected Ticket branch', async t => {
   let review = 0
   const host = await harness(t, async ({ title, cwd }) => {

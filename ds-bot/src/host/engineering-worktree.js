@@ -37,6 +37,16 @@ async function projectRoot(repo, signal) {
   return realpath(top.trim())
 }
 
+async function checkedOutBranch(repo, signal) {
+  try {
+    const ref = await git(repo, ['symbolic-ref', '--quiet', 'HEAD'], signal)
+    return ref.trim().replace(/^refs\/heads\//, '')
+  } catch (error) {
+    if (error.code !== 1) throw error
+    return null
+  }
+}
+
 async function registeredWorktree(repo, path, signal) {
   const records = await git(repo, ['worktree', 'list', '--porcelain', '-z'], signal)
   return records.split('\0').some(field => field.startsWith('worktree ') && nativeGitPath(field.slice(9)) === path)
@@ -114,10 +124,7 @@ export async function projectBase(config, signal, pinned) {
   if (pinned !== undefined && pinned !== commit) throw new Error('The engineering base must name a commit.')
   const { standards, standardsFiles } = await discoverStandards(repo, commit, signal)
   if (pinned !== undefined) return { repo, commit, standards, standardsFiles }
-  const branch = await git(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'], signal).then(name => name.trim()).catch(error => {
-    if (error.code !== 1) throw error
-    return null
-  })
+  const branch = await checkedOutBranch(repo, signal)
   return { repo, commit, branch, standards, standardsFiles }
 }
 
@@ -281,12 +288,7 @@ async function retainedWorktree(config, base, retained, signal) {
   }
   const backPointer = await readFile(join(gitDir, 'gitdir'), 'utf8').catch(() => '')
   if (nativeGitPath(backPointer.trim()) !== marker) throw new Error('The retained Ticket worktree marker does not match its Git record.')
-  let currentBranch
-  try {
-    currentBranch = (await git(path, ['symbolic-ref', '--quiet', '--short', 'HEAD'], signal)).trim()
-  } catch (error) {
-    if (error.code !== 1) throw error
-  }
+  const currentBranch = await checkedOutBranch(path, signal)
   return { path, name, currentBranch, expectedMarker }
 }
 
@@ -318,7 +320,7 @@ export async function manualCandidate(repoPath, baseCommit, commit, source = {},
   if (!await isAncestor(repo, baseCommit, commit, signal)) {
     throw new Error('The manual completion must descend from the Ticket base.')
   }
-  const branches = (await git(repo, ['for-each-ref', '--format=%(refname:short)', '--points-at', commit, 'refs/heads'], signal))
+  const branches = (await git(repo, ['for-each-ref', '--format=%(refname:lstrip=2)', '--points-at', commit, 'refs/heads'], signal))
     .split('\n').filter(Boolean)
   let branch
   let branchTip
@@ -334,10 +336,12 @@ export async function manualCandidate(repoPath, baseCommit, commit, source = {},
     }
   }
   let worktree
+  let worktreeBranch
   if (source.worktree !== undefined) {
     if (typeof source.worktree !== 'string' || !isAbsolute(source.worktree)) throw new Error('The source worktree path must be absolute.')
     worktree = await realpath(source.worktree).catch(() => { throw new Error('The source worktree is missing.') })
     if (!await registeredWorktree(repo, worktree, signal)) throw new Error('The source worktree is not registered with this project.')
+    worktreeBranch = await checkedOutBranch(worktree, signal)
     if ((await git(worktree, ['rev-parse', 'HEAD'], signal)).trim() !== commit) {
       throw new Error('The source worktree is not at the manual completion commit.')
     }
@@ -348,7 +352,7 @@ export async function manualCandidate(repoPath, baseCommit, commit, source = {},
   await verifyRegularCommitEntries(repo, baseCommit, commit, signal)
   const diff = await gitDiff(repo, [baseCommit, commit], signal)
   if (!diff) throw new Error('A manual completion requires a non-empty diff from the Ticket base.')
-  return { commit, diff, branch, branchTip, worktree, branches }
+  return { commit, diff, branch, branchTip, worktree, worktreeBranch, branches }
 }
 
 export async function openAdoptedCheckout(config, base, name, commit, signal, retained) {
@@ -524,12 +528,8 @@ export async function mergeDelivered(repoPath, { branch, commit, base, targetBra
   }
   const status = await git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], signal)
   if (status !== '') throw new Error('Target repository must have a clean working tree before merging.')
-  let currentBranch
-  try {
-    currentBranch = (await git(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'], signal)).trim()
-  } catch {
-    throw new Error('Target repository HEAD must be on a branch before merging.')
-  }
+  const currentBranch = await checkedOutBranch(repo, signal)
+  if (!currentBranch) throw new Error('Target repository HEAD must be on a branch before merging.')
   const expectedBranch = targetBranch ?? base?.branch
   if (expectedBranch === null) throw new Error('Select an explicit target branch for work approved from a detached HEAD.')
   if (expectedBranch !== undefined && currentBranch !== expectedBranch) {
