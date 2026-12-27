@@ -340,9 +340,9 @@ test('a Merger and a batch review continue interrupted conversations only on the
 
 // Older Hosts saved the platform alias in project.repo, while the approved Git
 // base and the project registry already held the physical path.
-async function restartFromAlias(host, ...directories) {
+async function restartFromAlias(host, target, ...directories) {
   const alias = join(host.home, 'project-alias')
-  await symlink(host.repo, alias, 'junction')
+  await symlink(target, alias, 'junction')
   for (const key of directories) {
     const file = join(host.home, 'engineering', key, 'state.json')
     const saved = JSON.parse(await readFile(file, 'utf8'))
@@ -380,7 +380,7 @@ test('Chief resumes a failed batch member in the same Bot Session without redoin
   assert.equal(failed.status, 'blocked')
   const prior = await host.settle('member', 1)
   assert.equal(prior.status, 'failed')
-  await restartFromAlias(host, join('.specs', batch), 'member', 'setup')
+  await restartFromAlias(host, host.repo, join('.specs', batch), 'member', 'setup')
   const request = { action: 'resume', id: batch, ticketId: 'member', attempt: 1 }
   await assert.rejects(host.spec(request), /confirmation/)
   await host.spec({ ...request, confirm: true })
@@ -424,7 +424,7 @@ test('an interrupted review resumes only the missing axis on its original candid
   await assert.rejects(host.call(resume), /busy/)
   host.runtime.live.clear()
   assert.equal((await host.state('axis-retry')).attempts.length, 1)
-  await restartFromAlias(host, 'axis-retry')
+  await restartFromAlias(host, host.repo, 'axis-retry')
   await host.call(resume)
   const next = await host.settle('axis-retry', 2)
   assert.equal(next.status, 'delivered', next.error)
@@ -677,7 +677,8 @@ test('two projects can independently deliver the same Ticket slug across a resta
   assert.equal(doneA.status, 'delivered', doneA.error)
   assert.notEqual(doneA.candidate, doneB.candidate)
   assert.equal((await diff()).sha, doneA.candidate)
-  await f.restart()
+  // The old alias now points at the other clone.
+  await restartFromAlias(f, second, start.id)
   assert.equal((await read()).candidate, doneA.candidate)
   f.runtime.workDirOf = () => second
   assert.equal((await read()).candidate, doneB.candidate)
@@ -715,7 +716,7 @@ test('same-name batches keep their members, combined checks and merge in the ori
   assert.equal(checkedA.status, 'delivered', checkedA.error)
   assert.notEqual(checkedA.commit, checkedB.commit)
   assert.notEqual(checkedA.tickets[0].candidate, checkedB.tickets[0].candidate)
-  await f.restart()
+  await restartFromAlias(f, second, join('.specs', id), 'module')
   assert.equal((await diff()).sha, checkedA.commit)
   f.runtime.workDirOf = () => second
   const overview = JSON.parse(await f.call({ action: 'overview' }))

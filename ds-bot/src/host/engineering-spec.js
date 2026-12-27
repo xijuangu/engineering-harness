@@ -101,7 +101,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
   async function manifests(project) {
     const records = await Promise.all((await storedIds(directory)).map(async id => {
       const batch = await load(id)
-      if (await sameProject(batch, project?.repo)) return batch
+      if (sameProject(batch, project?.repo)) return batch
     }))
     return records.filter(Boolean)
   }
@@ -124,7 +124,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     const summaries = await Promise.all((await storedIds(directory)).map(id => inOrder(commands, recordId(id), async () => {
       const wasActive = active.has(id)
       const batch = await load(id)
-      if (batch?.owner !== owner || !await sameProject(batch, activeProject.repo)) return
+      if (batch?.owner !== owner || !sameProject(batch, activeProject.repo)) return
       if (!wasActive) await recover(batch)
       integrations.set(batch.id, batch.integrated)
       const tip = batch.review?.commit && !batch.merge?.mergeCommit

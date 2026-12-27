@@ -253,7 +253,7 @@ export function install(rt) {
         const summary = await inOrder(commands, recordId(id), async () => {
           const wasActive = active.has(id)
           const ticket = await records.read(id)
-          if (ticket?.owner !== owner || !await sameProject(ticket, repo)) return
+          if (ticket?.owner !== owner || !sameProject(ticket, repo)) return
           if (ticket.batch === undefined && !wasActive) await reconcileTicket(ticket)
           const attempt = ticket.attempts.at(-1)
           if (panel) roleTickets.push(roleTicket(ticket, attempt))

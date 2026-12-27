@@ -121,18 +121,20 @@ test('a changed work list cannot silently skip a Ticket between overview pages',
 })
 
 test('a settled Ticket keeps its reply pending until Chief can receive it after a restart', async t => {
-  const { open, put, read } = await storedTicket(t, 'failed')
+  const { open, put, read, home, repo } = await storedTicket(t, 'failed')
   await put({ id: 'case', attempts: [{
     number: 1, runId: 'old-run', status: 'failed', stage: 'implementation',
     work: 'old-run', workParent: 'old-run:ticket', bots: { implementer: 'implementer' },
   }] })
   const works = { 'old-run': { from: 'main', to: 'implementer' }, 'old-run:ticket': { open: ['old-run'] } }
   const deliveryIds = []
+  const roots = []
   const runtime = {
     state: { works },
     botOf: id => ({ name: id }),
     closeWork: id => { delete works[id] },
-    deliver: async ({ exchangeId, fromId, toId }) => {
+    deliver: async ({ exchangeId, fromId, toId, text }) => {
+      roots.push(JSON.parse(text.split('\n').at(-1)).repo)
       assert.equal(fromId, 'implementer')
       assert.equal(toId, 'main')
       deliveryIds.push(exchangeId)
@@ -144,8 +146,12 @@ test('a settled Ticket keeps its reply pending until Chief can receive it after 
   const receipt = (await read()).attempts[0].receipt
   assert.ok(receipt?.exchangeId, 'a terminal state with a live wait recovers its receipt')
   assert.equal(receipt.deliveredAt, undefined)
+  const alias = join(home, 'project-alias')
+  await symlink(repo, alias, 'junction')
+  await put({ ...await read(), project: { repo: alias }, base: { repo, commit: 'base' } })
   const restarted = open({ runtime })
   await restarted.rt.engineering.recover()
+  assert.deepEqual(roots, [repo, repo])
   assert.deepEqual(deliveryIds, [receipt.exchangeId, receipt.exchangeId])
   assert.ok((await read()).attempts[0].receipt.deliveredAt)
   assert.deepEqual(works, {})

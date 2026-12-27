@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { replaceFile } from './files.js'
 import { headOf } from './text.js'
@@ -65,12 +65,8 @@ export const recordId = key => key.split('@')[0]
 export const isRecordKey = name => ticketId.test(name) || /^[a-z0-9][a-z0-9-]{0,39}@[a-f0-9]{24}$/.test(name)
 const qualified = (id, repo) => `${id}@${createHash('sha256').update(repo).digest('hex').slice(0, 24)}`
 
-export async function sameProject(record, repo) {
-  const stored = record?.project?.repo
-  if (!stored || !repo) return false
-  if (stored === repo) return true
-  // Earlier receipts can contain the platform's alias for a real Git root.
-  return await realpath(stored).catch(() => undefined) === repo
+export function sameProject(record, repo) {
+  return Boolean(repo) && record?.project?.repo === repo
 }
 
 export function projectRecords(root) {
@@ -80,17 +76,16 @@ export function projectRecords(root) {
     if (!ticketId.test(record.id) || (record.id !== key && qualified(record.id, record.project.repo) !== key)) {
       throw new Error('Engineering record does not match its directory.')
     }
-    return { ...record, [slot]: key }
+    // The approved Git root stays fixed even if an old project alias now points
+    // at a different clone. Recovery reads by directory without a selected project.
+    const repo = record.base?.repo ?? record.attempts?.at(-1)?.base?.repo ?? record.project?.repo
+    return { ...record, project: { ...record.project, repo }, [slot]: key }
   }
 
   async function find(id, project) {
     if (!project?.repo) return
     const first = await read(id)
-    if (await sameProject(first, project.repo)) {
-      // The alias in an old receipt locates the record, but the roster and
-      // subsequent approvals refer to the registry's physical project root.
-      return { ...first, project: { ...first.project, repo: project.repo } }
-    }
+    if (sameProject(first, project.repo)) return first
     const scoped = await read(qualified(id, project.repo))
     if (scoped && scoped.project?.repo !== project.repo) throw new Error('Engineering project identity mismatch.')
     return scoped
