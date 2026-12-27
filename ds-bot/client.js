@@ -37148,6 +37148,7 @@ function DeliveryRow({ kind, item, repo, owner, actions, run: run2, onReload, re
       "div",
       { className: "bt-eng-actions" },
       (0, import_react52.createElement)("span", { className: "bt-eng-mono" }, sha),
+      (0, import_react52.createElement)("span", { className: "bt-eng-mono" }, item.targetBranch ? `${repo} → ${item.targetBranch}` : repo),
       (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm bt-eng-confirm", onClick: confirmMerge }, t("Confirm merge")),
       (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => setApproved(null) }, t("Cancel"))
     ) : null
@@ -37336,7 +37337,7 @@ function EngineeringSection({ owner, roster, actions, run: run2 }) {
       "div",
       { className: "bt-eng-list" },
       visible.map(({ item, kind }) => (0, import_react52.createElement)(DeliveryRow, {
-        key: JSON.stringify([owner, activeRepo, kind, item.id, item.attempt, item.candidate ?? item.commit, item.delivery?.final]),
+        key: JSON.stringify([owner, activeRepo, kind, item.id, item.attempt, item.candidate ?? item.commit, item.delivery?.final, item.targetBranch]),
         readOnly,
         kind,
         item,

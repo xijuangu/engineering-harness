@@ -115,6 +115,7 @@ function DeliveryRow({ kind, item, repo, owner, actions, run, onReload, readOnly
     isDelivered && confirming
       ? h('div', { className: 'bt-eng-actions' },
           h('span', { className: 'bt-eng-mono' }, sha),
+          h('span', { className: 'bt-eng-mono' }, item.targetBranch ? `${repo} → ${item.targetBranch}` : repo),
           h('button', { type: 'button', className: 'bt-soft bt-soft-sm bt-eng-confirm', onClick: confirmMerge }, t('Confirm merge')),
           h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setApproved(null) }, t('Cancel')))
       : null)
@@ -273,7 +274,7 @@ export function EngineeringSection({ owner, roster, actions, run }) {
       ? h('div', { className: 'bt-note' }, t('No tickets or batches yet.'))
       : h('div', { className: 'bt-eng-list' },
           visible.map(({ item, kind }) => h(DeliveryRow, {
-            key: JSON.stringify([owner, activeRepo, kind, item.id, item.attempt, item.candidate ?? item.commit, item.delivery?.final]),
+            key: JSON.stringify([owner, activeRepo, kind, item.id, item.attempt, item.candidate ?? item.commit, item.delivery?.final, item.targetBranch]),
             readOnly, kind, item, repo: activeRepo, owner, actions, run, onReload: load,
           })),
           history.length > limit

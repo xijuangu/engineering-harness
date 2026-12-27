@@ -9,7 +9,8 @@ const INLINE_EVIDENCE = 16_000
 export const textParam = description => ({ type: 'string', description })
 
 export function checkSelectedProject(project, repo) {
-  if (repo !== undefined && repo !== project?.repo) throw new Error('The selected engineering project changed. Refresh and try again.')
+  if (!repo) throw new Error('Confirm the project from the delivery receipt before merging.')
+  if (repo !== project?.repo) throw new Error('The selected engineering project changed. Refresh and try again.')
 }
 
 export function checkMergeApproval(expectedCommit, candidate) {

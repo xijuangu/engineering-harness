@@ -597,6 +597,42 @@ async function untilSettled(read) {
   throw new Error('Work did not settle.')
 }
 
+test('merge approval for the same adopted commit cannot cross between clones', async t => {
+  const f = await harness(t, async ({ title }) => {
+    if (title.endsWith('Implementer')) throw new Error('The external contributor has finished this change.')
+    return { text: 'Verified', commandResults: [{ command: 'node --test', output: 'ok' }] }
+  })
+  const id = 'same-change'
+  const sourceBranch = 'external-change'
+  git(f.repo, 'switch', '-qc', sourceBranch)
+  await writeFile(join(f.repo, 'extern.mjs'), 'export const fixed = true\n')
+  git(f.repo, 'add', '.')
+  git(f.repo, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'Finish the change')
+  const commit = git(f.repo, 'rev-parse', 'HEAD')
+  git(f.repo, 'switch', '-q', f.targetBranch)
+  const second = await secondProject(f)
+  git(second, 'branch', sourceBranch, commit)
+  for (const repo of [f.repo, second]) {
+    f.runtime.workDirOf = () => repo
+    const read = async () => JSON.parse(await f.call({ action: 'status', id }))
+    await f.call({ action: 'start', id, spec: 'Fix', ticket: 'Repair', review: false })
+    assert.equal((await untilSettled(read)).status, 'failed')
+    await f.call({ action: 'adopt', id, commit, sourceBranch, confirm: true })
+    const done = await untilSettled(read)
+    assert.equal(done.status, 'delivered', done.error)
+    assert.equal(done.candidate, commit)
+    assert.equal(done.repo, repo)
+    assert.equal(done.targetBranch, f.targetBranch)
+  }
+  const approval = { action: 'merge', id, expectedCommit: commit, confirm: true }
+  await assert.rejects(f.call({ ...approval, repo: f.repo }), /project/i)
+  await assert.rejects(f.call(approval), /project/i)
+  assert.equal(git(second, 'rev-parse', 'HEAD'), f.base)
+  await f.call({ ...approval, repo: second })
+  assert.equal(git(second, 'rev-parse', 'HEAD^2'), commit)
+  assert.equal(git(f.repo, 'rev-parse', 'HEAD'), f.base)
+})
+
 test('two projects can independently deliver the same Ticket slug across a restart', async t => {
   let number = 0
   const f = await harness(t, async ({ cwd }) => {
@@ -629,8 +665,8 @@ test('two projects can independently deliver the same Ticket slug across a resta
   assert.equal((await read()).candidate, doneB.candidate)
   const overview = JSON.parse(await f.call({ action: 'overview' }))
   assert.deepEqual(overview.tickets.map(t => t.id), ['settings'])
-  await assert.rejects(f.call({ action: 'merge', id: start.id, confirm: true, expectedCommit: doneA.candidate }), /candidate.*SHA/i)
-  await f.call({ action: 'merge', id: start.id, confirm: true, expectedCommit: doneB.candidate })
+  await assert.rejects(f.call({ action: 'merge', repo: second, id: start.id, confirm: true, expectedCommit: doneA.candidate }), /candidate.*SHA/i)
+  await f.call({ action: 'merge', repo: second, id: start.id, confirm: true, expectedCommit: doneB.candidate })
   assert.equal(git(second, 'rev-parse', 'HEAD^2'), doneB.candidate)
   assert.equal(git(f.repo, 'rev-parse', 'HEAD'), f.base)
 })
@@ -677,7 +713,11 @@ test('same-name batches keep their members, combined checks and merge in the ori
   assert.deepEqual(panel.batches[0].delivery, changed.batches[0].delivery)
   assert.deepEqual((await status()).delivery, changed.batches[0].delivery)
   git(second, 'update-ref', 'refs/heads/' + checkedB.branch, checkedB.commit)
-  await f.spec({ action: 'merge', id, expectedCommit: checkedB.commit, confirm: true })
+  assert.equal(checkedB.targetBranch, f.targetBranch)
+  const approval = { action: 'merge', id, expectedCommit: checkedB.commit, confirm: true }
+  await assert.rejects(f.spec({ ...approval, repo: f.repo }), /project/i)
+  await assert.rejects(f.spec(approval), /project/i)
+  await f.spec({ ...approval, repo: second })
   assert.equal(git(second, 'rev-parse', 'HEAD^2'), checkedB.commit)
   assert.equal(git(second, 'show', '-s', '--format=%s', 'HEAD'), 'Merge batch feature')
   assert.equal(git(second, 'show', '-s', '--format=%s', 'HEAD^2'), 'Integrate ticket module')
@@ -709,8 +749,8 @@ test('an approved Ticket can skip review and reports the actual evidence before 
   assert.equal(receipt.verificationCommit, null, 'ordinary Implementer checks only name the attempt')
   assert.deepEqual(receipt.delivery.axes, { standards: 'missing', spec: 'missing' })
   assert.deepEqual(receipt.delivery.missing, ['standards', 'spec'])
-  await assert.rejects(fixture.call({ action: 'merge', id: 'small-ticket' }), /explicit confirmation/)
-  const merged = JSON.parse(await fixture.call({ action: 'merge', id: 'small-ticket', confirm: true, expectedCommit: attempt.candidate }))
+  await assert.rejects(fixture.call({ action: 'merge', repo: fixture.repo, id: 'small-ticket' }), /explicit confirmation/)
+  const merged = JSON.parse(await fixture.call({ action: 'merge', repo: fixture.repo, id: 'small-ticket', confirm: true, expectedCommit: attempt.candidate }))
   assert.equal(merged.delivery.state, 'merged')
   assert.equal(merged.delivery.reviewRequested, false)
   assert.equal(merged.delivery.final, attempt.candidate)
@@ -732,11 +772,11 @@ test('the user can accept failed verification for one exact candidate with expli
   const receipt = JSON.parse(await fixture.call({ action: 'status', id: 'accepted-gap' }))
   assert.equal(receipt.delivery.state, 'blocked')
   assert.equal(receipt.checks.failedCommands, 1)
-  await assert.rejects(fixture.call({ action: 'merge', id: 'accepted-gap', confirm: true, expectedCommit: attempt.candidate }), /project verification/)
-  await assert.rejects(fixture.call({ action: 'merge', id: 'accepted-gap', acceptEvidenceFor: attempt.candidate }), /explicit confirmation/)
-  await assert.rejects(fixture.call({ action: 'merge', id: 'accepted-gap', confirm: true, expectedCommit: attempt.candidate, acceptEvidenceFor: fixture.base }), /accept.*candidate/i)
+  await assert.rejects(fixture.call({ action: 'merge', repo: fixture.repo, id: 'accepted-gap', confirm: true, expectedCommit: attempt.candidate }), /project verification/)
+  await assert.rejects(fixture.call({ action: 'merge', repo: fixture.repo, id: 'accepted-gap', acceptEvidenceFor: attempt.candidate }), /explicit confirmation/)
+  await assert.rejects(fixture.call({ action: 'merge', repo: fixture.repo, id: 'accepted-gap', confirm: true, expectedCommit: attempt.candidate, acceptEvidenceFor: fixture.base }), /accept.*candidate/i)
   assert.equal(git(fixture.repo, 'rev-parse', 'HEAD'), fixture.base)
-  const merged = JSON.parse(await fixture.call({ action: 'merge', id: 'accepted-gap', confirm: true, expectedCommit: attempt.candidate, acceptEvidenceFor: attempt.candidate }))
+  const merged = JSON.parse(await fixture.call({ action: 'merge', repo: fixture.repo, id: 'accepted-gap', confirm: true, expectedCommit: attempt.candidate, acceptEvidenceFor: attempt.candidate }))
   assert.equal(merged.delivery.state, 'merged')
   assert.equal(merged.delivery.verification, 'missing')
   assert.equal(merged.checks.failedCommands, 1)
@@ -756,9 +796,9 @@ test('accepting a reviewed candidate preserves its rework finding in the merged 
   await fixture.call({ action: 'start', id: 'accepted-finding', spec: 'Approved Spec', ticket: 'Approved Ticket' })
   const attempt = await fixture.settle('accepted-finding', 1)
   assert.equal(attempt.status, 'rework')
-  await assert.rejects(fixture.call({ action: 'merge', id: 'accepted-finding', confirm: true, expectedCommit: attempt.candidate }), /Standards review/)
+  await assert.rejects(fixture.call({ action: 'merge', repo: fixture.repo, id: 'accepted-finding', confirm: true, expectedCommit: attempt.candidate }), /Standards review/)
   const merged = JSON.parse(await fixture.call({
-    action: 'merge', id: 'accepted-finding', confirm: true, expectedCommit: attempt.candidate, acceptEvidenceFor: attempt.candidate,
+    action: 'merge', repo: fixture.repo, id: 'accepted-finding', confirm: true, expectedCommit: attempt.candidate, acceptEvidenceFor: attempt.candidate,
   }))
   assert.equal(merged.delivery.state, 'merged')
   assert.deepEqual(merged.merge.acceptedEvidence.axes, { standards: 'rework', spec: 'pass' })
@@ -831,10 +871,10 @@ test('a delivered Ticket takes a post-review tip through a failed adoption, resu
   assert.equal(blocked.delivery.state, 'blocked')
   assert.equal(blocked.delivery.final, final)
   assert.equal(blocked.delivery.reviewed, first.candidate)
-  await assert.rejects(testHarness.call({ action: 'merge', id: 'drift-ticket', confirm: true, expectedCommit: first.candidate }), error =>
+  await assert.rejects(testHarness.call({ action: 'merge', repo: testHarness.repo, id: 'drift-ticket', confirm: true, expectedCommit: first.candidate }), error =>
     error.message.includes(final) && /project verification/.test(error.message)
       && /Standards review/.test(error.message) && /Spec review/.test(error.message))
-  await assert.rejects(testHarness.call({ action: 'merge', id: 'drift-ticket', confirm: true, expectedCommit: first.candidate, acceptEvidenceFor: first.candidate }),
+  await assert.rejects(testHarness.call({ action: 'merge', repo: testHarness.repo, id: 'drift-ticket', confirm: true, expectedCommit: first.candidate, acceptEvidenceFor: first.candidate }),
     /branch moved/)
   assert.equal((await testHarness.state('drift-ticket')).attempts.length, 1)
 
@@ -901,14 +941,14 @@ test('a delivered Ticket takes a post-review tip through a failed adoption, resu
   assert.match(settled.history[1].error, /did not pass the project verification/)
   assert.equal((await testHarness.state('drift-ticket')).attempts[1].checks.failedCommands, 1)
 
-  await assert.rejects(testHarness.call({ action: 'merge', id: 'drift-ticket', confirm: true, expectedCommit: first.candidate }), /candidate.*SHA/i)
+  await assert.rejects(testHarness.call({ action: 'merge', repo: testHarness.repo, id: 'drift-ticket', confirm: true, expectedCommit: first.candidate }), /candidate.*SHA/i)
   assert.equal(git(testHarness.repo, 'rev-parse', 'HEAD'), testHarness.base)
-  const merged = JSON.parse(await testHarness.call({ action: 'merge', id: 'drift-ticket', confirm: true, expectedCommit: final }))
+  const merged = JSON.parse(await testHarness.call({ action: 'merge', repo: testHarness.repo, id: 'drift-ticket', confirm: true, expectedCommit: final }))
   assert.equal(merged.merge.merged, final)
   assert.equal(merged.merge.alreadyMerged, false)
   assert.equal(merged.delivery.state, 'merged')
   assert.equal(git(testHarness.repo, 'show', '-s', '--format=%P', merged.merge.mergeCommit), `${testHarness.base} ${final}`)
-  const replay = JSON.parse(await testHarness.call({ action: 'merge', id: 'drift-ticket', confirm: true, expectedCommit: final }))
+  const replay = JSON.parse(await testHarness.call({ action: 'merge', repo: testHarness.repo, id: 'drift-ticket', confirm: true, expectedCommit: final }))
   assert.equal(replay.merge.mergeCommit, merged.merge.mergeCommit)
   const resumeReplay = JSON.parse(await testHarness.call({ action: 'resume', id: 'drift-ticket', attempt: 2, confirm: true }))
   assert.equal(resumeReplay.attempt, 3)
@@ -1323,9 +1363,9 @@ test('adopt checks local provenance and retains a candidate with failed verifica
   assert.equal((await testHarness.state('adopt-ticket')).attempts.length, 2)
   await assert.rejects(testHarness.call({ action: 'adopt', id: 'missing-ticket', commit: failing, sourceBranch: 'manual-fail' }),
     /No engineering Ticket/)
-  await assert.rejects(testHarness.call({ action: 'merge', id: 'adopt-ticket', confirm: true, expectedCommit: failing }), /project verification/)
+  await assert.rejects(testHarness.call({ action: 'merge', repo: testHarness.repo, id: 'adopt-ticket', confirm: true, expectedCommit: failing }), /project verification/)
   const accepted = JSON.parse(await testHarness.call({
-    action: 'merge', id: 'adopt-ticket', confirm: true, expectedCommit: failing, acceptEvidenceFor: failing,
+    action: 'merge', repo: testHarness.repo, id: 'adopt-ticket', confirm: true, expectedCommit: failing, acceptEvidenceFor: failing,
   }))
   assert.equal(accepted.merge.acceptedEvidence.candidate, failing)
   assert.equal(git(testHarness.repo, 'rev-parse', 'HEAD^2'), failing)

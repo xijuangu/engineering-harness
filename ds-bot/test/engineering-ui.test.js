@@ -100,12 +100,12 @@ test('api/bot engineering endpoints manage projects and require confirmation for
       reviews: { standards: { verdict: 'pass', findings: [] }, spec: { verdict: 'pass', findings: [] } } }],
   }))
 
-  const unconfirmed = await call('engineering-ticket-merge', { id: 'ui-t1' })
+  const unconfirmed = await call('engineering-ticket-merge', { id: 'ui-t1', repo: repoB })
   assert.equal(unconfirmed.ok, false)
   assert.match(unconfirmed.error.message, /explicit confirmation/i)
 
   for (const expectedCommit of [undefined, baseCommit, commit.slice(0, 8)]) {
-    const stale = await call('engineering-ticket-merge', { id: 'ui-t1', confirm: true, expectedCommit })
+    const stale = await call('engineering-ticket-merge', { id: 'ui-t1', repo: repoB, confirm: true, expectedCommit })
     assert.equal(stale.ok, false, 'merging requires the exact commit the user viewed')
     assert.match(stale.error.message, /candidate.*SHA/i)
     assert.equal(execFileSync('git', ['-C', repoB, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), baseCommit)
@@ -115,7 +115,10 @@ test('api/bot engineering endpoints manage projects and require confirmation for
   })
   assert.equal(staleProject.ok, false, 'the user confirmed a different project')
   assert.match(staleProject.error.message, /project/i)
-  const merged = await call('engineering-ticket-merge', { id: 'ui-t1', confirm: true, expectedCommit: commit })
+  const withoutRepo = await call('engineering-ticket-merge', { id: 'ui-t1', confirm: true, expectedCommit: commit })
+  assert.equal(withoutRepo.ok, false)
+  assert.match(withoutRepo.error.message, /project/i)
+  const merged = await call('engineering-ticket-merge', { id: 'ui-t1', repo: repoB, confirm: true, expectedCommit: commit })
   assert.equal(merged.ok, true, merged.error?.message)
   assert.equal(merged.value.merge.merged, commit)
 
@@ -380,11 +383,11 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
       ],
     },
     tickets: [
-      { id: 'doc-update', attempt: 1, status: 'delivered', stage: 'delivered', candidate: ticketSha, branch: 'engineering/doc-update' },
+      { id: 'doc-update', attempt: 1, status: 'delivered', stage: 'delivered', candidate: ticketSha, targetBranch: 'hotfix', branch: 'engineering/doc-update' },
       { id: 'doc-review', attempt: 1, status: 'running', stage: 'review', branch: 'engineering/doc-review' },
     ],
     batches: [
-      { id: 'spec-batch', status: 'delivered', stage: 'delivered', commit: batchSha, branch: 'engineering/spec-batch' },
+      { id: 'spec-batch', status: 'delivered', stage: 'delivered', commit: batchSha, targetBranch: 'stable', branch: 'engineering/spec-batch' },
       { id: 'spec-failed', status: 'delivered', stage: 'delivered', commit: 'c'.repeat(40), branch: 'engineering/spec-failed' },
     ],
   }
@@ -501,6 +504,7 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   const updatedTicketRow = collect(n => n.props?.['data-key'] === 'ticket:doc-update')[0]
   const confirmBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Confirm merge', updatedTicketRow)[0]
   assert.ok(confirmBtn, 'Confirm merge button')
+  assert.ok(flatten(updatedTicketRow).join('').includes('/repos/beta → hotfix'))
   await confirmBtn.props.onClick()
   assert.deepEqual(calls[2], ['mergeTicket', { owner: 'main-1', repo: '/repos/beta', id: 'doc-update', confirm: true, expectedCommit: ticketSha }])
 
@@ -511,6 +515,7 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   batchMergeBtn.props.onClick()
   const updatedBatchRow = collect(n => n.props?.['data-key'] === 'batch:spec-batch')[0]
   const batchConfirmBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Confirm merge', updatedBatchRow)[0]
+  assert.ok(flatten(updatedBatchRow).join('').includes('/repos/beta → stable'))
   await batchConfirmBtn.props.onClick()
   assert.deepEqual(calls[3], ['mergeBatch', { owner: 'main-1', repo: '/repos/beta', id: 'spec-batch', confirm: true, expectedCommit: batchSha }])
 

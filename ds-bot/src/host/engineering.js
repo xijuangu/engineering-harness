@@ -240,7 +240,7 @@ export function install(rt) {
           const integrated = member?.attempt === attempt.number && member?.candidate === attempt.candidate
             ? member?.commit : undefined
           return { id: ticket.id, integrated, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate,
-            branch: attempt.branch, batch: ticket.batch,
+            branch: attempt.branch, targetBranch: ticket.merge?.branch ?? (attempt.base ?? ticket.base)?.branch, batch: ticket.batch,
             ...(ticket.batch === undefined && attempt.candidate ? { delivery: await deliveryOf(ticket, signal) } : {}),
             ...(attempt.endReason ? { endReason: attempt.endReason } : {}),
             ...(attempt.progress ? { progress: attempt.progress } : {}),
@@ -274,7 +274,7 @@ export function install(rt) {
     if (kind !== 'ticket' && kind !== 'batch') throw new Error('Choose a Ticket or batch diff.')
     if (typeof id !== 'string' || !ticketId.test(id)) throw new Error('Use a lowercase slug of at most 40 characters.')
     const project = (await projects.listState(owner, signal)).active
-    checkSelectedProject(project, repo)
+    if (repo !== undefined) checkSelectedProject(project, repo)
     if (!project) throw new Error('Select an engineering project to read a delivery diff.')
     if (kind === 'batch') return specs.diff(owner, id, project)
     const ticket = await find(id, project)
@@ -368,6 +368,7 @@ export function install(rt) {
     const attempt = ticket.attempts.at(-1)
     return JSON.stringify({ id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage,
       endReason: attempt.endReason, progress: attempt.progress,
+      targetBranch: ticket.merge?.branch ?? (attempt.base ?? ticket.base).branch,
       repo: ticket.project?.repo, base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: attempt.branch,
       checkout: attempt.checkout, continuation: attempt.continuation, adopt: attempt.adopt,
       candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, sessions: attempt.sessions,
@@ -1121,7 +1122,7 @@ export function install(rt) {
   }
 
   async function handle(args, exec, owner) {
-    if (args.action === 'merge') return report(await mergeTicketCore({ owner, id: args.id, confirm: args.confirm,
+    if (args.action === 'merge') return report(await mergeTicketCore({ owner, id: args.id, repo: args.repo, confirm: args.confirm,
       expectedCommit: args.expectedCommit, targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal))
     const project = await resolveProject(owner, exec.signal)
     const current = await find(args.id, project)
@@ -1268,6 +1269,7 @@ export function install(rt) {
       sourceWorktree: textParam('Registered worktree path that proves where the manual completion came from'),
       text: textParam('Evidence-based retrospective Markdown for retro'),
       confirm: { type: 'boolean', description: 'Explicit user confirmation for merge, resume, or adopt' },
+      repo: textParam('Required for merge. Exact project root from the approved delivery receipt.'),
       expectedCommit: textParam('Required for merge. Full candidate SHA the user confirmed, from the Ticket receipt.'),
       acceptEvidenceFor: textParam('Exact unchanged candidate SHA from the current Ticket receipt when the user explicitly accepts its recorded evidence gaps'),
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },

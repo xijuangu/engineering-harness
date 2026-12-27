@@ -128,7 +128,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       integrations.set(batch.id, batch.integrated)
       const tip = batch.review?.commit && !batch.merge?.mergeCommit
         ? await branchTip(batch.project.repo, batch.branch, signal) : undefined
-      const summary = { id: batch.id, status: batch.status, stage: batch.stage,
+      const summary = { id: batch.id, status: batch.status, stage: batch.stage, targetBranch: batch.merge?.branch ?? batch.base?.branch,
         delivery: deliveryOf(batch, tip), commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
         ...(batch.merge?.mergeCommit ? { merged: true, merge: batch.merge } : {}) }
       if (!panel) return summary
@@ -165,7 +165,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     const current = await records(batch)
     const tip = await tipOf(batch)
     return JSON.stringify({ id: batch.id, repo: batch.project?.repo, status: batch.status, stage: batch.stage, branch: batch.branch, base: batch.base.commit,
-      tip, delivery: deliveryOf(batch, tip), commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
+      targetBranch: batch.merge?.branch ?? batch.base.branch, tip, delivery: deliveryOf(batch, tip), commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
       candidate: checkedIntegrationCommit(batch),
       merge: batch.merge, error: batch.error, reviews: batch.review?.reviews,
       sessions: batch.review?.sessions, bots: batch.bots, config: batch.review?.config, receipt: batch.receipt, integration: batch.integration,
@@ -578,8 +578,6 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
   }
 
   async function handle(args, exec, owner) {
-    if (args.action === 'merge') return merge({ owner, id: args.id, confirm: args.confirm,
-      expectedCommit: args.expectedCommit, targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal)
     const selected = await projectOf(owner, exec.signal)
     const batch = selected && await load(args.id, selected)
     const wasActive = batch && active.has(recordKey(batch))
@@ -631,6 +629,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       review: { type: 'boolean', description: 'Run independent final review after combined verification (default true for start)' },
       ticketId: textParam('Batch Ticket id for rework or resuming an interrupted member in its Bot conversation'), attempt: { type: 'integer', description: 'Current Ticket attempt for rework or resume' },
       confirm: { type: 'boolean', description: 'Explicit user confirmation for merge or resuming a member' },
+      repo: textParam('Required for merge. Exact project root from the approved delivery receipt.'),
       expectedCommit: textParam('Required for merge. Full integrated SHA the user confirmed, from the batch receipt.'),
       acceptEvidenceFor: textParam('Exact integrated SHA for merge when the user explicitly accepts its recorded evidence gaps'),
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },
@@ -640,7 +639,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       const owner = ownerOf(exec.agent)
       if (owner === undefined) throw new Error('Only a Main Bot can manage engineering Specs in its own chat.')
       if (!ticketId.test(args.id)) throw new Error('Use a lowercase Spec slug of at most 40 characters.')
-      if (args.action === 'merge') return merge({ owner, id: args.id, confirm: args.confirm,
+      if (args.action === 'merge') return merge({ owner, id: args.id, repo: args.repo, confirm: args.confirm,
         expectedCommit: args.expectedCommit, targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal)
       const request = () => handle(args, exec, owner)
       return inOrder(commands, args.id, args.action === 'start' ? () => admit(request) : request)
