@@ -101,7 +101,7 @@ async function projectMacros(cwd, tree, signal) {
 // Only the project can supply unmodified macro bodies. Follow references to
 // find extra effects to mask at the invocation, without applying a blanket
 // !ident (which would also unset a project's own ident macro on other paths).
-function extraEffects(fields, project) {
+function extraEffects(fields, combinedMacroFields) {
   const effects = new Set()
   const seen = new Set()
   const pending = [...fields]
@@ -113,10 +113,10 @@ function extraEffects(fields, project) {
       effects.add('!merge')
       effects.add('!diff')
     }
-    for (const field of project.get(name) ?? []) {
+    for (const field of combinedMacroFields.get(name) ?? []) {
       const match = FIELD.exec(field)
       if (match && !match[1] && NON_TEXT.has(match[2])) effects.add('!' + match[2])
-      if (project.has(field) || field === 'binary') pending.push(field)
+      if (combinedMacroFields.has(field) || field === 'binary') pending.push(field)
     }
   }
   return effects
@@ -124,26 +124,33 @@ function extraEffects(fields, project) {
 
 const ATTRIBUTE_BUFFER = 64 * 1024 * 1024
 
-// A conversion name such as ident must not act as a driver, but a project
-// can still cancel it with !ident. Ask Git about only these colliding names.
-async function cancelledAliases(cwd, file, { tree, incoming, paths }, aliases, signal) {
-  if (!aliases.size) return []
-  const revision = tree ?? incoming
+// When e.g. ident is itself a macro, renaming it would lose !ident, while
+// enabling it would expand $Id$. Resolve only the three text attributes for
+// these exceptional rules, using the result of the merge rather than one side.
+async function resolvedText(cwd, file, { tree, incoming, paths }, signal) {
   const list = ['ls-files', '-z', '--cached']
-  if (revision) list.push('--with-tree=' + revision)
+  const query = ['-c', 'core.attributesFile=' + file, 'check-attr', '-z', '--stdin', 'text', 'eol', 'crlf']
+  const source = incoming
+    ? (await git(cwd, ['merge-tree', '--write-tree', '--no-messages', 'HEAD', incoming], signal)).trim()
+    : tree
+  if (source) {
+    list.push('--with-tree=' + source)
+    query.push('--source=' + source)
+  }
   const input = paths ? paths.join('\0') + '\0' : await git(cwd, list, signal, ATTRIBUTE_BUFFER)
   if (!input) return []
-  const query = ['-c', 'core.attributesFile=' + file, 'check-attr', '-z', '--stdin', ...aliases.keys()]
-  if (tree) query.push('--source=' + tree)
   const records = (await git(cwd, query, signal, ATTRIBUTE_BUFFER, input)).split('\0')
-  const rules = []
+  const rules = new Map()
   for (let i = 0; i + 2 < records.length; i += 3) {
     const [path, name, value] = records.slice(i, i + 3)
-    if (value === 'set') continue
-    const pattern = JSON.stringify('/' + path.replace(/[\\*?[\]]/g, '\\$&'))
-    rules.push(pattern + ' !' + aliases.get(name))
+    if (value === 'unspecified') continue
+    if (!rules.has(path)) rules.set(path, [])
+    rules.get(path).push(value === 'set' ? name : value === 'unset' ? '-' + name : name + '=' + value)
   }
-  return rules
+  return Array.from(rules, ([path, fields]) => {
+    const pattern = JSON.stringify('/' + path.replace(/[\\*?[\]]/g, '\\$&'))
+    return [pattern, ...fields].join(' ')
+  })
 }
 
 async function lineEndingAttributes(cwd, file, context, signal) {
@@ -153,13 +160,16 @@ async function lineEndingAttributes(cwd, file, context, signal) {
   // Either side can supply a macro at merge time. Only collect possible
   // effects here. Never copy one side's file patterns over the other.
   const incoming = context.incoming ? await projectMacros(cwd, context.incoming, signal) : []
-  const project = new Map()
+  const combinedMacroFields = new Map()
   for (const { macro, fields } of [...local, ...incoming]) {
-    if (!project.has(macro)) project.set(macro, [])
-    project.get(macro).push(...fields)
+    if (!combinedMacroFields.has(macro)) combinedMacroFields.set(macro, [])
+    combinedMacroFields.get(macro).push(...fields)
   }
-  const definitions = new Map([...user.filter(rule => rule.macro), ...incoming, ...local].map(rule => [rule.macro, rule.fields]))
-  const aliases = new Map()
+  const effectiveDefinitions = new Map()
+  for (const { macro, fields } of [...user, ...incoming, ...local]) {
+    if (macro) effectiveDefinitions.set(macro, fields)
+  }
+  const collision = Array.from(effectiveDefinitions.keys()).some(name => NON_TEXT.has(name))
   const prefix = 'eol-' + randomUUID() + '-'
   const rules = []
 
@@ -172,22 +182,24 @@ async function lineEndingAttributes(cwd, file, context, signal) {
       if (!match) continue
       const [, state, name, value] = match
       if (NON_TEXT.has(name)) {
-        if (definitions.has(name)) {
-          aliases.set(name, prefix + name)
-          safe.push(state + prefix + name + (value ?? ''))
-        }
-      } else if (TEXT_FIELD.test(name) || name === 'binary' || definitions.has(name)) safe.push(field)
+        if (effectiveDefinitions.has(name)) safe.push(state + prefix + name + (value ?? ''))
+      } else if (TEXT_FIELD.test(name) || name === 'binary' || effectiveDefinitions.has(name)) safe.push(field)
     }
-    return [...safe, ...extraEffects(safe, project)]
+    return [...safe, ...extraEffects(safe, combinedMacroFields)]
   }
-  for (const [name, fields] of definitions) {
+  for (const [name, fields] of effectiveDefinitions) {
     if (NON_TEXT.has(name)) rules.push(['[attr]' + prefix + name, ...textFields(fields)].join(' '))
   }
   for (const { pattern, macro, fields } of user) {
+    if (collision && !macro) continue
     const safe = textFields(fields)
     if (safe.length || macro) rules.push([pattern, ...safe].join(' '))
   }
-  return rules.concat(await cancelledAliases(cwd, file, context, aliases, signal)).join('\n')
+  if (collision) {
+    const paths = await resolvedText(cwd, file, context, signal)
+    return [...rules, ...paths, '* ' + Array.from(NON_TEXT, name => '!' + name).join(' ')].join('\n')
+  }
+  return rules.join('\n')
 }
 
 export async function checkoutGit(cwd, args, signal, context = {}) {

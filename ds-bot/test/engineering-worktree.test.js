@@ -85,15 +85,19 @@ test('a clean clone using global CRLF conversion can merge its approved candidat
   assert.equal(git(base.repo, 'status', '--porcelain'), '')
 })
 
+async function ageFile(path) {
+  // With an older mtime Git may reuse the working copy when checking the staged diff.
+  const earlier = new Date('2020-01-01')
+  await utimes(path, earlier, earlier)
+}
+
 test('a CRLF editor does not add an unchanged file or carriage returns to a candidate', async t => {
   const config = await lineEndingClone(t)
   const base = await projectBase(config)
   const checkout = await openCheckout(config, base, 'edit')
   await checkout.write('index.mjs', 'export const value = 1\r\n')
   await checkout.write('guide.txt', 'one\r\ntwo\r\n')
-  // With an older mtime Git may reuse the working copy when checking the staged diff.
-  const earlier = new Date('2020-01-01')
-  await utimes(join(checkout.path, 'guide.txt'), earlier, earlier)
+  await ageFile(join(checkout.path, 'guide.txt'))
   assert.deepEqual(await checkout.changes(), ['guide.txt'])
   const { commit, diff } = await checkout.commit()
   assert.equal(git(base.repo, 'diff', '--name-only', base.commit, commit), 'guide.txt')
@@ -264,8 +268,7 @@ async function mergeRawText(base, checkout, eol = '\n') {
   const { commit } = await checkout.commit()
   assert.equal(git(base.repo, 'diff', '--name-only', base.commit, commit), 'raw.txt')
   const target = join(base.repo, 'raw.txt')
-  const earlier = new Date('2020-01-01')
-  await utimes(target, earlier, earlier)
+  await ageFile(target)
   await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
   assert.equal(await readFile(target, 'utf8'), 'new' + eol)
 }
@@ -343,6 +346,7 @@ for (const [name, rules, projectRules, eol] of [
     '[attr]inner -text\n*.txt outer\n*.txt !inner\n', '\r\n'],
   ['project override of a text default', '[attr]raw -text\n', '* text=auto\n*.txt raw\n', '\n'],
   ['user definition of binary', '[attr]binary text eol=crlf\n', '*.txt binary\n', '\r\n'],
+  ['nested project ident macro', '*.txt exact\n', '[attr]ident -text\n[attr]exact ident\n', '\n'],
   ['project ident macro', '*.txt ident\n', '[attr]ident -text\n', '\n'],
   ['valued binary override', '*.txt binary\n*.txt binary=disabled\n', '', '\r\n'],
 ]) {
@@ -454,6 +458,32 @@ for (const [macro, initial, user] of [
     const expected = await readFile(join(reference, 'foo.new'))
     await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
     assert.deepEqual(await readFile(join(base.repo, 'foo.new')), expected)
+  })
+}
+
+for (const [side, initial, updated, expected] of [
+  ['candidate', '*.txt !ident\n', '# use default\n', '\n'],
+  ['target', '# use default\n', '*.txt !ident\n', '\r\n'],
+]) {
+  test('a user attribute collision follows a changed ' + side + ' rule in a divergent merge', async t => {
+    const config = await lineEndingClone(t, {
+      attributes: { path: 'settings/git/attributes', content: '[attr]ident -text\n*.txt ident\n' },
+      files: { '.gitattributes': initial, 'seed.md': 'base\n', 'raw.txt': 'old\n' },
+    })
+    const base = await projectBase(config)
+    const checkout = await openCheckout(config, base, 'change-macro')
+    if (side === 'candidate') await checkout.write('.gitattributes', updated)
+    await checkout.write('raw.txt', 'edited\n')
+    await checkout.write('new.txt', 'new\n')
+    const { commit } = await checkout.commit()
+    if (side === 'target') await writeFile(join(base.repo, '.gitattributes'), updated)
+    await writeFile(join(base.repo, 'seed.md'), 'parallel\n')
+    git(base.repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qam', 'Parallel change')
+    await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+    assert.equal(await readFile(join(base.repo, 'new.txt'), 'utf8'), 'new' + expected)
+    await ageFile(join(base.repo, 'raw.txt'))
+    assert.equal(await readFile(join(base.repo, 'raw.txt'), 'utf8'), 'edited' + expected)
+    assert.equal(git(base.repo, 'status', '--porcelain'), '')
   })
 }
 
