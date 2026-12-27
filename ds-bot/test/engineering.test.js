@@ -270,6 +270,12 @@ test('engineering tools mount for Main Bot without static config and stay scoped
   assert.match(guidance, /engineering_ticket overview/)
   assert.match(guidance, /scope correction/)
   assert.match(guidance, /When a milestone settles/)
+  assert.match(guidance, /optional improvements .*separate/i)
+  assert.match(guidance, /current Git .*external/i)
+  assert.match(guidance, /nextOffset/)
+  assert.match(guidance, /fresh checkout/)
+  assert.match(guidance, /decisions .*superseded/i)
+  assert.match(guidance, /ask .*product behavior/i)
 })
 
 test('engineering roles follow the formal Ticket stage and keep Main identity', async t => {
