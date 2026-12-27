@@ -704,17 +704,23 @@ test('the launcher initial project overrides static engineering config; an empty
   assert.deepEqual(initialEngineeringProject({ repo: configuredRepo }, '   '), { repo: configuredRepo })
 })
 
-test('delivered standalone Ticket merges via --no-ff only after explicit confirmation and cleans up its worktree', async t => {
-  const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-merge-'))
-  t.after(() => rm(home, { recursive: true, force: true }))
+async function docsMergeRepo(home) {
   const repoRaw = join(home, 'repo')
   await mkdir(repoRaw)
   await writeFile(join(repoRaw, 'app.mjs'), 'export const v = 1\n')
+  await writeFile(join(repoRaw, '.gitattributes'), '* text eol=lf\n')
   execFileSync('git', ['-C', repoRaw, 'init', '-q'])
   execFileSync('git', ['-C', repoRaw, 'add', '.'])
   execFileSync('git', ['-C', repoRaw, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'init'])
   const repo = await realpath(repoRaw)
   const targetBranch = execFileSync('git', ['-C', repo, 'symbolic-ref', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
+  return { repo, targetBranch }
+}
+
+test('delivered standalone Ticket merges via --no-ff only after explicit confirmation and cleans up its worktree', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-merge-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const { repo, targetBranch } = await docsMergeRepo(home)
 
   const tools = new Map()
   const runtime = {
@@ -782,14 +788,7 @@ test('delivered standalone Ticket merges via --no-ff only after explicit confirm
 test('a delivered Ticket merges, cleans, and reports from its attempt base when the Ticket base is stale', async t => {
   const home = await mkdtemp(join(tmpdir(), 'ds-bot-engineering-attempt-base-'))
   t.after(() => rm(home, { recursive: true, force: true }))
-  const repoRaw = join(home, 'repo')
-  await mkdir(repoRaw)
-  await writeFile(join(repoRaw, 'app.mjs'), 'export const v = 1\n')
-  execFileSync('git', ['-C', repoRaw, 'init', '-q'])
-  execFileSync('git', ['-C', repoRaw, 'add', '.'])
-  execFileSync('git', ['-C', repoRaw, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'init'])
-  const repo = await realpath(repoRaw)
-  const targetBranch = execFileSync('git', ['-C', repo, 'symbolic-ref', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
+  const { repo, targetBranch } = await docsMergeRepo(home)
   const attemptBase = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   execFileSync('git', ['-C', repo, 'switch', '-qc', 'abandoned'])
   execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '--allow-empty', '-qm', 'Abandoned'])

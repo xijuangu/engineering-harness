@@ -48,7 +48,8 @@ async function openProject(t, { files = {}, setup = install } = {}) {
   let dispose
   t.after(async () => {
     await dispose?.()
-    await rm(home, { recursive: true, force: true })
+    // Windows can briefly hold the working directory of an aborted Git process.
+    await rm(home, { recursive: true, force: true, maxRetries: 5 })
   })
   await mkdir(repo)
   await writeFile(join(repo, 'CODING_STANDARDS.md'), 'Keep output verifiable.\n')

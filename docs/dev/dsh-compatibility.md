@@ -1,6 +1,6 @@
 # DSH compatibility notes
 
-Engineering Harness 0.1.1 is built and checked with DSH 0.2.2-rc.1, Cordis 4.1.0, and Node.js 24.9 or later. Keep the source launcher, package peer dependencies, desktop app and container on a verified host revision. Before changing it, run the Web package installation, engineering smoke and desktop compatibility checks with a separate data directory.
+Engineering Harness 0.1.2 is built and checked with DSH 0.2.2-rc.1, Cordis 4.1.0, and Node.js 24.9 or later. Keep the source launcher, package peer dependencies, desktop app and container on a verified host revision. Before changing it, run the Web package installation, engineering smoke and desktop compatibility checks with a separate data directory.
 
 The package has a distinct npm name and shares the original Bot service within a DSH profile. Use a dedicated profile or DSH home for Engineering Harness. Keep the existing home when upgrading an Engineering Harness team. A same-profile migration from original DS Bot would need to preserve the registered Bot service, settings and session lookup.
 
