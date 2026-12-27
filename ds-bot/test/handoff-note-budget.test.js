@@ -1,8 +1,9 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { format } from 'node:util'
 import { install as partsInstall } from '../src/host/parts.js'
-import { fakeContext } from './fake-ctx.js'
+import { fakeContext, fakeInbox } from './fake-ctx.js'
 
 // #1105: a handoff note written by a reasoning model on a long context keeps getting
 // cut off at the output limit. The note now asks for the least reasoning, gives a
@@ -69,7 +70,7 @@ async function switchPart({ replies, info = {}, fallback, route = {}, oldNote, r
     id: 's1', session, status: 'idle',
     whenIdle: async () => {},
     runMaintenance: async job => job(abort.signal),
-    inbox: { nextStep: [], nextTurn: [] },
+    inbox: fakeInbox(),
     followup: message => followed.push(message),
     send: async () => {},
   }
@@ -79,7 +80,7 @@ async function switchPart({ replies, info = {}, fallback, route = {}, oldNote, r
     status: 'idle',
     whenIdle: async () => {},
     runMaintenance: async job => job(abort.signal),
-    inbox: { nextStep: [], nextTurn: [] },
+    inbox: fakeInbox(),
     followup: message => followed.push(message),
     send: async () => {},
   }

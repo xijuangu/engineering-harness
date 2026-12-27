@@ -1,3 +1,25 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
+
+// A queued handoff belongs to the inbox until a turn claims it, even before the
+// Agent wakes. The switch tests use a file-backed inbox when a restart matters.
+export function fakeInbox() {
+  return {
+    nextStep: [],
+    nextTurn: [],
+    prepend(target, message) {
+      const queue = target === 'next-turn' ? this.nextTurn : this.nextStep
+      queue.unshift(message)
+    },
+    remove(id) {
+      for (const list of [this.nextStep, this.nextTurn]) {
+        const at = list.findIndex(message => message.id === id)
+        if (at !== -1) return list.splice(at, 1).length === 1
+      }
+      return false
+    },
+  }
+}
+
 // DSH's `attachments` service (dsh-attachment-local), in memory. A file ref has a
 // name and is read as a stream, in small chunks that split characters as a stream
 // may. An image ref, as a prompt's image block stores it, has no name: only

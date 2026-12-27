@@ -979,7 +979,6 @@ export function install(rt) {
     const source = { ...base }
     delete source.rpcId
     if (job.resumeOrigin === undefined) return source
-    job.originSent = true
     return { ...source, imOrigin: job.resumeOrigin }
   }
 
@@ -1195,6 +1194,7 @@ export function install(rt) {
               ? { ...job.info, ...carried }
               : { kind: SOURCE_KIND, form: 'relay', role: 'resume', exchangeId: randomUUID(), senderName: 'DS Bot', ...carried }),
           }))
+          if (job.resumeOrigin !== undefined) job.originSent = true
         }
         await forward(job, back, threadTargetOf(agent.id, job)).then(() => {
           delete state.switching[agent.id]
@@ -1361,6 +1361,29 @@ export function install(rt) {
     if (picked !== undefined && !await selectRoute({ name }, freshId, picked) && job.engine) engineRetry.set(freshId, Date.now() + FOLDER_RETRY_MS)
     if (bot !== undefined) await rt.applyPermission(bot, freshId, room)
       .catch(error => rt.warn('ds-bot: permission for the fresh part of %s not applied: %s', name, error))
+    const segment = { sessionId: agent.id, endedAt: Date.now(), ...(tokens !== undefined ? { tokens } : {}), ...noted }
+    const resume = job.resume || job.overflow
+    const discard = () => ctx.workspaceRegistry.archiveSession(freshId, { stopActivity: true })
+      .catch(error => rt.warn('ds-bot: unused fresh part of %s not archived: %s', name, error))
+    const fresh = await rt.resolveAgent(freshId).catch(async error => {
+      await discard()
+      throw error
+    })
+    const cwd = fresh.session.header?.cwd
+    const folder = cwd !== undefined && cwd !== session.header?.cwd ? cwd : undefined
+    const engine = job.engine ? rt.engineNameOf?.(bot.model ?? bot.appliedModel) : undefined
+    const text = handoffPackage({ room, self: bot === undefined, segment, lines: carried, number: number + 1, resume, overflow: job.overflow, cutoff: job.cutoff === true, failed: job.failed, bare: job.bare, folder, manual: job.manual, engine })
+    const handoff = createUserMessage({ content: [{ type: 'text', text }], source: handoffSource(job, resume) })
+    // Another save can publish the new id as soon as the thread changes. Make its
+    // first input durable before then, without waking an agent that has no owner yet.
+    try {
+      fresh.inbox.prepend('next-turn', handoff)
+      if (await ctx.sessions.flush(fresh.session) === false) throw new Error('No Session storage accepted the handoff')
+      if (signal.aborted) throw signal.reason
+    } catch (error) {
+      await discard()
+      throw error
+    }
     // The fresh part took several awaits: a Bot or group deleted meanwhile, a member that
     // left, or a part that is no longer the current one gets no fresh part.
     const current = bot === undefined ? rt.sessionOfRoom(room)
@@ -1369,11 +1392,11 @@ export function install(rt) {
     const gone = bot === undefined ? rt.roomOf(room.id) !== room
       : rt.botOf(bot.id) === undefined || (room !== undefined && (rt.roomOf(room.id) !== room || !room.members.includes(bot.id)))
     if (gone || current !== agent.id) {
-      await ctx.workspaceRegistry.archiveSession(freshId, { stopActivity: true })
-        .catch(error => rt.warn('ds-bot: unused fresh part of %s not archived: %s', name, error))
+      await discard()
       return
     }
-    const segment = { sessionId: agent.id, endedAt: Date.now(), ...(tokens !== undefined ? { tokens } : {}), ...noted }
+    if (job.resumeOrigin !== undefined) job.originSent = true
+    freshParts.set(freshId, estimateTokens(text))
     if (bot === undefined) {
       ;(room.parts ??= []).push(segment)
       room.sessionId = freshId
@@ -1412,27 +1435,19 @@ export function install(rt) {
     if (now !== undefined && (now.ref !== picked?.ref || now.effort !== picked?.effort)) await selectRoute({ name }, freshId, now)
     if (job.failed !== undefined) rescued.set(freshId, job.bare ? 'bare' : 'carried')
     job.moved = true
-    const resume = job.resume || job.overflow
     // Then what the old part held: the stopped turn's input, then whatever waited. It
     // moves first; only after that does the old inbox give it up, so a failure keeps it.
     const held = [...agent.inbox.nextStep, ...agent.inbox.nextTurn]
     const carry = []
-    let folder
     try {
       await rt.ensureCapabilities(freshId)
-      const fresh = await rt.resolveAgent(freshId)
-      const cwd = fresh.session.header?.cwd
-      folder = cwd !== undefined && cwd !== session.header?.cwd ? cwd : undefined
       // A fresh part that is not where it was made for would move on at every step.
       if (intended !== undefined && cwd !== undefined && cwd !== intended) {
         folderRetry.set(freshId, Date.now() + FOLDER_RETRY_MS)
         rt.warn('ds-bot: the fresh part of %s did not start in %s; it works in %s', name, intended, cwd)
       }
-      const engine = job.engine ? rt.engineNameOf?.(bot.model ?? bot.appliedModel) : undefined
-      const text = handoffPackage({ room, self: bot === undefined, segment, lines: carried, number: number + 1, resume, overflow: job.overflow, cutoff: job.cutoff === true, failed: job.failed, bare: job.bare, folder, manual: job.manual, engine })
-      freshParts.set(freshId, estimateTokens(text))
-      fresh.followup(createUserMessage({ content: [{ type: 'text', text }], source: handoffSource(job, resume) }))
-      await ctx.sessions.flush(fresh.session)
+      // A concurrent message may already have woken the driver and claimed the handoff.
+      if (fresh.inbox.remove(handoff.id)) fresh.followup(handoff)
       carry.push(...job.carry.splice(0))
       await forward(job, [...carry, ...held], freshId)
     } catch (error) {

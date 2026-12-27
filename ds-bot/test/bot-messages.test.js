@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,7 +9,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { Session } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { createRuntime } from '../index.js'
-import { fakeAttachments, fakeContext } from './fake-ctx.js'
+import { fakeAttachments, fakeContext, fakeInbox } from './fake-ctx.js'
 import { install as installTurns } from '../src/host/turns.js'
 import { install as installParts } from '../src/host/parts.js'
 import { HANDOFF_ACK, SOURCE_KIND } from '../src/host/constants.js'
@@ -57,17 +58,7 @@ async function start(seed) {
         cancel(cause) { calls.push(['cancel', cause]) },
         async whenIdle() {},
         async runMaintenance(fn) { return fn(AbortSignal.timeout(60_000)) },
-        inbox: {
-          nextStep: [],
-          nextTurn: [],
-          remove(id) {
-            for (const list of [this.nextStep, this.nextTurn]) {
-              const at = list.findIndex(message => message.id === id)
-              if (at !== -1) return list.splice(at, 1).length === 1
-            }
-            return false
-          },
-        },
+        inbox: fakeInbox(),
       })
     }
     return agents.get(sessionId)

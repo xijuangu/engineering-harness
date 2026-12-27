@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -201,6 +202,76 @@ const moveWriter = async (host, input, step = 2) => {
   assert.equal((await host.tool('update_bot', { work_dir: host.project }, 'b')).includes('From your next step on'), true)
   assert.deepEqual(await host.preStep('b', input, step), { kind: 'reject' })
 }
+
+test('the new chat is published only after its handoff is durable, then wakes once', async (t) => {
+  const host = await start({ services })
+  t.after(host.stop)
+  let atWrite
+  const flush = host.ctx.sessions.flush
+  host.ctx.sessions.flush = async session => {
+    if (session.id === 's1' && !atWrite) {
+      const fresh = host.agentOf(session.id)
+      atWrite = {
+        saved: host.state().bots.b.sessionId,
+        current: host.rt.chatOf('b'),
+        pending: fresh.inbox.nextTurn.map(item => item.source?.handoff),
+        started: fresh.calls.some(([kind]) => kind === 'followup'),
+      }
+    }
+    await flush(session)
+  }
+  await moveWriter(host, [said('m1', 'continue', 'e1')])
+  await until(() => host.archived.some(([id]) => id === 'b'))
+  assert.deepEqual(atWrite, { saved: 'b', current: 'b', pending: [true], started: false })
+  assert.equal(host.state().bots.b.sessionId, 's1')
+  const calls = host.agentOf('s1').calls.filter(([kind]) => kind === 'followup')
+  assert.equal(calls.filter(([, message]) => message.source?.handoff).length, 1)
+})
+
+test('a failed handoff write keeps the original chat current and preserves its waiting input', async (t) => {
+  const host = await start({ fail: { flush: true }, services })
+  t.after(host.stop)
+  host.agentOf('b').inbox.nextTurn.push(said('h1', 'waiting input', 'e-held'))
+  await moveWriter(host, [said('m1', 'Now build it', 'e-carry')])
+  await until(() => host.infos.some(line => line.includes('input kept in part')))
+  assert.equal(host.state().bots.b.sessionId, 'b')
+  assert.equal(host.rt.chatOf('b'), 'b')
+  assert.deepEqual(inboxTexts(host.agentOf('b')), [PAUSE, 'Now build it', 'waiting input'])
+  assert.deepEqual(host.archived, [['s1', { stopActivity: true }]])
+  assert.deepEqual(host.agentOf('s1').calls, [])
+})
+
+test('a switch without a durability listener cannot publish a new chat', async (t) => {
+  const host = await start({ services })
+  t.after(host.stop)
+  host.ctx.sessions.flush = async () => false
+  await moveWriter(host, [said('m1', 'continue', 'e1')])
+  await until(() => host.archived.length > 0)
+  assert.equal(host.state().bots.b.sessionId, 'b')
+  assert.equal(host.rt.chatOf('b'), 'b')
+  assert.deepEqual(host.archived, [['s1', { stopActivity: true }]])
+  assert.deepEqual(host.agentOf('s1').calls, [])
+})
+
+test('a handoff claimed by a concurrent turn is not sent twice', async (t) => {
+  const host = await start({ services })
+  t.after(host.stop)
+  const ensure = host.rt.ensureCapabilities
+  let claimed
+  host.rt.ensureCapabilities = async id => {
+    if (id === 's1' && !claimed && host.rt.chatOf('b') === id) {
+      const fresh = host.agentOf(id)
+      claimed = fresh.inbox.nextTurn[0]
+      if (claimed) fresh.inbox.remove(claimed.id)
+    }
+    return ensure(id)
+  }
+  await moveWriter(host, [said('m1', 'continue', 'e1')])
+  await until(() => host.archived.some(([id]) => id === 'b'))
+  assert.equal(claimed?.source?.handoff, true)
+  const replies = host.agentOf('s1').calls.filter(([kind]) => kind === 'followup')
+  assert.deepEqual(replies.map(([, message]) => text(message)), ['continue'])
+})
 
 test('a move that fails while the plugin unloads hands its input back to the part it left', async (t) => {
   // The first flush writes the fresh part's handoff; the second moves the input.
