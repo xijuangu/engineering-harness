@@ -316,6 +316,8 @@ test('user attribute macros referenced from the project cannot activate nested f
 })
 
 for (const [name, rules, projectRules, eol] of [
+  ['project override of a text default', '[attr]raw -text\n', '* text=auto\n*.txt raw\n', '\n'],
+  ['user definition of binary', '[attr]binary text eol=crlf\n', '*.txt binary\n', '\r\n'],
   ['project ident macro', '*.txt ident\n', '[attr]ident -text\n', '\n'],
   ['valued binary override', '*.txt binary\n*.txt binary=disabled\n', '', '\r\n'],
 ]) {

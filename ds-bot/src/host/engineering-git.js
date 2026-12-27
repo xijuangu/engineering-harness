@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { stat, unlink, writeFile } from 'node:fs/promises'
+import { readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -58,9 +58,19 @@ async function checkoutRules(cwd, signal) {
   return { options, file: xdg && join(xdg, 'git', 'attributes') }
 }
 
-// Ask Git to expand macros and apply per-file precedence. Only the three
-// resulting text attributes cross into the checkout, never a filter or driver.
 const ATTRIBUTE_BUFFER = 64 * 1024 * 1024
+const ATTRIBUTE_BATCH_SIZE = 4096
+const ATTRIBUTE_GUARD = '!filter !ident !working-tree-encoding !diff !merge !whitespace !conflict-marker-size'
+
+// A project can invoke a user macro after its own default. A path rule in the
+// lower-priority user file cannot replace that definition. Guard each macro
+// itself, since it may also expand another macro at the project's priority.
+async function userMacros(file, signal) {
+  const text = await readFile(file, { encoding: 'utf8', signal })
+  return text.replace(/^\uFEFF/, '').split(/\r?\n/)
+    .filter(line => /^[ \t]*\[attr\][\w.][\w.-]*(?:[ \t]|$)/.test(line) && !line.includes('\0'))
+    .map(line => line + ' ' + ATTRIBUTE_GUARD)
+}
 
 function attributePattern(path) {
   // A file name must not become a glob or match another directory's copy.
@@ -76,9 +86,9 @@ async function lineEndingAttributes(cwd, file, { tree, paths }, signal) {
     query.push('--source=' + tree)
   }
   const files = paths ?? (await git(cwd, list, signal, ATTRIBUTE_BUFFER)).split('\0').filter(Boolean)
-  const rules = []
-  for (let start = 0; start < files.length; start += 4096) {
-    const input = files.slice(start, start + 4096).join('\0') + '\0'
+  const rules = await userMacros(file, signal)
+  for (let start = 0; start < files.length; start += ATTRIBUTE_BATCH_SIZE) {
+    const input = files.slice(start, start + ATTRIBUTE_BATCH_SIZE).join('\0') + '\0'
     const records = (await git(cwd, query, signal, ATTRIBUTE_BUFFER, input)).split('\0')
     const byPath = new Map()
     for (let i = 0; i + 2 < records.length; i += 3) {
@@ -89,7 +99,7 @@ async function lineEndingAttributes(cwd, file, { tree, paths }, signal) {
       byPath.get(path).push(field)
     }
     for (const [path, fields] of byPath) {
-      rules.push([attributePattern(path), ...fields, '!filter !ident !working-tree-encoding !diff !merge'].join(' '))
+      rules.push([attributePattern(path), ...fields, ATTRIBUTE_GUARD].join(' '))
     }
   }
   return rules.join('\n')
