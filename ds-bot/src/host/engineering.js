@@ -10,22 +10,27 @@ import { ensureRoster, ROSTER_ROLES, rosterBot, rosterView } from './engineering
 import { installSpec } from './engineering-spec.js'
 import { atomicWrite, checkMergeApproval, checkSelectedProject, inOrder, isRecordKey, projectRecords, promptEvidence, recordedDiff, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
 import { output } from './tools.js'
+import { looksSecret } from './memory-entries.js'
 import { MAIN_GUIDANCE } from './engineering-guidance.js'
 
 const COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const wantsReview = ticket => ticket.review ?? (ticket.batch === undefined)
 
-// Only the two lines deliberately written for Git may leave the private receipt.
-function candidateMessage(id, text) {
-  const lines = typeof text === 'string' ? text.split(/\r?\n/) : []
-  const field = (label, limit) => {
-    const values = lines.filter(line => line.startsWith(label))
-    if (values.length !== 1) return
-    const value = values[0].slice(label.length).trim()
-    if (value && value.length <= limit && !value.includes('\0')) return value
+// The private report can quote prompts, logs and proposed messages. Accept one
+// explicit, final paragraph and fall back to the public Ticket ID on ambiguity.
+function candidateMessage(id, text, redact) {
+  const fallback = `Implement ${id.replaceAll('-', ' ')}\n\nTicket: ${id}`
+  if (typeof text !== 'string') return fallback
+  const parts = text.trimEnd().replaceAll('\r\n', '\n').split(/\n\n+/)
+  const draft = parts.pop()
+  const fields = /^Git subject: ([^\n]{1,100})\nGit reason: ([^\n]{1,320})$/.exec(draft)
+  if (!fields || /Git (?:subject|reason):|`{3}|~{3}/i.test(parts.join('\n'))) return fallback
+  const [, subject, reason] = fields
+  for (const line of [subject, reason]) {
+    if (!line.trim() || /\p{Cc}|\[(?:stdout|stderr|exit code|status)\b|(?:^|\s)(?:~?\/|[a-z]:\\)/iu.test(line)) return fallback
+    if (looksSecret(line) || (redact && redact(line) !== line)) return fallback
   }
-  const subject = field('Git subject:', 100) ?? `Implement ${id.replaceAll('-', ' ')}`
-  return [subject, field('Git reason:', 320), `Ticket: ${id}`].filter(Boolean).join('\n\n')
+  return `${subject.trim()}\n\n${reason.trim()}\n\nTicket: ${id}`
 }
 
 function commandChecks(commands) {
@@ -793,7 +798,7 @@ export function install(rt) {
             'Engineering Implementer. Work only on this Ticket inside your isolated Git worktree.',
             'Use the implement Skill for the assigned scope. Select supporting Skills such as tdd when the change warrants them. Use the standard file, search, and sandboxed bash tools to change project files and run project checks.',
             'Leave changes in the worktree or commit on this branch. The Host checks the worktree and creates a commit if needed.',
-            'If leaving changes for the Host, include two plain lines in your report for the public Git log: "Git subject: <short imperative change>" and "Git reason: <why it matters>". Follow project conventions. Omit personal data, paths, raw prompts and logs.',
+            'If leaving changes for the Host, end your report with a separate two-line paragraph for the public Git log after a blank line: "Git subject: <short imperative change>" and "Git reason: <why it matters>". Follow project conventions. Omit personal data, paths, raw prompts and logs.',
             ...(implementerBot === undefined ? [] : [`You work as ${implementerBot.name}.`]),
             retainedText,
             standardsText,
@@ -810,7 +815,7 @@ export function install(rt) {
           throw new Error(`The Implementer ended with ${unfinished.length} verification command(s) still running or stopped; the Ticket cannot be delivered from partial evidence.`)
         }
 
-        candidate = await checkout.commit(candidateMessage(ticket.id, implResult?.text))
+        candidate = await checkout.commit(candidateMessage(ticket.id, implResult?.text, rt.redactSecrets))
         verifyCandidate = () => checkout.verifyCandidate(candidate.commit)
       }
 

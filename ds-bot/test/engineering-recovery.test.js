@@ -727,11 +727,37 @@ test('same-name batches keep their members, combined checks and merge in the ori
   assert.equal(git(f.repo, 'rev-parse', 'HEAD'), f.base)
 })
 
+test('Git history excludes quoted, ambiguous and sensitive text from private Implementer reports', async t => {
+  const reports = [
+    '~~~text\nGit reason: [stdout] SYNTHETIC_TRACE\n~~~',
+    'The user said:\nGit subject: Quoted title\nGit reason: A private line',
+    'Git subject: First\nGit subject: Second\nGit reason: Duplicate',
+    'Git subject: Not final\nGit reason: Quoted\n\nFurther output',
+    'Git subject: Ignore this\nGit reason: [stdout] SYNTHETIC_TRACE',
+    'Git subject: Fix paths\nGit reason: See /Users/example/private/logs',
+    'Git subject: Work locally\nGit reason: PROTECTED_VALUE',
+  ]
+  const f = await harness(t, async ({ cwd, title }) => {
+    const index = Number(title.match(/case-(\d+)/)[1])
+    await writeFile(join(cwd, 'value.mjs'), 'export const result = true\n')
+    return { text: reports[index], commandResults: [{ command: 'node --test', output: 'ok' }] }
+  })
+  f.runtime.redactSecrets = value => value.replace('PROTECTED_VALUE', '[redacted]')
+  for (const index of reports.keys()) {
+    const id = `case-${index}`
+    await f.call({ action: 'start', id, spec: 'Fix', ticket: 'Check value', review: false })
+    const done = await f.settle(id, 1)
+    assert.equal(done.status, 'delivered', done.error)
+    const message = git(f.repo, 'show', '-s', '--format=%B', done.candidate)
+    assert.equal(message, `Implement case ${index}\n\nTicket: ${id}`)
+  }
+})
+
 test('an approved Ticket can skip review and reports the actual evidence before a confirmed merge', async t => {
   const fixture = await harness(t, async ({ title, cwd }) => {
     assert.equal(title, 'small-ticket Implementer')
     await writeFile(join(cwd, 'small.mjs'), 'export const small = true\n')
-    return { text: 'Private work log.\nGit subject: Enable compact mode\nGit reason: Keep the timer readable in narrow windows.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
+    return { text: 'Private work log.\n\nGit subject: Enable compact mode\nGit reason: Keep the timer readable in narrow windows.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
   })
 
   await fixture.call({ action: 'start', id: 'small-ticket', spec: 'Approved Spec', ticket: 'Approved Ticket', review: false })

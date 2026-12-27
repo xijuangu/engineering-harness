@@ -49,6 +49,6 @@ git add ds-bot/client.js
 if [ "$merged" -eq 0 ]; then
   git commit --no-edit
 elif ! git diff --cached --quiet; then
-  git commit -m "Rebuild client.js after merging main"
+  git commit -m "Rebuild client.js after merging main" -m "Keep the shipped browser bundle in sync with both sets of client changes."
 fi
 echo "merge-main: up to date with origin/main"
