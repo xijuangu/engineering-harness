@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, open, readFile, realpath, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, realpath, rename, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -10,7 +10,9 @@ const { openCheckout, projectBase, mergeDelivered } = worktree
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
 
-async function project(t, files = { 'index.mjs': 'export const value = 1\n', 'CODING_STANDARDS.md': 'Use const for fixed values.\n' }) {
+const defaultFiles = { 'index.mjs': 'export const value = 1\n', 'CODING_STANDARDS.md': 'Use const for fixed values.\n' }
+
+async function project(t, files = defaultFiles) {
   const home = await mkdtemp(join(tmpdir(), 'ds-bot-ticket-git-'))
   t.after(() => rm(home, { recursive: true, force: true }))
   const repo = join(home, 'project')
@@ -28,8 +30,133 @@ async function project(t, files = { 'index.mjs': 'export const value = 1\n', 'CO
   return { config, base, home }
 }
 
+async function lineEndingClone(t, { global = '[core]\n  autocrlf = true\n', system = '', files } = {}) {
+  const { config, home } = await project(t, files)
+  const settings = {
+    GIT_CONFIG_GLOBAL: join(home, 'user.gitconfig'),
+    GIT_CONFIG_SYSTEM: join(home, 'system.gitconfig'),
+    GIT_CONFIG_NOSYSTEM: '0',
+  }
+  for (const [key, value] of Object.entries(settings)) {
+    const previous = process.env[key]
+    t.after(() => {
+      if (previous === undefined) delete process.env[key]
+      else process.env[key] = previous
+    })
+    process.env[key] = value
+  }
+  await writeFile(settings.GIT_CONFIG_SYSTEM, system)
+  await writeFile(settings.GIT_CONFIG_GLOBAL, global)
+  const repo = join(home, 'clone')
+  git(config.repo, 'clone', '-q', '--no-local', config.repo, repo)
+  return { repo, worktrees: config.worktrees }
+}
+
+test('a clean clone using global CRLF conversion can merge its approved candidate', async t => {
+  const config = await lineEndingClone(t)
+  const base = await projectBase(config)
+  const target = join(base.repo, 'index.mjs')
+  assert.equal(await readFile(target, 'utf8'), 'export const value = 1\r\n')
+  assert.equal(git(base.repo, 'status', '--porcelain'), '')
+  const checkout = await openCheckout(config, base, 'change-value')
+  await checkout.write('index.mjs', 'export const value = 2\n')
+  const { commit } = await checkout.commit()
+  const merged = await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal(git(base.repo, 'rev-parse', 'HEAD^2'), commit)
+  assert.equal(merged.merged, commit)
+  assert.equal(await readFile(target, 'utf8'), 'export const value = 2\r\n')
+  assert.equal(git(base.repo, 'status', '--porcelain'), '')
+})
+
+test('a CRLF editor does not add an unchanged file or carriage returns to a candidate', async t => {
+  const config = await lineEndingClone(t)
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'edit')
+  await checkout.write('index.mjs', 'export const value = 1\r\n')
+  await checkout.write('guide.txt', 'one\r\ntwo\r\n')
+  // With an older mtime Git may reuse the working copy when checking the staged diff.
+  const earlier = new Date('2020-01-01')
+  await utimes(join(checkout.path, 'guide.txt'), earlier, earlier)
+  assert.deepEqual(await checkout.changes(), ['guide.txt'])
+  const { commit, diff } = await checkout.commit()
+  assert.equal(git(base.repo, 'diff', '--name-only', base.commit, commit), 'guide.txt')
+  assert.equal(git(base.repo, 'show', `${commit}:guide.txt`), 'one\ntwo')
+  assert.match(diff, /\+one\n\+two\n/)
+  await checkout.verifyCandidate(commit)
+})
+
+test('a worktree follows system CRLF, explicit file attributes and a repository override', async t => {
+  const config = await lineEndingClone(t, {
+    system: '[core]\n  autocrlf = true\n', global: '',
+    files: { '.gitattributes': '*.sh text eol=lf\n', 'build.sh': 'echo ok\n', 'guide.txt': 'one\ntwo\n' },
+  })
+  const base = await projectBase(config)
+  const first = await openCheckout(config, base, 'first')
+  assert.equal(await first.read('guide.txt'), 'one\r\ntwo\r\n')
+  assert.equal(await first.read('build.sh'), 'echo ok\n')
+  git(base.repo, 'config', '--local', 'core.autocrlf', 'input')
+  const second = await openCheckout(config, base, 'second')
+  assert.equal(await second.read('guide.txt'), 'one\ntwo\n')
+  await second.write('guide.txt', 'one\r\nthree\r\n')
+  const { commit } = await second.commit()
+  assert.equal(git(base.repo, 'show', `${commit}:guide.txt`), 'one\nthree')
+})
+
+test('the user text policy overrides system defaults and refuses irreversible conversions', async t => {
+  const config = await lineEndingClone(t, {
+    system: '[core]\n  autocrlf = input\n',
+    global: '[core]\n  autocrlf = false\n  eol = crlf\n  safecrlf = true\n',
+    files: { '.gitattributes': '*.txt text\n', 'guide.txt': 'one\ntwo\n' },
+  })
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'mixed')
+  assert.equal(await checkout.read('guide.txt'), 'one\r\ntwo\r\n')
+  await checkout.write('guide.txt', 'one\r\nthree\n')
+  await assert.rejects(checkout.commit(), /LF would be replaced by CRLF/)
+  assert.equal(git(checkout.path, 'rev-parse', 'HEAD'), base.commit)
+})
+
+test('reading line endings does not install a global Git filter in task worktrees', async t => {
+  const config = await lineEndingClone(t, {
+    global: '[core]\n  autocrlf = true\n[filter "external"]\n  required = true\n  clean = false\n  smudge = false\n',
+    files: { '.gitattributes': '*.txt filter=external\n', 'index.mjs': 'initial\n' },
+  })
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'isolated')
+  await checkout.write('new.txt', 'one\r\ntwo\r\n')
+  const { commit } = await checkout.commit()
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal(await readFile(join(base.repo, 'new.txt'), 'utf8'), 'one\r\ntwo\r\n')
+})
+
+for (const [change, file, content, stage] of [
+  ['an edit', 'value.txt', 'edited\r\n'],
+  ['a staged change', 'value.txt', 'staged\r\n', true],
+  ['an untracked file', 'new.txt', 'new\r\n'],
+  ['a raw line-ending change', 'raw.txt', 'original\r\n'],
+]) {
+  test(`global CRLF conversion still blocks a merge with ${change}`, async t => {
+    const config = await lineEndingClone(t, {
+      files: { '.gitattributes': 'raw.txt -text\n', 'value.txt': 'original\n', 'raw.txt': 'original\n' },
+    })
+    const base = await projectBase(config)
+    const checkout = await openCheckout(config, base, 'deliver')
+    await checkout.write('other.txt', 'candidate\r\n')
+    const { commit } = await checkout.commit()
+    const target = join(base.repo, file)
+    await writeFile(target, content)
+    if (stage) git(base.repo, 'add', file)
+    const status = git(base.repo, 'status', '--porcelain')
+    assert.notEqual(status, '')
+    await assert.rejects(mergeDelivered(base.repo, { base, branch: checkout.branch, commit }), /clean working tree/)
+    assert.equal(git(base.repo, 'rev-parse', 'HEAD'), base.commit)
+    assert.equal(git(base.repo, 'status', '--porcelain'), status)
+    assert.equal(await readFile(target, 'utf8'), content)
+  })
+}
+
 test('a ticket creates a new Git candidate for any regular files including new docs and deletes without an allowlist', async t => {
-  const { config, base } = await project(t)
+  const { config, base } = await project(t, { ...defaultFiles, '.gitattributes': 'index.mjs text eol=lf\n' })
   const checkout = await openCheckout(config, base, 'demo-1')
   assert.equal(await checkout.read('index.mjs'), 'export const value = 1\n')
   assert.match(base.standards, /Use const for fixed values/)
@@ -289,7 +416,7 @@ test('ongoing integration and merge approval do not follow a redirected Git root
 })
 
 test('mergeDelivered performs a --no-ff merge on clean matching target and aborts safely on dirty or conflicted trees', async t => {
-  const { config, base } = await project(t)
+  const { config, base } = await project(t, { ...defaultFiles, '.gitattributes': 'docs/*.md text eol=lf\n' })
   const targetBranch = git(config.repo, 'symbolic-ref', '--short', 'HEAD')
   const checkout = await openCheckout(config, base, 'deliver-1')
   await checkout.write('index.mjs', 'export const value = 42\n')

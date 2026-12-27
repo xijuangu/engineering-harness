@@ -14,9 +14,10 @@ const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const CHECKOUT_NAME = /^[a-z0-9][a-z0-9-]{0,90}$/
 const AUTHOR = ['-c', 'user.name=Engineering Harness', '-c', 'user.email=engineering-harness@local.invalid']
 const STANDARDS_CANDIDATES = ['CODING_STANDARDS.md', 'CONTRIBUTING.md', 'AGENTS.md', 'CLAUDE.md']
+const GIT_GUARDS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
 
 async function git(cwd, args, signal, maxBuffer = 512 * 1024) {
-  const { stdout } = await execute('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], {
+  const { stdout } = await execute('git', [...GIT_GUARDS, ...args], {
     cwd, signal, timeout: 20_000, maxBuffer,
     env: {
       PATH: process.env.PATH, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
@@ -24,6 +25,24 @@ async function git(cwd, args, signal, maxBuffer = 512 * 1024) {
     },
   })
   return stdout
+}
+
+// A clone may rely on Git's system or user settings for CRLF conversion. Ask
+// Git for just those rules, in precedence order, without enabling global filters.
+async function checkoutGit(cwd, args, signal) {
+  const env = { PATH: process.env.PATH, LC_ALL: 'C' }
+  for (const key of ['HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'PROGRAMDATA', 'XDG_CONFIG_HOME',
+    'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM']) {
+    if (process.env[key] !== undefined) env[key] = process.env[key]
+  }
+  const query = ['config', '--null', '--includes', '--get-regexp', '^core\\.(autocrlf|eol|safecrlf)$']
+  const { stdout } = await execute('git', [...GIT_GUARDS, ...query], { cwd, env, signal, timeout: 20_000 })
+    .catch(error => {
+      if (error.code !== 1 || error.stderr) throw error
+      return { stdout: '' } // No matching settings.
+    })
+  const options = stdout.split('\0').filter(Boolean).flatMap(entry => ['-c', entry.replace('\n', '=')])
+  return git(cwd, [...options, ...args], signal)
 }
 
 const gitDiff = (repo, revisions, signal) =>
@@ -144,7 +163,7 @@ async function checkoutPath(config, base, name, signal) {
 
 async function verifyCheckout(path, commit, signal) {
   const head = (await git(path, ['rev-parse', 'HEAD'], signal)).trim()
-  const status = await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], signal)
+  const status = await checkoutGit(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], signal)
   if (head !== commit || status !== '') throw new Error('Verification requires a clean candidate at its pinned commit.')
 }
 
@@ -211,7 +230,7 @@ function checkoutHandle(path, branch, name, base, signal, expectedMarker) {
     if (!await isAncestor(path, base.commit, head, signal)) {
       throw new Error('The ticket worktree no longer descends from its pinned base.')
     }
-    const status = await git(path, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'], signal)
+    const status = await checkoutGit(path, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'], signal)
     const entries = status.split('\0').filter(Boolean).map(line => ({ code: line.slice(0, 2), file: line.slice(3) }))
     for (const { code, file } of entries) {
       await resolveNoSymlinks(path, file, { mustExist: !code.includes('D') })
@@ -222,9 +241,9 @@ function checkoutHandle(path, branch, name, base, signal, expectedMarker) {
   async function commit(message = 'Implement the project change') {
     const changed = await changes()
     if (changed.length > 0) {
-      await git(path, ['add', '-A', '--', ...changed], signal)
-      await git(path, ['diff', '--cached', '--check'], signal)
-      await git(path, [...AUTHOR, 'commit', '--quiet', '--no-gpg-sign', '-m', message], signal)
+      await checkoutGit(path, ['add', '-A', '--', ...changed], signal)
+      await checkoutGit(path, ['diff', '--cached', '--check'], signal)
+      await checkoutGit(path, [...AUTHOR, 'commit', '--quiet', '--no-gpg-sign', '-m', message], signal)
     }
     const candidate = (await git(path, ['rev-parse', 'HEAD'], signal)).trim()
     if (candidate === base.commit) throw new Error('A candidate requires at least one committed file change.')
@@ -246,7 +265,7 @@ export async function openCheckout(config, base, name, signal) {
   validate(config)
   const path = await checkoutPath(config, base, name, signal)
   const branch = `engineering/${name}`
-  await git(base.repo, ['worktree', 'add', '--quiet', '-b', branch, path, base.commit], signal)
+  await checkoutGit(base.repo, ['worktree', 'add', '--quiet', '-b', branch, path, base.commit], signal)
   return checkoutHandle(path, branch, name, base, signal, await readFile(join(path, '.git'), 'utf8'))
 }
 
@@ -363,7 +382,7 @@ export async function openAdoptedCheckout(config, base, name, commit, signal, re
   requireCommit(commit)
   const path = await checkoutPath(config, base, name, signal)
   if (retained === undefined) {
-    await git(base.repo, ['worktree', 'add', '--detach', '--quiet', path, commit], signal)
+    await checkoutGit(base.repo, ['worktree', 'add', '--detach', '--quiet', path, commit], signal)
   } else {
     const saved = await retainedWorktree(config, base, retained, signal)
     if (saved.path !== path || saved.currentBranch) throw new Error('The Verifier needs its original detached worktree.')
@@ -386,7 +405,7 @@ export async function openAdoptedCheckout(config, base, name, commit, signal, re
       if ((await git(path, ['rev-parse', 'HEAD'], signal)).trim() !== commit) {
         throw new Error('The verification worktree no longer holds the manual completion.')
       }
-      const status = await git(path, ['status', '--porcelain=v1', '-z', '--untracked-files=no'], signal)
+      const status = await checkoutGit(path, ['status', '--porcelain=v1', '-z', '--untracked-files=no'], signal)
       if (status !== '') throw new Error('Verification changed tracked files in the manual completion.')
     },
   }
@@ -480,7 +499,7 @@ export async function advanceIntegration(repo, branch, expected, commit, signal)
 async function mergeCandidate(repo, candidate, note, signal) {
   const title = (await git(repo, ['show', '-s', '--format=%s', candidate], signal)).trim()
   // Local merge.log settings must not append unfiltered contributor subjects.
-  await git(repo, [...AUTHOR, 'merge', '--no-log', '--no-ff', '--no-edit', '--no-gpg-sign',
+  await checkoutGit(repo, [...AUTHOR, 'merge', '--no-log', '--no-ff', '--no-edit', '--no-gpg-sign',
     '-m', mergeMessage(note, title), candidate], signal)
 }
 
@@ -515,7 +534,7 @@ export async function inspectIntegration(config, base, { tip, candidate, signal,
     return result
   } finally {
     await checkRegisteredRoot(base.repo)
-    await git(base.repo, ['worktree', 'remove', ...(retained ? [] : ['--force']), path])
+    await checkoutGit(base.repo, ['worktree', 'remove', ...(retained ? [] : ['--force']), path])
   }
 }
 
@@ -527,7 +546,7 @@ export async function removeTicketCheckout(config, base, name, candidate) {
   if (!entry) return
   if (!entry.isDirectory() || await realpath(path) !== path) throw new Error('Cannot clean a relocated Ticket worktree.')
   await verifyCheckout(path, candidate)
-  await git(base.repo, ['worktree', 'remove', path])
+  await checkoutGit(base.repo, ['worktree', 'remove', path])
 }
 
 export async function mergeDelivered(repoPath, { branch, commit, base, targetBranch, subject = 'Merge verified change', id, redact }, signal) {
@@ -546,7 +565,7 @@ export async function mergeDelivered(repoPath, { branch, commit, base, targetBra
       throw new Error(`Delivery branch ${branch} no longer points at ${commit}.`)
     }
   }
-  const status = await git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], signal)
+  const status = await checkoutGit(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], signal)
   if (status !== '') throw new Error('Target repository must have a clean working tree before merging.')
   const currentBranch = await checkedOutBranch(repo, signal)
   if (!currentBranch) throw new Error('Target repository HEAD must be on a branch before merging.')
@@ -565,7 +584,7 @@ export async function mergeDelivered(repoPath, { branch, commit, base, targetBra
   try {
     await mergeCandidate(repo, commit, { subject, id, redact }, signal)
   } catch (error) {
-    await git(repo, ['merge', '--abort'], signal).catch(() => {})
+    await checkoutGit(repo, ['merge', '--abort'], signal).catch(() => {})
     throw new Error(error.stdout?.trim() || error.message, { cause: error })
   }
   const mergeCommit = (await git(repo, ['rev-parse', 'HEAD'], signal)).trim()
