@@ -355,6 +355,8 @@ test('supports valid issue numbers', () => {
   await reply(/Engineering ticket issue-code delivered/)
   assert.equal(second.reviews.standards.verdict, 'pass')
   assert.equal(second.reviews.spec.verdict, 'pass')
+  const suggestion = 'Consider a worked example for mixed-case inputs.'
+  assert.deepEqual(second.reviews.standards.suggestions, [suggestion])
   const sessions = [...Object.values(first.sessions), ...Object.values(second.sessions)]
   assert.equal(new Set([main, ...sessions]).size, 7)
   assert.notEqual(second.worktree, first.worktree)
@@ -380,6 +382,10 @@ test('supports valid issue numbers', () => {
   const calls = await modelCalls()
   const taskCalls = calls.filter(call => /Engineering (Implementer|(?:standards|spec) Reviewer)\./.test(call.last))
   assert.equal(taskCalls.length, 6)
+  assert.ok(taskCalls.some(call => call.last.includes('Engineering Implementer.')
+    && call.last.includes(`git diff ${base}...${first.candidate}`)), 'the new Implementer can compare against the previous candidate')
+  assert.ok(calls.some(call => /^\[Reply from Implementer(?: \d+)?\]/.test(call.last)
+    && call.last.includes(suggestion)), 'the successful receipt carries optional advice back to Chief')
   assert.ok(taskCalls.every(call => !call.watchHit), 'A worker or reviewer received Main-only context')
   for (const run of [first, second]) {
     const pair = taskCalls.filter(call => call.last.includes(`Candidate ${run.candidate}`))

@@ -241,6 +241,11 @@ export function engineeringReply(messages, tools, system) {
           : say(JSON.stringify({ verdict: 'rework', findings: [`The reviewer could not read ${reviewFile} from the pinned candidate.`] }))
       }
     }
+    if (reviewer === 'standards' && /^\+\s+const prefix = project\.toUpperCase/m.test(request)) {
+      return say(JSON.stringify({
+        verdict: 'pass', findings: [], suggestions: ['Consider a worked example for mixed-case inputs.'],
+      }))
+    }
     if (reviewer === 'standards' && /^\+\s+let prefix/m.test(request)) {
       return say(JSON.stringify({
         verdict: 'rework', findings: ['issue-code.mjs:5 uses let for a prefix that is never reassigned. The pinned coding standards require const.'],
