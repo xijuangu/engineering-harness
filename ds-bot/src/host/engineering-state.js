@@ -1,23 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { checkRegisteredRoot, checkSelectedProject } from './engineering-root.js'
 import { replaceFile } from './files.js'
 import { headOf } from './text.js'
 
 export const ticketId = /^[a-z0-9][a-z0-9-]{0,39}$/
 const INLINE_EVIDENCE = 16_000
 export const textParam = description => ({ type: 'string', description })
-
-export function checkSelectedProject(project, repo) {
-  if (!repo) throw new Error('Confirm the project from the delivery receipt before merging.')
-  if (repo !== project?.repo) throw new Error('The selected engineering project changed. Refresh and try again.')
-}
-
-// A registered Git root is already canonical. A later redirect to a clone
-// must not transfer the user's choice to that clone, even with the same HEAD.
-export async function checkRegisteredRoot(repo) {
-  checkSelectedProject({ repo }, await realpath(repo))
-}
 
 export function checkMergeApproval(expectedCommit, candidate) {
   if (typeof candidate !== 'string' || expectedCommit !== candidate || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(candidate)) {
@@ -97,10 +87,10 @@ export function projectRecords(root) {
     return scoped
   }
 
-  async function checkActionProject({ action, id, repo }, project) {
+  async function checkActionProject({ action, id, repo }, project, signal) {
     if (repo !== undefined) checkSelectedProject(project, repo)
     if (action === 'status') return
-    if (project?.repo) await checkRegisteredRoot(project.repo)
+    if (project?.repo) await checkRegisteredRoot(project.repo, signal)
     if (repo !== undefined || action === 'start') return
     // Older callers can identify work by slug alone while it is unambiguous.
     // With two copies even their attempt numbers and commit IDs can match.

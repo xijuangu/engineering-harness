@@ -247,6 +247,19 @@ test('an integration conflict leaves the original branch and worktrees intact', 
   assert.equal(git(base.repo, 'status', '--porcelain'), '')
 })
 
+test('an empty nested Git root cannot create worktrees in the parent repository', async t => {
+  const { home, config, base } = await project(t)
+  const nested = join(base.repo, 'nested')
+  git(base.repo, 'clone', '-q', '--no-local', base.repo, nested)
+  const inner = { ...config, repo: nested }
+  const approved = await projectBase(inner)
+  await rename(nested, join(home, 'moved'))
+  await mkdir(nested)
+  const prior = git(base.repo, 'worktree', 'list', '--porcelain')
+  await assert.rejects(openCheckout(inner, approved, 'unavailable'), /project changed/i)
+  assert.equal(git(base.repo, 'worktree', 'list', '--porcelain'), prior)
+})
+
 test('ongoing integration and merge approval do not follow a redirected Git root into an identical clone', async t => {
   const { home, config, base } = await project(t)
   const checkout = await openCheckout(config, base, 'approved')

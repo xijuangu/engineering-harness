@@ -8,7 +8,8 @@ import { branchTip, manualCandidate, mergeDelivered, observeBranch, openAdoptedC
 import { reviewPair, reviewResult, sessionRunner, verificationRecord } from './engineering-sessions.js'
 import { ensureRoster, ROSTER_ROLES, rosterBot, rosterView } from './engineering-roster.js'
 import { installSpec } from './engineering-spec.js'
-import { atomicWrite, checkMergeApproval, checkSelectedProject, inOrder, isRecordKey, projectRecords, promptEvidence, recordedDiff, recordId, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
+import { checkSelectedProject } from './engineering-root.js'
+import { atomicWrite, checkMergeApproval, inOrder, isRecordKey, projectRecords, promptEvidence, recordedDiff, recordId, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
 import { output } from './tools.js'
 import { cleanText } from './diagnostics.js'
 import { looksSecret } from './memory-entries.js'
@@ -1197,7 +1198,7 @@ export function install(rt) {
     if (args.action === 'merge') return report(await mergeTicketCore({ owner, id: args.id, repo: args.repo, confirm: args.confirm,
       expectedCommit: args.expectedCommit, targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal))
     const project = await resolveProject(owner, exec.signal)
-    await records.checkActionProject(args, project)
+    await records.checkActionProject(args, project, exec.signal)
     const current = await find(args.id, project)
     const wasActive = current && active.has(recordKey(current))
     if (current && current.owner !== owner) throw new Error('This Ticket belongs to another Main Bot.')

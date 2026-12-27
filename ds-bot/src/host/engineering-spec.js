@@ -4,7 +4,8 @@ import { isAbsolute, join } from 'node:path'
 import { within } from './folders.js'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { reviewPair, reviewResult, verificationRecord } from './engineering-sessions.js'
-import { atomicWrite, checkMergeApproval, checkSelectedProject, inOrder, projectRecords, recordedDiff, recordId, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
+import { checkSelectedProject } from './engineering-root.js'
+import { atomicWrite, checkMergeApproval, inOrder, projectRecords, recordedDiff, recordId, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
 import { advanceIntegration, createIntegration, inspectIntegration, integrationTip, isAncestor,
   mergeDelivered, observeBranch, projectBase, removeTicketCheckout } from './engineering-worktree.js'
 import { output } from './tools.js'
@@ -598,7 +599,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
 
   async function handle(args, exec, owner) {
     const selected = await projectOf(owner, exec.signal)
-    await batches.checkActionProject(args, selected)
+    await batches.checkActionProject(args, selected, exec.signal)
     const batch = selected && await load(args.id, selected)
     const wasActive = batch && active.has(recordKey(batch))
     if (batch && batch.owner !== owner) throw new Error('This Spec belongs to another Main Bot.')

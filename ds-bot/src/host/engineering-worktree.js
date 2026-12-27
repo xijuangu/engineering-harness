@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { within } from './folders.js'
-import { checkRegisteredRoot, checkSelectedProject } from './engineering-state.js'
+import { checkRegisteredRoot, checkSelectedProject } from './engineering-root.js'
 
 const execute = promisify(execFile)
 const MAX_FILE = 64_000
@@ -129,10 +129,11 @@ export async function projectBase(config, signal, pinned) {
   return { repo, commit, branch, standards, standardsFiles }
 }
 
-async function checkoutPath(config, base, name) {
+async function checkoutPath(config, base, name, signal) {
   if (!CHECKOUT_NAME.test(name) || !SHA.test(base.commit) || await realpath(config.repo) !== base.repo) {
     throw new Error('Invalid engineering worktree identity or base.')
   }
+  await checkRegisteredRoot(base.repo, signal)
   const root = resolve(config.worktrees)
   await mkdir(root, { recursive: true })
   const physicalRoot = await realpath(root)
@@ -242,7 +243,7 @@ function checkoutHandle(path, branch, name, base, signal, expectedMarker) {
 
 export async function openCheckout(config, base, name, signal) {
   validate(config)
-  const path = await checkoutPath(config, base, name)
+  const path = await checkoutPath(config, base, name, signal)
   const branch = `engineering/${name}`
   await git(base.repo, ['worktree', 'add', '--quiet', '-b', branch, path, base.commit], signal)
   return checkoutHandle(path, branch, name, base, signal, await readFile(join(path, '.git'), 'utf8'))
@@ -273,7 +274,7 @@ async function retainedWorktree(config, base, retained, signal) {
     throw new Error('A retained Ticket worktree must stay outside the project checkout.')
   }
   const name = basename(path)
-  if (!within(path, root) || !CHECKOUT_NAME.test(name) || await checkoutPath(config, base, name) !== path) {
+  if (!within(path, root) || !CHECKOUT_NAME.test(name) || await checkoutPath(config, base, name, signal) !== path) {
     throw new Error('The retained Ticket worktree is outside the configured worktrees root.')
   }
   if (!await registeredWorktree(base.repo, path, signal)) throw new Error('The retained Ticket worktree is not registered with the project.')
@@ -359,7 +360,7 @@ export async function manualCandidate(repoPath, baseCommit, commit, source = {},
 export async function openAdoptedCheckout(config, base, name, commit, signal, retained) {
   validate(config)
   requireCommit(commit)
-  const path = await checkoutPath(config, base, name)
+  const path = await checkoutPath(config, base, name, signal)
   if (retained === undefined) {
     await git(base.repo, ['worktree', 'add', '--detach', '--quiet', path, commit], signal)
   } else {
@@ -408,7 +409,7 @@ async function requireDirectRef(repo, ref, signal) {
 }
 
 export async function integrationTip(repo, branch, signal) {
-  await checkRegisteredRoot(repo)
+  await checkRegisteredRoot(repo, signal)
   const ref = integrationRef(branch)
   let tip
   try { tip = (await git(repo, ['rev-parse', '--verify', '--quiet', ref], signal)).trim() } catch (error) {
@@ -421,7 +422,7 @@ export async function integrationTip(repo, branch, signal) {
 
 export async function createIntegration(repo, branch, commit, signal) {
   requireCommit(commit)
-  await checkRegisteredRoot(repo)
+  await checkRegisteredRoot(repo, signal)
   await git(repo, ['update-ref', '--no-deref', integrationRef(branch), commit, '0'.repeat(commit.length)], signal)
 }
 
@@ -450,7 +451,7 @@ export async function observeBranch(readTip, signal) {
 // review cannot inherit the earlier candidate's verification or verdicts.
 export async function branchTip(repoPath, branch, signal) {
   if (typeof repoPath !== 'string') return undefined
-  await checkRegisteredRoot(repoPath)
+  await checkRegisteredRoot(repoPath, signal)
   if (typeof branch !== 'string' || !branch) return undefined
   try {
     const tip = (await git(repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], signal)).trim()
@@ -467,7 +468,7 @@ export async function advanceIntegration(repo, branch, expected, commit, signal)
   await requireDirectRef(repo, ref, signal)
   const worktrees = await git(repo, ['worktree', 'list', '--porcelain', '-z'], signal)
   if (worktrees.split('\0').includes(`branch ${ref}`)) throw new Error('The integration branch is checked out in a worktree.')
-  await checkRegisteredRoot(repo)
+  await checkRegisteredRoot(repo, signal)
   try { await git(repo, ['update-ref', '--no-deref', ref, commit, expected], signal) } catch (error) {
     if (signal?.aborted || await integrationTip(repo, branch, signal) === expected) throw error
     return false
@@ -487,7 +488,7 @@ export async function inspectIntegration(config, base, { tip, candidate, signal,
   if (candidate !== undefined) requireCommit(candidate)
   const name = checkout ?? `integration-${randomUUID()}`
   if (!/^integration-[0-9a-f-]{36}$/.test(name)) throw new Error('Invalid integration checkout.')
-  const path = await checkoutPath(config, base, name)
+  const path = await checkoutPath(config, base, name, signal)
   // A hard stop can leave the inspection tree registered. A clean shutdown
   // removes it, in which case recreate the same path for the same task.
   const retained = checkout && await lstat(path).catch(error => {
@@ -511,6 +512,7 @@ export async function inspectIntegration(config, base, { tip, candidate, signal,
     await verifyCheckout(path, commit, signal)
     return result
   } finally {
+    await checkRegisteredRoot(base.repo)
     await git(base.repo, ['worktree', 'remove', ...(retained ? [] : ['--force']), path])
   }
 }

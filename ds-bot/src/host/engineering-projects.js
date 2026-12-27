@@ -1,35 +1,31 @@
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, realpath } from 'node:fs/promises'
-import { basename, isAbsolute, join, resolve } from 'node:path'
-import { promisify } from 'node:util'
-import { atomicWrite, checkSelectedProject, inOrder } from './engineering-state.js'
+import { mkdir, readFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { canonicalPath, checkSelectedProject, gitRootOf } from './engineering-root.js'
+import { atomicWrite, inOrder } from './engineering-state.js'
 import { projectBase } from './engineering-worktree.js'
 import { within } from './folders.js'
-
-const execute = promisify(execFile)
 
 export function defaultWorktreesOf(root, repo) {
   const digest = createHash('sha256').update(repo).digest('hex').slice(0, 12)
   return join(root, 'worktrees', digest)
 }
 
-async function canonicalPath(path) {
-  if (typeof path !== 'string' || !path) return undefined
-  try { return await realpath(path) } catch { return resolve(path) }
+function registeredParent(projects, folder) {
+  if (typeof folder !== 'string' || !isAbsolute(folder)) return
+  let path = resolve(folder)
+  for (;;) {
+    if (projects[path]) return projects[path]
+    const parent = dirname(path)
+    if (parent === path) return
+    path = parent
+  }
 }
 
-async function gitRootOf(folder, signal) {
-  if (typeof folder !== 'string' || !isAbsolute(folder)) return undefined
-  try {
-    const { stdout } = await execute('git', ['-C', folder, '-c', 'core.hooksPath=/dev/null', 'rev-parse', '--show-toplevel'], {
-      signal, timeout: 5_000, maxBuffer: 64 * 1024,
-      env: { PATH: process.env.PATH, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' },
-    })
-    return await canonicalPath(stdout.trim())
-  } catch {
-    return undefined
-  }
+function registeredEntry(projects, repo, canonical) {
+  const entry = projects[resolve(repo)] ?? projects[canonical]
+  if (!entry) throw new Error('Engineering project is not registered: ' + repo)
+  return entry
 }
 
 export function createProjectRegistry({ root, configured, rt, checkWrite }) {
@@ -56,8 +52,8 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
     if (!repo) return undefined
     const path = resolve(configured.repo)
     if (path !== repo) {
-      const original = (await readRegistry()).projects[path]
-      if (original) {
+      const original = registeredParent((await readRegistry()).projects, path)
+      if (original && original.repo !== repo && !within(repo, original.repo)) {
         seedStored = true
         seed = original
         return seed
@@ -112,11 +108,11 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
     return map
   }
 
-  // An exact registered root identifies the project even while its files are
-  // offline. Only resolve an alias or subdirectory that has no identity of its own.
+  // Keep the closest registered project even if Git would now walk into a
+  // different checkout. Resolve unregistered aliases only after that lookup.
   async function projectAt(projects, workDir, signal) {
     if (typeof workDir !== 'string' || !isAbsolute(workDir)) return
-    return projects[resolve(workDir)] ?? projects[await gitRootOf(workDir, signal)] ?? projects[await canonicalPath(workDir)]
+    return registeredParent(projects, workDir) ?? projects[await gitRootOf(workDir, signal)] ?? projects[await canonicalPath(workDir)]
   }
 
   async function listState(owner, signal) {
@@ -193,8 +189,7 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
     const registry = await readRegistry()
     const canonical = await canonicalPath(repo)
     const map = combinedMap(registry)
-    const found = map[resolve(repo)] ?? map[canonical]
-    if (!found) throw new Error(`Engineering project is not registered: ${repo}`)
+    const found = registeredEntry(map, repo, canonical)
     checkSelectedProject(found, canonical)
     if (!registry.projects[found.repo]) registry.projects[found.repo] = found
     if (owner !== undefined) {
@@ -216,8 +211,7 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
     const registry = await readRegistry()
     const canonical = await canonicalPath(repo)
     const map = combinedMap(registry)
-    const found = map[resolve(repo)] ?? map[canonical]
-    if (!found) throw new Error(`Engineering project is not registered: ${repo}`)
+    const found = registeredEntry(map, repo, canonical)
     const target = found.repo
     const workDir = owner === undefined ? undefined : (rt.workDirOf?.({ botId: owner }) ?? rt.botOf?.(owner)?.workDir)
     delete registry.projects[target]

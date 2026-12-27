@@ -746,6 +746,45 @@ for (const merged of [true, false]) {
   })
 }
 
+test('a nested Git project has its own registered identity inside a parent project', async t => {
+  const f = await harness(t, async () => { throw new Error('no dispatch expected') })
+  const nested = join(f.repo, 'nested')
+  git(f.repo, 'clone', '-q', '--no-local', f.repo, nested)
+  const owner = 'main'
+  await f.runtime.engineering.registerProject({ owner, repo: nested, select: false })
+  const inside = join(nested, 'src')
+  await mkdir(inside)
+  f.runtime.workDirOf = () => inside
+  assert.equal((await f.runtime.engineering.state(owner)).activeRepo, nested)
+  f.runtime.workDirOf = () => f.repo
+  assert.equal((await f.runtime.engineering.state(owner)).activeRepo, f.repo)
+})
+
+test('a registered project still owns its source folder when the root is redirected', async t => {
+  const f = await harness(t, async () => { throw new Error('no dispatch expected') })
+  const { repo } = f
+  const second = await secondProject(f)
+  const owner = 'main'
+  const source = join(repo, 'src')
+  await mkdir(source)
+  await mkdir(join(second, 'src'))
+  await f.runtime.engineering.selectProject({ owner, repo })
+  f.runtime.workDirOf = () => source
+  const selected = async () => (await f.runtime.engineering.state(owner)).activeRepo
+  assert.equal(await selected(), repo)
+  await rename(repo, join(f.home, 'original'))
+  await symlink(second, repo, 'junction')
+  assert.equal(await selected(), repo)
+  await f.restart()
+  assert.equal(await selected(), repo)
+  const start = { action: 'start', id: 'update', spec: 'Change', ticket: 'Update' }
+  await assert.rejects(f.call(start), /project changed/i)
+  await assert.rejects(f.spec({ ...start, tickets: [{ id: 'child', ticket: 'Update' }] }), /project changed/i)
+  assert.equal(f.prompts.size, 0)
+  f.runtime.workDirOf = () => join(second, 'src')
+  assert.equal(await selected(), second)
+})
+
 test('a registered path redirected to another registered project never silently selects the clone', async t => {
   const f = await harness(t, async () => { throw new Error('no dispatch expected') })
   const { repo } = f
