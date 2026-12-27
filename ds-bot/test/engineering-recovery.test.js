@@ -920,6 +920,47 @@ test('a Ticket keeps tracking its own delivery branch after adopting a later tip
   assert.equal(merged.history.length, 3)
 })
 
+test('a failed adoption cannot release the original branch when retrying from its worktree', async t => {
+  let failed = false
+  const f = await harness(t, async ({ title, cwd }) => {
+    if (title.endsWith('Implementer')) await writeFile(join(cwd, 'n.mjs'), 'export const n = 1\n')
+    if (title.endsWith('Verifier') && !failed) {
+      failed = true
+      throw new Error('Verifier disconnected')
+    }
+    if (title.endsWith('Reviewer')) return pass
+    return { text: 'Verified', commandResults: [{ command: 'node --test', output: 'ok' }] }
+  })
+  const id = 'follow-retry'
+  const call = async args => JSON.parse(await f.call({ id, ...args }))
+  await call({ action: 'start', spec: 'Change', ticket: 'Update value' })
+  const first = await f.settle(id, 1)
+  async function advance(n) {
+    await writeFile(join(first.worktree, 'n.mjs'), `export const n = ${n}\n`)
+    git(first.worktree, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qam', 'Refine value')
+    return git(first.worktree, 'rev-parse', 'HEAD')
+  }
+  const second = await advance(2)
+  await call({ action: 'adopt', commit: second, confirm: true })
+  assert.equal((await f.settle(id, 2)).status, 'failed')
+  await f.restart()
+  const third = await advance(3)
+  const adopt = { action: 'adopt', commit: third, confirm: true, sourceWorktree: first.worktree }
+  git(first.worktree, 'branch', 'copied-third', third)
+  await assert.rejects(call({ ...adopt, sourceBranch: 'copied-third' }), /source branch must be the Ticket branch/)
+  await assert.rejects(call({ action: 'adopt', confirm: true, commit: first.candidate }), /full final branch tip/)
+  await call(adopt)
+  assert.equal((await f.settle(id, 3)).status, 'delivered')
+  const fourth = await advance(4)
+  const current = await call({ action: 'status' })
+  assert.equal(current.delivery.state, 'blocked')
+  assert.equal(current.delivery.final, fourth)
+  assert.equal(current.branch, first.branch)
+  assert.deepEqual((await f.runtime.engineering.state('main')).tickets[0].delivery, current.delivery)
+  await assert.rejects(call({ action: 'merge', repo: f.repo, confirm: true, expectedCommit: third, acceptEvidenceFor: third }), /branch moved/)
+  assert.equal(git(f.repo, 'rev-parse', 'HEAD'), f.base)
+})
+
 test('a delivered Ticket takes a post-review tip through a failed adoption, resumed verification, fresh dual axes, and merge', async t => {
   let verificationAvailable = false
   const testHarness = await harness(t, async ({ title, cwd }) => {

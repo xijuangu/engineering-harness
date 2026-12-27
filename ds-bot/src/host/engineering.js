@@ -346,9 +346,11 @@ export function install(rt) {
   // branch across adoptions, without tracking unrelated manual source branches.
   function deliveryBranch(ticket) {
     const attempt = ticket.attempts.at(-1)
-    const source = attempt.adopt?.branch
-    if (source && ticket.attempts.some(run => run.status === 'delivered' && run.branch === source)) return source
-    return attempt.branch
+    if (!attempt.adopt) return attempt.branch
+    // A retry after failed verification can name just the worktree. Follow the
+    // last implementation through the whole series of detached verifications.
+    const origin = ticket.attempts.findLast(run => !run.adopt)
+    return origin?.status === 'delivered' ? origin.branch : undefined
   }
 
   // A stored merge is the delivery record: a branch that moves later cannot
@@ -1216,7 +1218,7 @@ export function install(rt) {
       // A delivered but unmerged Ticket can take its full final branch tip back
       // through adopt when a commit landed after delivery. The new attempt
       // verifies the new tip and follows the Ticket's review choice.
-      let movedBranch
+      const movedBranch = previous?.adopt || previous?.status === 'delivered' ? deliveryBranch(current) : undefined
       if (previous?.status === 'delivered') {
         const delivery = await deliveryOf(current, exec.signal)
         if (current.merge?.mergeCommit || delivery.moved !== true) {
@@ -1225,10 +1227,9 @@ export function install(rt) {
         if (commit !== delivery.final) {
           throw new Error('Adopt must name the current final branch tip of this Ticket after a post-review commit.')
         }
-        movedBranch = deliveryBranch(current)
-        if (args.sourceBranch !== undefined && args.sourceBranch !== movedBranch) {
-          throw new Error('The adopt source branch must be the Ticket branch that moved after review.')
-        }
+      }
+      if (movedBranch && args.sourceBranch !== undefined && args.sourceBranch !== movedBranch) {
+        throw new Error('The adopt source branch must be the Ticket branch that moved after review.')
       }
       const base = movedBranch ? previous.base ?? current.base : current.base
       const source = await manualCandidate(current.project.repo, base.commit, commit,
