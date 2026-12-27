@@ -358,6 +358,45 @@ for (const [macro, defaults, eol] of [
   })
 }
 
+for (const [inner, defaults, eol] of [['text', '-text', '\n'], ['-text', 'text=auto', '\r\n']]) {
+  test('a user attribute macro honors per-file cancellation of nested ' + inner, async t => {
+    const config = await lineEndingClone(t, {
+      attributes: { content: '[attr]platform inner\n' },
+      files: {
+        '.gitattributes': '[attr]inner ' + inner + '\n* ' + defaults + '\n*.txt platform\nraw.txt !inner\n',
+        'other.txt': 'other\n', 'raw.txt': 'old\n',
+      },
+    })
+    assert.equal(await readFile(join(config.repo, 'raw.txt'), 'utf8'), 'old' + eol)
+    const base = await projectBase(config)
+    const checkout = await openCheckout(config, base, 'cancel-nested')
+    assert.equal(await checkout.read('other.txt'), inner === 'text' ? 'other\r\n' : 'other\n')
+    assert.equal(await checkout.read('raw.txt'), 'old' + eol)
+    await mergeRawText(base, checkout, eol)
+    await assertSettledCheckout(base.repo, join(base.repo, 'raw.txt'))
+  })
+}
+
+test('a user attribute macro cannot enable a parallel target filter when a candidate adds unrelated attributes', async t => {
+  const initial = '* text=auto\n*.txt platform\nexisting.txt filter=project\n'
+  const config = await lineEndingClone(t, {
+    attributes: { content: '[attr]platform text !filter\n' },
+    files: { '.gitattributes': initial, 'existing.txt': 'old\n' },
+  })
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'parallel-filter')
+  await checkout.write('sub/.gitattributes', '*.foo -text\n')
+  await checkout.write('new.txt', 'new\n')
+  const { commit } = await checkout.commit()
+  await writeFile(join(base.repo, '.gitattributes'), '[attr]text filter=external\n' + initial)
+  commitTracked(base.repo, 'Add an independent filter macro')
+  git(base.repo, 'config', 'filter.external.smudge', 'echo smudge-%f >> .git/calls && cat')
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  await assert.rejects(readFile(join(base.repo, '.git', 'calls')), { code: 'ENOENT' })
+  assert.equal(await readFile(join(base.repo, 'new.txt'), 'utf8'), 'new\r\n')
+  await assertSettledCheckout(base.repo, join(base.repo, 'new.txt'))
+})
+
 test('a user attribute macro can combine a project macro with its own line ending', async t => {
   const config = await lineEndingClone(t, {
     global: '[core]\n  autocrlf = false\n',
@@ -960,9 +999,11 @@ test('a manual candidate must belong to the project, descend from the base, and 
 
   const adopted = await worktree.openAdoptedCheckout(config, base, 'adopted-manual', commit)
   await adopted.verifyUnchanged()
-  await writeFile(join(adopted.path, 'manual.mjs'), 'export const manual = false\n')
+  const file = join(adopted.path, 'manual.mjs')
+  const original = await readFile(file)
+  await writeFile(file, 'export const manual = false\n')
   await assert.rejects(adopted.verifyUnchanged(), /changed tracked files/)
-  await writeFile(join(adopted.path, 'manual.mjs'), 'export const manual = true\n')
+  await writeFile(file, original)
   await adopted.verifyUnchanged()
   git(config.repo, 'switch', '-q', target)
 })
