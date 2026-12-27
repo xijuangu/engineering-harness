@@ -5,7 +5,9 @@ description: Grill the user relentlessly about a plan, decision, or idea. Use wh
 
 ## Engineering Harness
 
-When Chief loads this Skill during ordinary work, use only this paragraph. Check the repository first. For one unresolved choice that changes how the user will use the result or what it costs, lead with your recommendation and its trade-off, then ask one short question in the same message. Wait before installing or building. If the user already chose or delegated the decision, proceed within scope. Choose defaults for reversible details.
+During ordinary work, Chief uses only this section. Check the repository first. If the user already chose or delegated the decision, proceed within scope. Choose defaults for reversible details.
+
+For one unresolved choice with a material cost or impact on everyday use, state your recommendation and its trade-off. End with one direct question in the user’s language so “yes” accepts that choice. Wait for the answer before installing or building.
 
 ## Full interview
 
