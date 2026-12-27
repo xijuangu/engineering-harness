@@ -1,8 +1,15 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import fsp from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createUserMessage, LlmAdapter } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { createRuntime } from '../index.js'
 import { fakeContext } from './fake-ctx.js'
 
@@ -199,12 +206,255 @@ const services = {
 const moveWriter = async (host, input, step = 2) => {
   host.agentOf('b').status = 'running'
   assert.equal((await host.tool('update_bot', { work_dir: host.project }, 'b')).includes('From your next step on'), true)
-  assert.deepEqual(await host.preStep('b', input, step), { kind: 'reject' })
+  assert.deepEqual(await host.preStep('b', input, step), step === 1 ? { kind: 'enter', messages: [] } : { kind: 'reject' })
 }
 
+// The real driver can claim a message immediately on followup, before a pending
+// write has succeeded or failed. A call recorder alone cannot catch a double send.
+for (const [where, failure] of [['old inbox', 1], ['fresh handoff', 2], ['persistent', new Error('disk full')]]) {
+  test(`a ${where} write failure resumes the original turn once, ahead of the next request`, async t => {
+    const host = await start({ services, fail: { flush: failure } })
+    t.after(host.stop)
+    const root = new Context()
+    t.after(() => root.fiber.dispose())
+    await mountAgentLoopTestDependencies(root)
+    class Adapter extends LlmAdapter {
+      async resolveModel(provider, id) { return { provider, id, name: id, inputModalities: ['text'], context: { contextWindow: 100_000 } } }
+      async *stream() {
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'text-delta', index: 0, text: 'ok' }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: 'ok' } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    }
+    root.llm.registerAdapter(['offline'], new Adapter())
+    await mountAgentLoopTestHarness(root)
+    const driver = await root.agentLoop.create(SessionId('b'), { provider: 'offline', model: 'test' })
+    const b = host.agentOf('b')
+    b.inbox = driver.inbox
+    for (const op of ['send', 'followup', 'inject', 'runMaintenance', 'whenIdle']) b[op] = driver[op].bind(driver)
+    root.on('agent/pre-step', async (payload, next) => {
+      const result = await host.preStep('b', payload.messages, payload.step)
+      return result === 'next' ? next() : result
+    }, { prepend: true })
+    b.status = 'running'
+    await host.tool('update_bot', { work_dir: host.project }, 'b')
+    for (const rpcId of ['first', 'second']) {
+      driver.followup(createUserMessage({ content: [{ type: 'text', text: rpcId }], source: { kind: 'user', rpcId } }))
+    }
+    const requests = () => driver.session.deriveMessages().filter(m => m.role === 'user').map(m => m.source?.rpcId)
+    await until(() => host.archived.length > 0 && requests().length >= 2)
+    await driver.whenIdle()
+    assert.equal(host.rt.chatOf('b'), 'b')
+    assert.deepEqual(requests(), ['first', 'second'])
+    assert.deepEqual(inboxTexts(b), [])
+  })
+}
+
+for (const cut of ['publication', 'forwarding', 'claiming', 'a card answer']) {
+  test(`a restart after ${cut} keeps the claimed input once and ahead of the second message`, async t => {
+    const host = await start({ services })
+    t.after(host.stop)
+    const before = host.agentOf('b')
+    before.inbox.append('next-turn', said('second', 'second', 'e2'))
+    const copy = realpathSync.native(mkdtempSync(join(tmpdir(), 'ds-bot-restart-')))
+    const home = join(copy, 'dsh', 'bot')
+    mkdirSync(home, { recursive: true })
+    t.after(() => rmSync(copy, { recursive: true, force: true }))
+    let snapshot = false
+    const capture = () => {
+      if (snapshot || host.state().bots.b.sessionId !== 's1') return
+      for (const file of ['state.json', 'fake-inbox.json']) writeFileSync(join(home, file), readFileSync(join(host.home, file)))
+      snapshot = true
+    }
+    if (cut === 'publication') {
+      const save = host.rt.save
+      host.rt.save = async options => {
+        await save(options)
+        capture()
+      }
+    } else {
+      const fresh = host.agentOf('s1')
+      fresh.followup = message => fresh.inbox.append('next-turn', message)
+      const flush = host.ctx.sessions.flush
+      host.ctx.sessions.flush = async session => {
+        await flush(session)
+        if (session.id === 's1') capture()
+      }
+    }
+    let first
+    if (cut === 'a card answer') {
+      host.rt.state.questions.b = { id: 'q1', callId: 'pick-1', question: 'Continue?', options: [{ label: 'yes' }] }
+      const reply = await host.call('answer-question', { sessionId: 'b', questionId: 'q1', answer: { selected: ['yes'] } })
+      assert.equal(reply.ok, true)
+      first = before.calls.find(([kind]) => kind === 'followup')[1]
+      assert.equal(first.source.callId, 'pick-1')
+      assert.equal(first.source.rpcId, undefined)
+    } else {
+      first = said('first', 'first')
+      first.source.rpcId = 'first'
+    }
+    await moveWriter(host, [first], 1)
+    await until(() => snapshot && host.archived.length > 0)
+    const restarted = await start({ services, home })
+    t.after(() => restarted.stop({ keep: true }))
+    const fresh = restarted.agentOf('s1')
+    const history = cut === 'claiming' ? fresh.inbox.nextTurn.slice() : []
+    if (cut === 'claiming') {
+      for (const message of history) fresh.inbox.remove(message.id)
+      fresh.session.deriveMessages = () => history
+    }
+    await restarted.rt.heldBack()
+    const inputs = [...history, ...fresh.inbox.nextTurn, ...fresh.calls.map(([, message]) => message)]
+    assert.equal(inputs.filter(m => m.source?.handoff).length, 1)
+    assert.deepEqual(inputs.filter(m => !m.source?.handoff).map(text), [text(first), 'second'])
+    assert.equal(restarted.rt.chatOf('b'), 's1')
+  })
+}
+
+test('a failed team write never exposes a temporary target to Web input or permission changes', async t => {
+  const state = structuredClone(TEAM)
+  state.bots.b.permission = 'workspace-write'
+  const modes = new Map([['b', 'workspace-write']])
+  const permissionPresets = {
+    catalog: () => ({ defaultPreset: 'read-only', options: [] }),
+    resolve: name => ({ value: name }),
+    set: (session, name) => modes.set(session.id, name),
+  }
+  const host = await start({ services: { ...services, permissionPresets }, state })
+  t.after(host.stop)
+  let target
+  host.ctx.sessionController.prompt = async ({ sessionId, requestId, content }) => {
+    target = sessionId
+    host.agentOf(sessionId).inbox.append('next-turn', createUserMessage({ content, source: { kind: 'user', rpcId: requestId } }))
+  }
+  const write = fsp.writeFile
+  const gate = Promise.withResolvers()
+  let saving = false
+  fsp.writeFile = async (path, data, ...args) => {
+    if (!saving && path === join(host.home, `state.json.${process.pid}.tmp`) && JSON.parse(data).bots.b.sessionId === 's1') {
+      saving = true
+      await gate.promise
+      throw new Error('team disk full')
+    }
+    return write(path, data, ...args)
+  }
+  syncBuiltinESMExports()
+  let send, change
+  try {
+    await moveWriter(host, [said('first', 'first', 'e1')], 1)
+    await until(() => saving)
+    send = host.call('send', { sessionId: 'b', text: 'during write' })
+    change = host.call('update-bot', { id: 'b', permission: 'read-only' })
+    await until(() => target && [...modes.values()].includes('read-only'))
+  } finally {
+    gate.resolve()
+    fsp.writeFile = write
+    syncBuiltinESMExports()
+  }
+  const [accepted, tightened] = await Promise.all([send, change])
+  await until(() => host.warnings.some(line => line.includes('team disk full')))
+  await until(() => host.agentOf('b').calls.length)
+  assert.equal(accepted.ok, true)
+  assert.equal(tightened.ok, true)
+  assert.equal(target, 'b')
+  assert.equal(modes.get('b'), 'read-only')
+  assert.equal(host.rt.chatOf('b'), 'b')
+  assert.equal(host.state().bots.b.permission, 'read-only')
+  assert.deepEqual(host.agentOf('b').calls.map(([, message]) => text(message)), ['first', 'during write'])
+})
+
+test('a failed team write cannot switch the live thread or wake the unpublished part', async t => {
+  const host = await start({ services })
+  t.after(host.stop)
+  const save = host.rt.save
+  host.rt.save = options => options?.required ? Promise.reject(new Error('team disk full')) : save(options)
+  const pending = { callId: 'q1' }
+  host.rt.state.questions.b = pending
+  await moveWriter(host, [said('first', 'first', 'e1')])
+  await until(() => host.warnings.some(line => line.includes('team disk full')))
+  await until(() => host.agentOf('b').calls.length || host.agentOf('s1').calls.length)
+  assert.equal(host.state().bots.b.sessionId, 'b')
+  assert.equal(host.rt.chatOf('b'), 'b')
+  assert.deepEqual(host.rt.state.bots.b.segments ?? [], [])
+  assert.deepEqual(host.rt.state.questions, { b: pending })
+  assert.deepEqual(host.agentOf('s1').calls, [])
+  assert.deepEqual(host.agentOf('b').calls.map(([, message]) => text(message)), [PAUSE, 'first'])
+})
+
+test('the new chat is published only after its handoff is durable, then wakes once', async (t) => {
+  const host = await start({ services })
+  t.after(host.stop)
+  let atWrite
+  const flush = host.ctx.sessions.flush
+  host.ctx.sessions.flush = async session => {
+    if (session.id === 's1' && !atWrite) {
+      const fresh = host.agentOf(session.id)
+      atWrite = {
+        saved: host.state().bots.b.sessionId,
+        current: host.rt.chatOf('b'),
+        pending: fresh.inbox.nextTurn.map(item => item.source?.handoff),
+        started: fresh.calls.some(([kind]) => kind === 'followup'),
+      }
+    }
+    await flush(session)
+  }
+  await moveWriter(host, [said('m1', 'continue', 'e1')])
+  await until(() => host.archived.some(([id]) => id === 'b'))
+  assert.deepEqual(atWrite, { saved: 'b', current: 'b', pending: [true], started: false })
+  assert.equal(host.state().bots.b.sessionId, 's1')
+  const calls = host.agentOf('s1').calls.filter(([kind]) => kind === 'followup')
+  assert.equal(calls.filter(([, message]) => message.source?.handoff).length, 1)
+})
+
+test('a failed handoff write keeps the original chat current and preserves its waiting input', async (t) => {
+  const host = await start({ fail: { flush: true }, services })
+  t.after(host.stop)
+  host.agentOf('b').inbox.nextTurn.push(said('h1', 'waiting input', 'e-held'))
+  await moveWriter(host, [said('m1', 'Now build it', 'e-carry')])
+  await until(() => host.infos.some(line => line.includes('input kept in part')))
+  assert.equal(host.state().bots.b.sessionId, 'b')
+  assert.equal(host.rt.chatOf('b'), 'b')
+  assert.deepEqual(inboxTexts(host.agentOf('b')), [PAUSE, 'Now build it', 'waiting input'])
+  assert.deepEqual(host.archived, [['s1', { stopActivity: true }]])
+  assert.deepEqual(host.agentOf('s1').calls, [])
+})
+
+test('a switch without a durability listener cannot publish a new chat', async (t) => {
+  const host = await start({ services })
+  t.after(host.stop)
+  host.ctx.sessions.flush = async () => false
+  await moveWriter(host, [])
+  await until(() => host.archived.length > 0)
+  assert.equal(host.state().bots.b.sessionId, 'b')
+  assert.equal(host.rt.chatOf('b'), 'b')
+  assert.deepEqual(host.archived, [['s1', { stopActivity: true }]])
+  assert.deepEqual(host.agentOf('s1').calls, [])
+})
+
+test('a handoff claimed by a concurrent turn is not sent twice', async (t) => {
+  const host = await start({ services })
+  t.after(host.stop)
+  const ensure = host.rt.ensureCapabilities
+  let claimed
+  host.rt.ensureCapabilities = async id => {
+    if (id === 's1' && !claimed && host.rt.chatOf('b') === id) {
+      const fresh = host.agentOf(id)
+      claimed = fresh.inbox.nextTurn[0]
+      if (claimed) fresh.inbox.remove(claimed.id)
+    }
+    return ensure(id)
+  }
+  await moveWriter(host, [said('m1', 'continue', 'e1')])
+  await until(() => host.archived.some(([id]) => id === 'b'))
+  assert.equal(claimed?.source?.handoff, true)
+  const replies = host.agentOf('s1').calls.filter(([kind]) => kind === 'followup')
+  assert.deepEqual(replies.map(([, message]) => text(message)), ['continue'])
+})
+
 test('a move that fails while the plugin unloads hands its input back to the part it left', async (t) => {
-  // The first flush writes the fresh part's handoff; the second moves the input.
-  const fail = { flush: 2 }
+  // Flush the old inbox and the new handoff, then fail when handing the input on.
+  const fail = { flush: 3 }
   const host = await start({ fail, services })
   t.after(host.stop)
   host.agentOf('b').inbox.nextTurn.push(said('h1', 'waiting input', 'e-held'))
@@ -296,6 +546,25 @@ const BACKGROUND = {
   bots: { ...TEAM.bots, b: { ...TEAM.bots.b, openParts: [{ sessionId: 'bb', segments: [] }] } },
 }
 
+test('a team write failure restores the background thread and its pending card', async t => {
+  const host = await start({ services, state: BACKGROUND })
+  t.after(host.stop)
+  const bot = host.rt.botOf('b')
+  bot.workDir = host.project
+  const save = host.rt.save
+  host.rt.save = options => options?.required ? Promise.reject(new Error('team disk full')) : save(options)
+  const card = { callId: 'v1' }
+  host.rt.state.views.bb = card
+  assert.deepEqual(await host.preStep('bb', [said('m1', 'keep me', 'e1')], 2), { kind: 'reject' })
+  await until(() => host.archived.length && host.agentOf('bb').calls.length)
+  assert.equal(host.rt.chatOf('b'), 'b')
+  assert.deepEqual(bot.openParts, [{ sessionId: 'bb', segments: [] }])
+  assert.deepEqual(host.rt.state.views, { bb: card })
+  assert.deepEqual(host.agentOf('b').calls, [])
+  assert.deepEqual(host.agentOf('s1').calls, [])
+  assert.deepEqual(host.agentOf('bb').calls.map(([, message]) => text(message)), [PAUSE, 'keep me'])
+})
+
 test('a background part that cannot move on keeps its input in its own thread', async (t) => {
   const host = await start({ services, state: BACKGROUND, fail: { create: new Error('disk full') } })
   t.after(host.stop)
@@ -305,12 +574,14 @@ test('a background part that cannot move on keeps its input in its own thread', 
   await until(() => host.warnings.some(line => line.includes('did not move on to a fresh part')))
   await settle()
   // The stopped input is handed to that part, and the foreground chat sees none of it.
-  assert.deepEqual(host.agentOf('bb').calls.map(([kind, message]) => [kind, text(message)]), [['followup', PAUSE], ['followup', 'keep me']])
+  assert.deepEqual(host.agentOf('bb').calls.map(([kind, message, target, wakeup]) => [kind, text(message), target, wakeup]), [
+    ['send', PAUSE, 'next-turn', true], ['send', 'keep me', 'next-turn', false],
+  ])
   assert.deepEqual(host.agentOf('b').calls, [])
 })
 
 test('a marked earlier part hands its kept input on after a restart, once, and is archived', async (t) => {
-  const fail = { flush: 2 }
+  const fail = { flush: 3 }
   const host = await start({ fail, services })
   host.agentOf('b').inbox.nextTurn.push(said('h1', 'waiting input', 'e-held'))
   await moveWriter(host, [said('m1', 'Now build it', 'e-carry')])
@@ -418,9 +689,9 @@ test('a state write that fails as a switch ends is warned about, not left unhand
   t.after(host.stop)
   // The write that drops the switch's mark fails, as on a full disk.
   const save = host.rt.save
-  host.rt.save = () => (host.rt.state.bots.b.sessionId === 's1' && Object.keys(host.rt.state.switching).length === 0
+  host.rt.save = options => (host.rt.state.bots.b.sessionId === 's1' && Object.keys(host.rt.state.switching).length === 0
     ? Promise.reject(new Error('disk full'))
-    : save())
+    : save(options))
   await moveWriter(host, [])
   await until(() => host.warnings.some(line => line.includes('did not finish') && line.includes('disk full')))
   await settle()
@@ -442,6 +713,52 @@ const cutOff = (host, sessionId, turn) => {
 const finished = (host, sessionId, turn) => {
   host.emit(sessionId, 'turn/start', { turn })
   host.emit(sessionId, 'turn/end', { turn, reason: { kind: 'completed' } })
+}
+
+for (const change of ['tighten', 'remove group override', 'reject']) {
+  test(`a preset change during the handoff is effective before publication: ${change}`, async t => {
+    const group = change === 'remove group override'
+    const state = structuredClone(group ? GROUP_TEAM : TEAM)
+    if (group) state.rooms.r1.permission = 'workspace-write'
+    else state.bots.b.permission = 'workspace-write'
+    const modes = new Map()
+    const permissionPresets = {
+      catalog: () => ({ defaultPreset: 'read-only', options: [] }),
+      resolve: name => ({ value: name }),
+      set(session, name) {
+        if (change === 'reject' && session.id === 's1' && name === 'read-only') throw new Error('preset rejected')
+        modes.set(session.id, name)
+      },
+    }
+    const host = await start({ services: { ...cutOffServices, permissionPresets }, state })
+    t.after(host.stop)
+    const writes = []
+    let reply
+    host.ctx.sessions.flush = async session => {
+      if (session.id !== 's1') return
+      writes.push(modes.get(session.id))
+      if (writes.length === 1) reply = group
+        ? await host.call('update-room', { id: 'r1', permission: null })
+        : await host.call('update-bot', { id: 'b', permission: 'read-only' })
+    }
+    if (group) {
+      for (const turn of [1, 2]) {
+        cutOff(host, 'gb', turn)
+        host.ctx.emit('agent/status', { agent: host.agentOf('gb'), status: 'idle' })
+        await settle()
+      }
+    } else await moveWriter(host, [])
+    await until(() => host.archived.length > 0)
+    assert.equal(reply?.ok, true)
+    if (change === 'reject') {
+      assert.equal(host.rt.chatOf('b'), 'b')
+      assert.deepEqual(host.agentOf('s1').calls, [])
+    } else {
+      assert.equal(group ? host.state().rooms.r1.sessions.b : host.rt.chatOf('b'), 's1')
+      assert.equal(modes.get('s1'), 'read-only')
+      assert.deepEqual(writes, ['workspace-write', 'read-only'])
+    }
+  })
 }
 
 test('a Bot cut off at the output limit with nothing written moves on to a fresh part', async (t) => {
@@ -573,6 +890,25 @@ test('a group conversation cut off with nothing written moves on too', async (t)
   // The old part is archived just after the switch is saved.
   await until(() => host.archived.length > 0)
   assert.deepEqual(host.archived, [['gb', { stopActivity: true }]])
+})
+
+test('a group member keeps its original thread when the team cannot save the new part', async t => {
+  const host = await start({ services: cutOffServices, state: GROUP_TEAM })
+  t.after(host.stop)
+  const room = host.rt.roomOf('r1')
+  const save = host.rt.save
+  host.rt.save = options => options?.required ? Promise.reject(new Error('team disk full')) : save(options)
+  for (const turn of [1, 2]) {
+    cutOff(host, 'gb', turn)
+    host.ctx.emit('agent/status', { agent: host.agentOf('gb'), status: 'idle' })
+    await settle()
+  }
+  await until(() => host.archived.length > 0)
+  assert.equal(room.sessions.b, 'gb')
+  assert.equal(host.state().rooms.r1.sessions.b, 'gb')
+  assert.deepEqual(room.segments?.b ?? [], [])
+  assert.deepEqual(host.archived, [['s1', { stopActivity: true }]])
+  assert.deepEqual(host.agentOf('s1').calls, [])
 })
 
 test('stream-only usage on assistant/message also detects premature window cut-offs', async (t) => {

@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, tmpdir } from 'node:os'
@@ -9,7 +10,7 @@ import { createRuntime } from '../index.js'
 import { SOURCE_KIND } from '../src/host/constants.js'
 import { dshHomeOf } from '../src/host/folders.js'
 import { escapeRegExp } from '../src/host/text.js'
-import { fakeApproval, fakeContext } from './fake-ctx.js'
+import { fakeApproval, fakeContext, fakeInbox } from './fake-ctx.js'
 
 let rt
 
@@ -68,7 +69,7 @@ async function start({ services = {}, workspaces = [], llm, team: saved = TEAM, 
         cancel() {},
         async whenIdle() {},
         async runMaintenance(fn) { return fn(AbortSignal.timeout(60_000)) },
-        inbox: { nextStep: [], nextTurn: [], remove() {} },
+        inbox: fakeInbox(),
       })
     }
     return agents.get(sessionId)

@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,7 +12,7 @@ import { AcpEngine } from '../src/host/local-agents/acp.js'
 import { probeSignIn } from '../src/host/local-agents/discover.js'
 import { agentAvatar, badgeOf, isLocalRoute, modelsFor } from '../src/client/agent-routes.js'
 import { avatarAfter, createPayload, runModeNotes, startModel } from '../src/client/bot-draft.js'
-import { fakeContext } from './fake-ctx.js'
+import { fakeContext, fakeInbox } from './fake-ctx.js'
 
 const FIXTURE = name => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url))
 const settle = () => new Promise(resolve => setTimeout(resolve, 20))
@@ -122,17 +123,7 @@ async function start(t, { saved = team() } = {}) {
         send(message, target) { calls.push(['send', message, target]) },
         async whenIdle() {},
         async runMaintenance(fn) { return fn(AbortSignal.timeout(60_000)) },
-        inbox: {
-          nextStep: [],
-          nextTurn: [],
-          remove(id) {
-            for (const list of [this.nextStep, this.nextTurn]) {
-              const at = list.findIndex(queued => queued.id === id)
-              if (at !== -1) list.splice(at, 1)
-            }
-          },
-          prepend(target, queued) { (target === 'next-turn' ? this.nextTurn : this.nextStep).unshift(queued) },
-        },
+        inbox: fakeInbox(),
       })
     }
     return agents.get(sessionId)

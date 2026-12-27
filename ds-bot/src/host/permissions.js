@@ -1,9 +1,25 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // Permissions. A Bot's permission preset is its own: kept on the Bot and set on every
 // Session it speaks from, so a fresh part or a new group Session keeps it. A group may
 // set one preset for all its members there, in place of each member's own, as it may
 // set one working folder.
 // DSH offers Auto review for the current Session only, so neither a Bot nor a group keeps it.
 const SESSION_ONLY = 'auto'
+
+// A pending part is not in the team index yet. A user can tighten a preset or
+// remove the group's override while DSH is saving the handoff.
+export function partPermission(ctx, session, bot, room) {
+  let applied
+  return () => {
+    const wanted = bot === undefined ? undefined : room?.permission ?? bot.permission
+    if (wanted === applied) return false
+    const service = ctx.get?.('permissionPresets')
+    if (!service) throw new Error('Permissions are not available in this DeepSeek Harness')
+    service.set(session, wanted ?? service.catalog().defaultPreset)
+    applied = wanted
+    return true
+  }
+}
 
 export function install(rt) {
   const { ctx } = rt

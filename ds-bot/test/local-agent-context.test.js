@@ -1,3 +1,4 @@
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // A local agent Bot's context, the way every other Bot's is handled: DS Bot reads how
 // full the CLI session is from what the CLI reports, the steward decides past the
 // check line or after the CLI condensed on its own, the CLI condenses on request and
@@ -14,7 +15,7 @@ import { AcpEngine, modelsFromProbe, usageOf } from '../src/host/local-agents/ac
 import { ENGINES } from '../src/host/local-agents/engines.js'
 import { CodexEngine } from '../src/host/local-agents/codex.js'
 import { install as partsInstall } from '../src/host/parts.js'
-import { fakeContext } from './fake-ctx.js'
+import { fakeContext, fakeInbox } from './fake-ctx.js'
 
 const FIXTURE = name => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url))
 const recorded = name => JSON.parse(readFileSync(FIXTURE(`recorded/${name}`), 'utf8')).messages
@@ -431,14 +432,14 @@ function localPart({ context, team, decision = 'switch', note = goodNote('from-t
     held = true
     try { return await job(AbortSignal.timeout(10_000)) } finally { held = false }
   }
-  const agent = { id: 's1', session, status: 'idle', whenIdle: async () => {}, runMaintenance: maintain, inbox: { nextStep: [], nextTurn: [] }, followup: message => followed.push(message), send: async () => {} }
-  const fresh = { id: 's2', session: { id: 's2', header: { cwd: '/tmp/team' }, requestHeader: () => ({ config: {} }), deriveMessages: () => [], toolHistory: () => [] }, status: 'idle', whenIdle: async () => {}, runMaintenance: async job => job(AbortSignal.timeout(10_000)), inbox: { nextStep: [], nextTurn: [] }, followup: message => followed.push(message), send: async () => {} }
+  const agent = { id: 's1', session, status: 'idle', whenIdle: async () => {}, runMaintenance: maintain, inbox: fakeInbox(), followup: message => followed.push(message), send: async () => {} }
+  const fresh = { id: 's2', session: { id: 's2', header: { cwd: '/tmp/team' }, requestHeader: () => ({ config: {} }), deriveMessages: () => [], toolHistory: () => [] }, status: 'idle', whenIdle: async () => {}, runMaintenance: async job => job(AbortSignal.timeout(10_000)), inbox: fakeInbox(), followup: message => followed.push(message), send: async () => {} }
   const rt = {
     ctx,
     config: {},
     state: { bots: { b1: bot }, rooms: {}, prefs: team === undefined ? {} : { defaultBotModel: team }, exchanges: [], capabilities: { items: {} }, switching: {}, questions: {}, views: {} },
     warn: (...args) => warnings.push(format(...args)),
-    async save() {},
+    async save({ handoff } = {}) { handoff?.check(); handoff?.apply(rt.state) },
     async load() {},
     readOnly: () => undefined,
     botOf: id => rt.state.bots[id],
