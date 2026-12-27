@@ -252,6 +252,18 @@ test('user attributes cannot activate a filter command or expand identifiers alo
   assert.equal(await readFile(join(base.repo, 'note.txt'), 'utf8'), '$Id$\n')
 })
 
+test('a user attribute leaves project identifier expansion active on other paths', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { path: 'settings/git/attributes', content: '*.txt -text ident\n' },
+    files: { '.gitattributes': '*.md ident\n', 'raw.txt': '$Id$\n', 'doc.md': '$Id$\n' },
+  })
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'project-ident')
+  assert.equal(await checkout.read('raw.txt'), '$Id$\n')
+  assert.equal(await checkout.read('doc.md'), await readFile(join(base.repo, 'doc.md'), 'utf8'))
+  assert.match(await checkout.read('doc.md'), /^\$Id: [a-f0-9]+ \$/m)
+})
+
 test('user attribute macros preserve raw bytes without activating other attributes', async t => {
   const config = await lineEndingClone(t, {
     attributes: { path: 'settings/git/attributes', content: '[attr]exact -text ident\n*.dat exact\n*.bin binary\n' },
@@ -344,6 +356,12 @@ for (const [name, rules, projectRules, eol] of [
     '*.txt outer\n*.txt !inner\n', '\r\n'],
   ['nested project macro unset by the project', '[attr]outer inner\n',
     '[attr]inner -text\n*.txt outer\n*.txt !inner\n', '\r\n'],
+  ['quoted user definition', '"[attr]exact" -text\n*.txt exact\n', '', '\n'],
+  ['escaped user definition', '"\\133attr\\135exact" -text\n*.txt exact\n', '', '\n'],
+  ['cancelled nested ident', '[attr]ident -text\n[attr]outer ident\n', '*.txt outer\n*.txt !ident\n', '\r\n'],
+  ['active nested ident', '[attr]ident -text\n[attr]outer ident\n', '*.txt outer\n', '\n'],
+  ['active ident above text default', '[attr]ident -text\n[attr]outer ident\n', '* text=auto\n*.txt outer\n', '\n'],
+  ['cancelled ident above text default', '[attr]ident -text\n[attr]outer ident\n', '* text=auto\n*.txt outer\n*.txt !ident\n', '\r\n'],
   ['project override of a text default', '[attr]raw -text\n', '* text=auto\n*.txt raw\n', '\n'],
   ['user definition of binary', '[attr]binary text eol=crlf\n', '*.txt binary\n', '\r\n'],
   ['nested project ident macro', '*.txt exact\n', '[attr]ident -text\n[attr]exact ident\n', '\n'],
@@ -484,6 +502,20 @@ for (const [side, initial, updated, expected] of [
     await ageFile(join(base.repo, 'raw.txt'))
     assert.equal(await readFile(join(base.repo, 'raw.txt'), 'utf8'), 'edited' + expected)
     assert.equal(git(base.repo, 'status', '--porcelain'), '')
+  })
+}
+
+for (const pattern of ['"[attr]text"', '"\\133attr\\135text"']) {
+  test('a quoted user attribute reference cannot start a project filter through ' + pattern, async t => {
+    const config = await lineEndingClone(t, {
+      attributes: { path: 'settings/git/attributes', content: '*.txt text\n' },
+      files: { '.gitattributes': pattern + ' filter=external\n', 'raw.txt': 'original\n' },
+    })
+    const base = await projectBase(config)
+    requireExternalFilter(base.repo)
+    const checkout = await openCheckout(config, base, 'quote')
+    assert.equal(await checkout.read('raw.txt'), 'original\r\n')
+    await mergeRawText(base, checkout, '\r\n')
   })
 }
 
