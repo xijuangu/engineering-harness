@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { access, mkdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
@@ -31,6 +31,23 @@ function candidateMessage(id, text, redact) {
     if (looksSecret(line) || (redact && redact(line) !== line)) return fallback
   }
   return `${subject.trim()}\n\n${reason.trim()}\n\nTicket: ${id}`
+}
+
+// New receipts can change priority while Chief reads the next page. Progress
+// text may change freely, but advancing through a different order skips work.
+function ticketPage(owner, repo, tickets, cursor) {
+  const pageSize = 24
+  if (cursor === undefined && tickets.length <= pageSize) return { tickets }
+  const order = JSON.stringify([owner, repo, tickets.map(ticket => ticket.id)])
+  const version = createHash('sha256').update(order).digest('hex').slice(0, 24)
+  const offset = cursor === undefined ? 0 : Number(cursor.split('.')[0])
+  if (cursor !== undefined && (!Number.isSafeInteger(offset) || offset <= 0 || offset % pageSize !== 0 || offset >= tickets.length
+    || cursor !== `${offset}.${version}`)) {
+    throw new Error('The Ticket list changed or the cursor is invalid. Read the first page again without a cursor.')
+  }
+  const end = offset + pageSize
+  return { tickets: tickets.slice(offset, end),
+    ...(tickets.length > end ? { remaining: tickets.length - end, nextCursor: `${end}.${version}` } : {}) }
 }
 
 function commandChecks(commands) {
@@ -217,7 +234,7 @@ export function install(rt) {
     }
   }
 
-  async function overview(owner, signal, { panel = false, offset = 0 } = {}) {
+  async function overview(owner, signal, { panel = false, cursor } = {}) {
     const projectState = await projects.listState(owner, signal)
     const activeProject = projectState.active
     if (!activeProject) {
@@ -269,10 +286,7 @@ export function install(rt) {
     if (panel) {
       return { ...projectState, ...summary, tickets, batches, roles: rolesFor(owner, activeProject, roster, roleTickets, batches) }
     }
-    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Use a non-negative Ticket offset.')
-    const end = offset + 24
-    return { ...summary, tickets: tickets.slice(offset, end), ...(batches.length ? { batches } : {}),
-      ...(tickets.length > end ? { remaining: tickets.length - end, nextOffset: end } : {}) }
+    return { ...summary, ...ticketPage(owner, repo, tickets, cursor), ...(batches.length ? { batches } : {}) }
   }
 
   async function diff({ owner, kind, id, repo }, signal) {
@@ -1274,7 +1288,7 @@ export function install(rt) {
     name: 'engineering_ticket', description: 'Read the active project overview, start an approved Ticket, check one Ticket, resume the same Bot conversation in its retained worktree or rerun incomplete checks on an adopted SHA, adopt a manually finished local commit, rework a specific attempt, merge a delivered Ticket, or save a delivery retrospective.',
     parameters: {
       action: { type: 'string', enum: ['overview', 'start', 'status', 'resume', 'adopt', 'rework', 'retro', 'merge'], required: true },
-      offset: { type: 'integer', description: 'Pass nextOffset to overview for the next page of Ticket history' },
+      cursor: textParam('Pass nextCursor from the previous overview to read more Tickets in the same project.'),
       id: { type: 'string', description: 'Stable lowercase Ticket slug, required for actions other than overview' },
       spec: textParam('Approved Spec Markdown for start'), ticket: textParam('Approved Ticket Markdown for start'),
       review: { type: 'boolean', description: 'Run independent Standards and Spec review for this Ticket (default true for start)' },
@@ -1293,7 +1307,7 @@ export function install(rt) {
       await rt.refresh()
       const owner = ownerOf(exec.agent)
       if (owner === undefined) throw new Error('Only a Main Bot can manage engineering Tickets in its own chat.')
-      if (args.action === 'overview') return JSON.stringify(await overview(owner, exec.signal, { offset: args.offset }))
+      if (args.action === 'overview') return JSON.stringify(await overview(owner, exec.signal, { cursor: args.cursor }))
       if (typeof args.id !== 'string' || !ticketId.test(args.id)) throw new Error('Use a lowercase Ticket slug of at most 40 characters.')
       const request = () => inOrder(commands, args.id, () => handle(args, exec, owner))
       return args.action === 'start' ? admit(request) : request()
