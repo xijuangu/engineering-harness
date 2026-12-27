@@ -13,10 +13,10 @@ export function publicLine(line, max, redact) {
   // Require a real path component before a separator. Otherwise an escaped
   // log prefix such as \[stderr] would look like a Windows path. A bare
   // [status] can also start a page filename. A later separator disqualifies
-  // a dotted directory from being mistaken for that final filename.
+  // a dotted directory unless a closing quote or punctuation starts a new phrase.
   const prose = plain
     .replace(/(?<=[\p{L}\p{M}\p{N}\p{Pe}_.-][\\/])\[\w+\]/gu, 'segment')
-    .replace(/(?<![\\/])\[status\](?=(?:[\\/][\p{L}\p{N}._-]+)?\.\w+\b(?!\S*[\\/]))/giu, 'segment')
+    .replace(/(?<![\\/])\[status\](?=(?:[\\/][\p{L}\p{N}._-]+)?\.\w+\b(?![^\s\p{Pe}\p{Pf},"'。、;]*[\\/]))/giu, 'segment')
   if (/[\p{Cc}\p{Zl}\p{Zp}]|\[(?:stdout|stderr|exit code|status)\b/iu.test(prose)) return false
   if (/(?:^|[^\p{L}\p{M}\p{N}\p{Pe}_.-])(?:~?\/|[a-z]:[\\/]|\\\\)/iu.test(plain)) return false
   return safeText(line, redact, plain)

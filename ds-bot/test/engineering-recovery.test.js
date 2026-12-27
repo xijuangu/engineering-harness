@@ -1048,6 +1048,7 @@ for (const allowed of [true, false]) {
       const subject = 'Update shared navigation'
       const lines = allowed
         ? ['Fix src/app/[status]/page.tsx rendering', 'Fix src/pages/[status].tsx', 'Update src/app/[status]',
+          '修复「[status]/page.tsx」，同步「src/app/page.tsx」', '修复 [status].tsx，同步 src/app/page.tsx',
           'Fix [status]/page.tsx rendering', 'Fix [status].tsx rendering', 'Fix ./[status]/settings/page.tsx', 'Fix src\\pages\\[status].tsx',
           'Fix src/app/[id]/page.tsx rendering', 'Support src/app/(admin)/page.tsx navigation']
         : ['Authorization: Bearer SYNTHETIC_EXAMPLE', 'API_KEY=SYNTHETIC_EXAMPLE', '[status: ok] SYNTHETIC_TRACE', '[status]/fixture.log/private/trace.txt', '[stderr] SYNTHETIC_TRACE',
