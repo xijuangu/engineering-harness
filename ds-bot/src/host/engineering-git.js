@@ -59,6 +59,8 @@ async function checkoutRules(cwd, signal) {
 }
 
 const TEXT_FIELDS = ['text', 'crlf', 'eol']
+// Git consults the legacy crlf attribute only when text is unspecified.
+const textValue = attrs => attrs?.get('text') ?? attrs?.get('crlf')
 const activatesMacro = fields => fields.some(field => /^[a-z0-9_.][a-z0-9_.-]*$/i.test(field))
 const RESET_CONVERSIONS = ['!diff', '!merge', '!conflict-marker-size', '!whitespace', '!working-tree-encoding', '!ident', '!filter']
 const ATTRIBUTE_BUFFER = 64 * 1024 * 1024
@@ -156,8 +158,7 @@ async function macroRules(cwd, file, empty, names, signal, rules) {
         // this per-file slot so !ident can cancel the inner rule without
         // enabling identifier expansion in any file.
         for (const [path, attrs] of names.get(name)) {
-          const value = attrs?.get('text') ?? attrs?.get('crlf')
-          rules.push(textRule(pathPattern(path), [attributeField('crlf', value)]))
+          rules.push(textRule(pathPattern(path), [attributeField('crlf', textValue(attrs))]))
         }
         return nested.map(field => /^[-!]?text(?:=|$)/.test(field) ? '!text' : field)
       }
@@ -240,15 +241,15 @@ function collectAttributeRules(state, path, resolved, local, fallback) {
     // A cancelled macro can leave the target on autocrlf while the incoming
     // file becomes raw. Git may re-read the CRLF checkout during merge.
     // Auto with LF output accepts that input and writes the new blob as-is.
-    if (incoming[0] === '-text' && !TEXT_FIELDS.some(key => resolved?.has(key))) {
-      rules.set(path, ['text=auto', '!crlf', 'eol=lf'])
-    }
+    if (incoming.raw && textValue(resolved) !== 'unset') incoming.fields = ['text=auto', '!crlf', 'eol=lf']
     return
   }
   if (!fallback && !TEXT_FIELDS.some(fromUser)) return
+  // A raw user default can be overridden by a project text rule.
+  const raw = textValue(resolved) === 'unset' && fromUser(resolved.has('text') ? 'text' : 'crlf')
   const fields = TEXT_FIELDS.map(key => attributeField(key, fromUser(key) ? resolved?.get(key) :
     (rollback || specified(key)) ? fallback?.get(key) : undefined))
-  rules.set(path, fields)
+  rules.set(path, { raw, fields })
 }
 
 async function checkoutAttributes(cwd, file, context, signal, marker, baseline) {
@@ -273,7 +274,7 @@ async function checkoutAttributes(cwd, file, context, signal, marker, baseline) 
   }
   if (!rules.size) return
   for (const key of names.keys()) if (!state.overrides.has(key)) names.delete(key)
-  const attributes = [...rules].map(([path, fields]) => textRule(pathPattern(path), fields))
+  const attributes = [...rules].map(([path, { fields }]) => textRule(pathPattern(path), fields))
   const macros = await macroRules(cwd, file, empty, names, signal, attributes)
   const definitions = await protectMacros(cwd, sources, macros, attributes, signal)
   return [...definitions, ...attributes].join('\n') + '\n'

@@ -611,23 +611,45 @@ for (const [macro, initial, user] of [
   })
 }
 
-for (const [side, initial, updated, expected] of [
-  ['candidate', '*.txt !ident\n', 'mixed.txt whitespace=cr-at-eol\n', '\n'],
-  ['target', '# use default\n', '*.txt !ident\n', '\r\n'],
+test('an unrelated attribute change keeps the project text override over a raw user default', async t => {
+  const rules = '*.txt text=auto\n'
+  const config = await lineEndingClone(t, {
+    attributes: { content: '*.txt -text\n' },
+    files: { '.gitattributes': rules, 'file.txt': 'old\n' },
+  })
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'keep-override')
+  await checkout.write('.gitattributes', rules + '*.md text eol=lf\n')
+  await checkout.write('file.txt', 'new\n')
+  const { commit } = await checkout.commit()
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal(await readFile(join(base.repo, 'file.txt'), 'utf8'), 'new\r\n')
+})
+
+for (const [side, rule, explicitEol] of [
+  ['candidate', '-text'],
+  ['candidate', '-crlf'],
+  ['candidate', '-text', 'project'],
+  ['candidate', '-text', 'user'],
+  ['target', '-text'],
 ]) {
-  test('a user attribute collision follows a changed ' + side + ' rule in a divergent merge', async t => {
+  const label = rule + (explicitEol ? ' and ' + explicitEol + ' eol' : '')
+  test('a user attribute collision follows a changed ' + side + ' rule in a divergent merge with ' + label, async t => {
+    const cancelled = '*.txt !ident' + (explicitEol === 'project' ? ' eol=crlf' : '') + '\n'
+    const initial = side === 'candidate' ? cancelled : '# use default\n'
+    const expected = side === 'candidate' ? '\n' : '\r\n'
     const config = await lineEndingClone(t, {
-      attributes: { content: '[attr]ident -text\n*.txt ident\n' },
+      attributes: { content: '[attr]ident ' + rule + '\n*.txt ident' + (explicitEol === 'user' ? ' eol=crlf' : '') + '\n' },
       files: { '.gitattributes': initial, 'seed.md': 'base\n', 'raw.txt': 'old\n' },
     })
     const base = await projectBase(config)
     const checkout = await openCheckout(config, base, 'change-macro')
-    if (side === 'candidate') await checkout.write('.gitattributes', updated)
+    if (side === 'candidate') await checkout.write('.gitattributes', 'mixed.txt whitespace=cr-at-eol\n')
     await checkout.write('raw.txt', 'edited\n')
     await checkout.write('new.txt', 'new\n')
     if (side === 'candidate') await checkout.write('mixed.txt', 'one\r\ntwo\n')
     const { commit } = await checkout.commit()
-    if (side === 'target') await writeFile(join(base.repo, '.gitattributes'), updated)
+    if (side === 'target') await writeFile(join(base.repo, '.gitattributes'), cancelled)
     await writeFile(join(base.repo, 'seed.md'), 'parallel\n')
     commitTracked(base.repo, 'Parallel change')
     // Force Git to recheck the bytes even on filesystems with sub-second mtimes.
