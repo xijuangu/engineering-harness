@@ -10,6 +10,7 @@ import { ensureRoster, ROSTER_ROLES, rosterBot, rosterView } from './engineering
 import { installSpec } from './engineering-spec.js'
 import { atomicWrite, checkMergeApproval, checkSelectedProject, inOrder, isRecordKey, projectRecords, promptEvidence, recordedDiff, recordId, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
 import { output } from './tools.js'
+import { cleanText } from './diagnostics.js'
 import { looksSecret } from './memory-entries.js'
 import { CHECK_GUIDANCE, MAIN_GUIDANCE } from './engineering-guidance.js'
 
@@ -31,8 +32,8 @@ function commitNote(id, redact) {
     // rewriting an accepted public message in the project's Git history.
     const plain = line.normalize('NFKC')
     if (/[\p{Cc}\p{Zl}\p{Zp}]|\[(?:stdout|stderr|exit code|status)\b/iu.test(plain)) return false
-    if (/(?:^|[^\p{L}\p{M}\p{N}_.-])(?:~?\/|[a-z]:[\\/]|\\\\)/iu.test(plain)) return false
-    const safe = text => !looksSecret(text) && (!redact || redact(text) === text)
+    if (/(?:^|[^\p{L}\p{M}\p{N}\p{Pe}_.-])(?:~?\/|[a-z]:[\\/]|\\\\)/iu.test(plain)) return false
+    const safe = text => !looksSecret(text) && cleanText(text, { redact }) === text
     return safe(line) && (plain === line || safe(plain))
   }
   const tool = defineTool({

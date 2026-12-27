@@ -938,6 +938,30 @@ test('Git history excludes quoted, ambiguous and sensitive text from private Imp
   }
 })
 
+for (const allowed of [true, false]) {
+  test('public messages ' + (allowed ? 'preserve route paths' : 'exclude credential formats known to diagnostics'), async t => {
+    const f = await harness(t, async ({ cwd, tools }) => {
+      const note = tools.get('engineering_commit_message')
+      const subject = 'Update shared navigation'
+      const lines = allowed
+        ? ['Fix src/app/[id]/page.tsx rendering', 'Support src/app/(admin)/page.tsx navigation']
+        : ['Authorization: Bearer SYNTHETIC_EXAMPLE', 'API_KEY=SYNTHETIC_EXAMPLE']
+      for (const reason of lines) {
+        assert.match(await note.execute({ subject, reason }), allowed ? /^Saved/i : /^Not saved/i)
+      }
+      await writeFile(join(cwd, 'page.mjs'), 'export const title = "Page"\n')
+      return { text: 'OK', commandResults: [{ command: 'node --test', output: 'ok' }] }
+    })
+    await f.call({ action: 'start', id: 'routes', spec: 'Pages', ticket: 'Fix', review: false })
+    const done = await f.settle('routes', 1)
+    assert.equal(done.status, 'delivered', done.error)
+    const message = git(f.repo, 'show', '-s', '--format=%B', done.candidate)
+    assert.equal(message, allowed
+      ? 'Update shared navigation\n\nSupport src/app/(admin)/page.tsx navigation\n\nTicket: routes'
+      : 'Implement routes\n\nTicket: routes')
+  })
+}
+
 test('public commit notes stay local to the Implementer and reject unsafe values', async t => {
   const f = await harness(t, async ({ title, cwd, tools }) => {
     const note = tools.get('engineering_commit_message')
