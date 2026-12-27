@@ -62,8 +62,26 @@ test('project overview reads fresh Ticket summaries for this Main and configured
   assert.deepEqual(archived, [])
   assert.equal((await read()).attempts[0].status, 'running')
   await put({ id: 'case', attempts: [{ number: 1, status: 'rework', stage: 'review', candidate: 'candidate' }] })
-  assert.deepEqual(JSON.parse(await call('overview')).tickets,
-    [{ id: 'case', attempt: 1, status: 'rework', stage: 'review', candidate: 'candidate' }])
+  const [updated] = JSON.parse(await call('overview')).tickets
+  assert.equal(updated.delivery.state, 'blocked')
+  const { delivery, ...summary } = updated
+  assert.deepEqual(summary, { id: 'case', attempt: 1, status: 'rework', stage: 'review', candidate: 'candidate' })
+})
+
+test('overview keeps work ahead of merged history and can reach every Ticket', async t => {
+  const { open, put } = await storedTicket(t, 'delivered')
+  const { call } = open({ readOnly: true })
+  for (let i = 0; i < 30; i++) {
+    await put({ id: 'archive-' + i, merge: { mergeCommit: 'a'.repeat(40) } })
+  }
+  const first = JSON.parse(await call('overview'))
+  assert.equal(first.tickets[0].id, 'case', 'unmerged work comes first')
+  assert.equal(first.remaining, 7)
+  assert.equal(first.nextOffset, 24)
+  const last = JSON.parse(await call('overview', { offset: first.nextOffset }))
+  assert.equal(last.tickets.length, 7)
+  assert.equal(last.nextOffset, undefined)
+  assert.equal(new Set([...first.tickets, ...last.tickets].map(t => t.id)).size, 31)
 })
 
 test('a settled Ticket keeps its reply pending until Chief can receive it after a restart', async t => {
@@ -812,6 +830,8 @@ test('delivery waits for the final SHA to match the reviewed candidate, then mer
   assert.equal(blocked.delivery.final, moved)
   assert.equal(blocked.delivery.reviewed, reviewed)
   assert.deepEqual(blocked.delivery.missing, ['verification', 'standards', 'spec'])
+  const overview = JSON.parse(await call('engineering_ticket', { action: 'overview' }))
+  assert.deepEqual(overview.tickets[0].delivery, blocked.delivery, 'Chief sees the same drift as the status report')
   assert.match(blocked.delivery.reason, new RegExp(`final SHA ${moved}`))
   assert.match(blocked.delivery.reason, new RegExp(`reviewed candidate ${reviewed}`))
 

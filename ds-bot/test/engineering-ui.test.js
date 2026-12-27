@@ -552,6 +552,23 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   assert.equal(button('Confirm merge', batchView()), undefined)
   assert.ok(button('Merge…', batchView()))
 
+  currentState = {
+    ...currentState,
+    batches: [{ ...currentState.batches[0], delivery: { state: 'blocked', moved: true, final: 'e'.repeat(40) } }],
+    tickets: [
+      { id: 'member', batch: 'spec-batch', status: 'delivered', candidate: ticketSha },
+      ...Array.from({ length: 30 }, (_, i) => ({ id: 'archived-' + i, status: 'delivered', merged: true, candidate: ticketSha })),
+    ],
+  }
+  await button('Refresh').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(flatten(batchView()).join('').includes('eeeeeee'))
+  assert.equal(button('Merge…', batchView()), undefined)
+  assert.equal(button('Merge…', collect(n => n.props?.['data-key'] === 'ticket:member')[0]), undefined)
+  assert.ok(!flatten(concrete).includes('archived-29'))
+  button('Load more').props.onClick()
+  assert.ok(flatten(concrete).includes('archived-29'))
+
   // Chinese panel: role names and the Ticket/Batch labels in a work title come through
   // the locale instead of the raw role or work ids.
   currentState = {

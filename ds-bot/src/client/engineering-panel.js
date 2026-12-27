@@ -15,7 +15,8 @@ function DeliveryRow({ kind, item, repo, owner, actions, run, onReload, readOnly
   const confirming = Boolean(sha) && approved === sha
   const diffOpen = Boolean(sha) && viewing === sha
   const diff = record?.sha === sha ? record : null
-  const isDelivered = !readOnly && Boolean(sha) && item.status === 'delivered' && !item.merged && !item.batch
+  const blocked = item.delivery?.state === 'blocked'
+  const isDelivered = !readOnly && Boolean(sha) && item.status === 'delivered' && !item.merged && !item.batch && !blocked
   const canDiff = Boolean(sha) && Boolean(actions?.engineeringDiff)
     && (item.status === 'delivered' || item.merged === true) && (kind === 'batch' || !item.batch)
   const toggleDiff = async () => {
@@ -49,7 +50,13 @@ function DeliveryRow({ kind, item, repo, owner, actions, run, onReload, readOnly
     h('div', { className: 'bt-eng-item-head' },
       h('span', { className: 'bt-eng-item-id' }, item.id),
       h('span', { className: 'bt-tag' }, kind === 'batch' ? t('Batch') : t('Ticket')),
-      h('span', { className: `bt-tag ${item.merged ? 'bt-eng-merged' : ''}`.trim() }, item.merged ? t('Merged') : item.status)),
+      h('span', { className: `bt-tag ${item.merged ? 'bt-eng-merged' : ''}`.trim() }, item.merged ? t('Merged') : blocked ? t('Needs attention') : item.status)),
+    item.delivery?.moved
+      ? h('div', { className: 'bt-eng-err' }, t('Branch changed. Check the new commit before merging.'), ' ',
+          h('span', { className: 'bt-eng-mono', title: item.delivery.final }, shortSha(item.delivery.final)))
+      : blocked
+        ? h('div', { className: 'bt-note' }, t('Ask Chief about the missing checks or review findings.'))
+        : null,
     item.branch || sha || item.merge?.mergeCommit
       ? h('div', { className: 'bt-eng-meta' },
           item.branch ? h('span', { className: 'bt-eng-mono' }, item.branch) : null,
@@ -161,6 +168,7 @@ function RoleRow({ item, owner, actions }) {
 export function EngineeringSection({ owner, roster, actions, run }) {
   const [data, setData] = useState(null)
   const [draft, setDraft] = useState('')
+  const [page, setPage] = useState(null)
   const readOnly = roster?.readOnly === true
   const load = () => Promise.resolve(actions?.engineeringState?.(owner)).then(next => {
     if (next) setData(next)
@@ -176,6 +184,12 @@ export function EngineeringSection({ owner, roster, actions, run }) {
   const roles = data?.roles ?? null
   const tickets = data?.tickets ?? []
   const batches = data?.batches ?? []
+  const limit = page?.repo === activeRepo ? page.limit : 24
+  const rows = [...batches.map(item => ({ item, kind: 'batch' })), ...tickets.map(item => ({ item, kind: 'ticket' }))]
+  const historical = ({ item }) => item.merged || (item.batch && item.status === 'delivered')
+  const current = rows.filter(row => !historical(row))
+  const history = rows.filter(historical)
+  const visible = [...current, ...history.slice(0, limit)]
 
   const selectProject = (repo) => {
     if (!repo || repo === activeRepo) return
@@ -228,8 +242,14 @@ export function EngineeringSection({ owner, roster, actions, run }) {
     tickets.length === 0 && batches.length === 0
       ? h('div', { className: 'bt-note' }, t('No tickets or batches yet.'))
       : h('div', { className: 'bt-eng-list' },
-          batches.map(item => h(DeliveryRow, { key: JSON.stringify([owner, activeRepo, 'batch', item.id, item.attempt, item.commit]), readOnly, kind: 'batch', item, repo: activeRepo, owner, actions, run, onReload: load })),
-          tickets.map(item => h(DeliveryRow, { key: JSON.stringify([owner, activeRepo, 'ticket', item.id, item.attempt, item.candidate]), readOnly, kind: 'ticket', item, repo: activeRepo, owner, actions, run, onReload: load }))))
+          visible.map(({ item, kind }) => h(DeliveryRow, {
+            key: JSON.stringify([owner, activeRepo, kind, item.id, item.attempt, item.candidate ?? item.commit, item.delivery?.final]),
+            readOnly, kind, item, repo: activeRepo, owner, actions, run, onReload: load,
+          })),
+          history.length > limit
+            ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setPage({ repo: activeRepo, limit: limit + 24 }) }, t('Load more'))
+            : null))
+
 }
 
 export function EngineeringPage({ roster, actions, run, Section }) {

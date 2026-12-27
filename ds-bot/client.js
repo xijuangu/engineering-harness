@@ -1865,6 +1865,9 @@ var JA = {
   "View diff": "Diff を表示",
   "Hide diff": "Diff を閉じる",
   "Commit": "コミット",
+  "Needs attention": "要確認",
+  "Branch changed. Check the new commit before merging.": "ブランチが更新されました。マージ前に新しいコミットを確認してください。",
+  "Ask Chief about the missing checks or review findings.": "不足しているチェックやレビュー結果を Chief に確認してください。",
   "No recorded diff for this delivery.": "この納品には Diff が記録されていません。",
   "Leads this project in this chat.": "このチャットでこのプロジェクトを率います。",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "これらはサイドバーにいる実際の Bot です。Bot を開いてモデル・役割の説明・履歴を設定できます。各チケットはその Bot 自身のタスクセッションで実行されます。",
@@ -4376,6 +4379,9 @@ var KO = {
   "View diff": "Diff 보기",
   "Hide diff": "Diff 숨기기",
   "Commit": "커밋",
+  "Needs attention": "확인 필요",
+  "Branch changed. Check the new commit before merging.": "브랜치가 변경되었습니다. 병합 전에 새 커밋을 확인하세요.",
+  "Ask Chief about the missing checks or review findings.": "누락된 검사나 검토 결과를 Chief에게 문의하세요.",
   "No recorded diff for this delivery.": "이 배포에는 기록된 Diff가 없습니다.",
   "Leads this project in this chat.": "이 채팅에서 이 프로젝트를 이끕니다.",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "사이드바에 있는 실제 Bot입니다. Bot을 열어 모델, 역할 설명, 기록을 설정하세요. 각 티켓은 해당 Bot 자신의 작업 세션에서 실행됩니다.",
@@ -6888,6 +6894,9 @@ var ES = {
   "View diff": "Ver diff",
   "Hide diff": "Ocultar diff",
   "Commit": "Commit",
+  "Needs attention": "Requiere atención",
+  "Branch changed. Check the new commit before merging.": "La rama cambió. Revisa el nuevo commit antes de fusionar.",
+  "Ask Chief about the missing checks or review findings.": "Pregunta a Chief por las verificaciones pendientes o los resultados de la revisión.",
   "No recorded diff for this delivery.": "Esta entrega no tiene un diff registrado.",
   "Leads this project in this chat.": "Dirige este proyecto en este chat.",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "Son Bots reales de la barra lateral. Abre un Bot para definir su modelo, instrucciones e historial; cada Ticket se ejecuta en su propia sesión de tarea.",
@@ -9356,6 +9365,9 @@ var FR = {
   "View diff": "Voir le diff",
   "Hide diff": "Masquer le diff",
   "Commit": "Commit",
+  "Needs attention": "À vérifier",
+  "Branch changed. Check the new commit before merging.": "La branche a changé. Vérifiez le nouveau commit avant de fusionner.",
+  "Ask Chief about the missing checks or review findings.": "Demandez à Chief les vérifications manquantes ou les résultats de la revue.",
   "No recorded diff for this delivery.": "Cette livraison n’a pas de diff enregistré.",
   "Leads this project in this chat.": "Pilote ce projet dans cette conversation.",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "Ce sont de vrais Bots dans la barre latérale. Ouvrez un Bot pour définir son modèle, ses instructions et son historique ; chaque Ticket s’exécute dans sa propre session de tâche.",
@@ -11867,6 +11879,9 @@ var DE = {
   "View diff": "Diff anzeigen",
   "Hide diff": "Diff ausblenden",
   "Commit": "Commit",
+  "Needs attention": "Prüfung nötig",
+  "Branch changed. Check the new commit before merging.": "Branch geändert. Vor dem Zusammenführen neuen Commit prüfen.",
+  "Ask Chief about the missing checks or review findings.": "Frag Chief nach fehlenden Prüfungen oder Review-Ergebnissen.",
   "No recorded diff for this delivery.": "Für diese Lieferung ist kein Diff gespeichert.",
   "Leads this project in this chat.": "Führt dieses Projekt in diesem Chat.",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "Das sind echte Bots in der Seitenleiste. Öffne einen Bot, um Modell, Rollenbeschreibung und Verlauf festzulegen; jedes Ticket läuft in seiner eigenen Aufgabensitzung.",
@@ -14282,6 +14297,9 @@ var ZH = {
   "View diff": "查看 Diff",
   "Hide diff": "收起 Diff",
   "Commit": "提交",
+  "Needs attention": "需要处理",
+  "Branch changed. Check the new commit before merging.": "分支已更新，合入前请核对新提交。",
+  "Ask Chief about the missing checks or review findings.": "可询问 Chief 还缺哪些检查、评审发现了什么。",
   "No recorded diff for this delivery.": "这次交付没有记录 Diff。",
   "Leads this project in this chat.": "在本聊天里带领这个项目。",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "这些是侧边栏里的真实 Bot。打开任一 Bot 可设置它的模型和角色说明并查看历史；每张工单都在该 Bot 自己的任务会话里运行。",
@@ -37015,7 +37033,8 @@ function DeliveryRow({ kind, item, repo, owner, actions, run: run2, onReload, re
   const confirming = Boolean(sha) && approved === sha;
   const diffOpen = Boolean(sha) && viewing === sha;
   const diff = record?.sha === sha ? record : null;
-  const isDelivered = !readOnly && Boolean(sha) && item.status === "delivered" && !item.merged && !item.batch;
+  const blocked = item.delivery?.state === "blocked";
+  const isDelivered = !readOnly && Boolean(sha) && item.status === "delivered" && !item.merged && !item.batch && !blocked;
   const canDiff = Boolean(sha) && Boolean(actions?.engineeringDiff) && (item.status === "delivered" || item.merged === true) && (kind === "batch" || !item.batch);
   const toggleDiff = async () => {
     if (diffOpen) {
@@ -37052,8 +37071,15 @@ function DeliveryRow({ kind, item, repo, owner, actions, run: run2, onReload, re
       { className: "bt-eng-item-head" },
       (0, import_react52.createElement)("span", { className: "bt-eng-item-id" }, item.id),
       (0, import_react52.createElement)("span", { className: "bt-tag" }, kind === "batch" ? t("Batch") : t("Ticket")),
-      (0, import_react52.createElement)("span", { className: `bt-tag ${item.merged ? "bt-eng-merged" : ""}`.trim() }, item.merged ? t("Merged") : item.status)
+      (0, import_react52.createElement)("span", { className: `bt-tag ${item.merged ? "bt-eng-merged" : ""}`.trim() }, item.merged ? t("Merged") : blocked ? t("Needs attention") : item.status)
     ),
+    item.delivery?.moved ? (0, import_react52.createElement)(
+      "div",
+      { className: "bt-eng-err" },
+      t("Branch changed. Check the new commit before merging."),
+      " ",
+      (0, import_react52.createElement)("span", { className: "bt-eng-mono", title: item.delivery.final }, shortSha(item.delivery.final))
+    ) : blocked ? (0, import_react52.createElement)("div", { className: "bt-note" }, t("Ask Chief about the missing checks or review findings.")) : null,
     item.branch || sha || item.merge?.mergeCommit ? (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-meta" },
@@ -37185,6 +37211,7 @@ function RoleRow({ item, owner, actions }) {
 function EngineeringSection({ owner, roster, actions, run: run2 }) {
   const [data, setData] = (0, import_react52.useState)(null);
   const [draft, setDraft] = (0, import_react52.useState)("");
+  const [page, setPage] = (0, import_react52.useState)(null);
   const readOnly = roster?.readOnly === true;
   const load = () => Promise.resolve(actions?.engineeringState?.(owner)).then((next) => {
     if (next) setData(next);
@@ -37198,6 +37225,12 @@ function EngineeringSection({ owner, roster, actions, run: run2 }) {
   const roles = data?.roles ?? null;
   const tickets = data?.tickets ?? [];
   const batches = data?.batches ?? [];
+  const limit = page?.repo === activeRepo ? page.limit : 24;
+  const rows2 = [...batches.map((item) => ({ item, kind: "batch" })), ...tickets.map((item) => ({ item, kind: "ticket" }))];
+  const historical = ({ item }) => item.merged || item.batch && item.status === "delivered";
+  const current2 = rows2.filter((row) => !historical(row));
+  const history = rows2.filter(historical);
+  const visible = [...current2, ...history.slice(0, limit)];
   const selectProject = (repo) => {
     if (!repo || repo === activeRepo) return;
     void run2(actions.engineeringSelect({ owner, repo }).then(load));
@@ -37271,8 +37304,18 @@ function EngineeringSection({ owner, roster, actions, run: run2 }) {
     tickets.length === 0 && batches.length === 0 ? (0, import_react52.createElement)("div", { className: "bt-note" }, t("No tickets or batches yet.")) : (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-list" },
-      batches.map((item) => (0, import_react52.createElement)(DeliveryRow, { key: JSON.stringify([owner, activeRepo, "batch", item.id, item.attempt, item.commit]), readOnly, kind: "batch", item, repo: activeRepo, owner, actions, run: run2, onReload: load })),
-      tickets.map((item) => (0, import_react52.createElement)(DeliveryRow, { key: JSON.stringify([owner, activeRepo, "ticket", item.id, item.attempt, item.candidate]), readOnly, kind: "ticket", item, repo: activeRepo, owner, actions, run: run2, onReload: load }))
+      visible.map(({ item, kind }) => (0, import_react52.createElement)(DeliveryRow, {
+        key: JSON.stringify([owner, activeRepo, kind, item.id, item.attempt, item.candidate ?? item.commit, item.delivery?.final]),
+        readOnly,
+        kind,
+        item,
+        repo: activeRepo,
+        owner,
+        actions,
+        run: run2,
+        onReload: load
+      })),
+      history.length > limit ? (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => setPage({ repo: activeRepo, limit: limit + 24 }) }, t("Load more")) : null
     )
   );
 }

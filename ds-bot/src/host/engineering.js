@@ -221,16 +221,18 @@ export function install(rt) {
     }
   }
 
-  async function overview(owner, signal) {
+  async function overview(owner, signal, { panel = false, offset = 0 } = {}) {
     const projectState = await projects.listState(owner, signal)
     const activeProject = projectState.active
     if (!activeProject) {
-      return JSON.stringify({ repo: null, tracker: null, needsProject: true, projects: projectState.projects, tickets: [] })
+      return { ...(panel ? { ...projectState, batches: [], roles: null } : {}),
+        repo: null, tracker: null, needsProject: true, projects: projectState.projects, tickets: [] }
     }
     const repo = activeProject.repo
     if (typeof repo !== 'string' || !isAbsolute(repo)) throw new Error('Engineering requires an absolute project path.')
     const roster = await rosterFor(owner, activeProject, { create: true })
-    const batches = await specs.overview(owner)
+    const batches = await specs.details(owner, activeProject, panel, signal)
+    const roleTickets = []
     const tickets = []
     let unreadable = 0
     for (const id of await storedIds(root)) {
@@ -241,8 +243,10 @@ export function install(rt) {
           if (ticket?.owner !== owner || !await sameProject(ticket, repo)) return
           if (ticket.batch === undefined && !wasActive) await reconcileTicket(ticket)
           const attempt = ticket.attempts.at(-1)
+          if (panel) roleTickets.push(roleTicket(ticket, attempt))
           return { id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate,
             branch: attempt.branch, batch: ticket.batch,
+            ...(ticket.batch === undefined && attempt.candidate ? { delivery: await deliveryOf(ticket, signal) } : {}),
             ...(attempt.endReason ? { endReason: attempt.endReason } : {}),
             ...(attempt.progress ? { progress: attempt.progress } : {}),
             ...(ticket.merge?.mergeCommit ? { merged: true, merge: ticket.merge } : {}) }
@@ -252,11 +256,19 @@ export function install(rt) {
         unreadable += 1
       }
     }
-    tickets.sort((left, right) => Number(left.status === 'delivered') - Number(right.status === 'delivered') || left.id.localeCompare(right.id))
-    return JSON.stringify({ repo, tracker: join(repo, '.scratch'), projects: projectState.projects,
-      roster: rosterSummary(owner, activeProject, roster),
-      tickets: tickets.slice(0, 24), ...(batches.length ? { batches } : {}),
-      ...(tickets.length > 24 ? { remaining: tickets.length - 24 } : {}), ...(unreadable ? { unreadable } : {}) })
+    const rank = item => item.merged ? 3 : item.batch && item.status === 'delivered' ? 2 : item.status === 'delivered' ? 1 : 0
+    const order = (a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id)
+    tickets.sort(order)
+    batches.sort(order)
+    const summary = { repo, tracker: join(repo, '.scratch'), projects: projectState.projects,
+      roster: rosterSummary(owner, activeProject, roster), ...(unreadable ? { unreadable } : {}) }
+    if (panel) {
+      return { ...projectState, ...summary, tickets, batches, roles: rolesFor(owner, activeProject, roster, roleTickets, batches) }
+    }
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Use a non-negative Ticket offset.')
+    const end = offset + 24
+    return { ...summary, tickets: tickets.slice(offset, end), ...(batches.length ? { batches } : {}),
+      ...(tickets.length > end ? { remaining: tickets.length - end, nextOffset: end } : {}) }
   }
 
   async function diff({ owner, kind, id, repo }, signal) {
@@ -406,22 +418,10 @@ export function install(rt) {
     return work
   }
 
-  async function roleTickets(owner, repo) {
-    const tickets = []
-    for (const id of await storedIds(root)) {
-      try {
-        const ticket = await records.read(id)
-        if (ticket?.owner !== owner || !await sameProject(ticket, repo)) continue
-        const attempt = ticket.attempts.at(-1)
-        if (!attempt) continue
-        tickets.push({ id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, batch: ticket.batch,
-          adopt: attempt.adopt !== undefined, bots: attempt.bots ?? {}, sessions: attempt.sessions ?? {}, reviews: attempt.reviews ?? {},
-          sessionHistory: ticket.attempts.flatMap(entry => Object.entries(entry.sessions ?? {}).map(([role, sessionId]) => ({ attempt: entry.number, role, sessionId }))) })
-      } catch (error) {
-        rt.warn('engineering: could not read %s for the role state: %s', id, error)
-      }
-    }
-    return tickets
+  function roleTicket(ticket, attempt) {
+    return { id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, batch: ticket.batch,
+      adopt: attempt.adopt !== undefined, bots: attempt.bots ?? {}, sessions: attempt.sessions ?? {}, reviews: attempt.reviews ?? {},
+      sessionHistory: ticket.attempts.flatMap(entry => Object.entries(entry.sessions ?? {}).map(([role, sessionId]) => ({ attempt: entry.number, role, sessionId }))) }
   }
 
   // The engineering roles as the panel shows them: the real Bot behind each role, the
@@ -1258,6 +1258,7 @@ export function install(rt) {
     name: 'engineering_ticket', description: 'Read the active project overview, start an approved Ticket, check one Ticket, resume the same Bot conversation in its retained worktree or rerun incomplete checks on an adopted SHA, adopt a manually finished local commit, rework a specific attempt, merge a delivered Ticket, or save a delivery retrospective.',
     parameters: {
       action: { type: 'string', enum: ['overview', 'start', 'status', 'resume', 'adopt', 'rework', 'retro', 'merge'], required: true },
+      offset: { type: 'integer', description: 'Pass nextOffset to overview for the next page of Ticket history' },
       id: { type: 'string', description: 'Stable lowercase Ticket slug, required for actions other than overview' },
       spec: textParam('Approved Spec Markdown for start'), ticket: textParam('Approved Ticket Markdown for start'),
       review: { type: 'boolean', description: 'Run independent Standards and Spec review for this Ticket (default true for start)' },
@@ -1275,7 +1276,7 @@ export function install(rt) {
       await rt.refresh()
       const owner = ownerOf(exec.agent)
       if (owner === undefined) throw new Error('Only a Main Bot can manage engineering Tickets in its own chat.')
-      if (args.action === 'overview') return overview(owner, exec.signal)
+      if (args.action === 'overview') return JSON.stringify(await overview(owner, exec.signal, { offset: args.offset }))
       if (typeof args.id !== 'string' || !ticketId.test(args.id)) throw new Error('Use a lowercase Ticket slug of at most 40 characters.')
       const request = () => inOrder(commands, args.id, () => handle(args, exec, owner))
       return args.action === 'start' ? admit(request) : request()
@@ -1319,19 +1320,7 @@ export function install(rt) {
       })))
       await specs.recover()
     },
-    async state(owner, signal) {
-      const [projectState, summaryText, batches] = await Promise.all([
-        projects.listState(owner, signal),
-        overview(owner, signal),
-        specs.details(owner, signal),
-      ])
-      const summary = JSON.parse(summaryText)
-      const roster = projectState.active ? await rosterFor(owner, projectState.active, { create: true }) : undefined
-      const roles = projectState.active
-        ? rolesFor(owner, projectState.active, roster, await roleTickets(owner, projectState.active.repo), batches)
-        : null
-      return { ...projectState, ...summary, batches, roles }
-    },
+    state: (owner, signal) => overview(owner, signal, { panel: true }),
     registerProject,
     selectProject,
     removeProject: args => projects.remove(args),
