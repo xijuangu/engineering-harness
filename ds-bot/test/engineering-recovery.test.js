@@ -1126,12 +1126,14 @@ for (const provenance of ['delivered', 'branch', 'worktree', 'inferred']) {
   })
 }
 
-for (const state of ['failed', 'interrupted', 'rework']) {
-  test('manual completion on a retained branch keeps its identity after ' + state, async t => {
+for (const scenario of ['failed', 'interrupted', 'rework', 'another failed attempt']) {
+  test('manual completion on a retained branch keeps its identity after ' + scenario, async t => {
+    const anotherAttempt = scenario === 'another failed attempt'
+    const state = anotherAttempt ? 'rework' : scenario
     let review = 0
     const f = await harness(t, async ({ title, cwd }) => {
       if (title.endsWith('Implementer')) {
-        if (state === 'failed') throw new Error('connection lost')
+        if (state === 'failed' || (anotherAttempt && review > 0)) throw new Error('connection lost')
         if (state === 'interrupted') throw Object.assign(new Error('stopped'), { endReason: 'cancelled' })
         await writeFile(join(cwd, 'n.mjs'), 'export const n = 0\n')
       }
@@ -1146,8 +1148,14 @@ for (const state of ['failed', 'interrupted', 'rework']) {
     await send({ action: 'start', spec: 'Change', ticket: 'Set n' })
     const first = await f.settle(id, 1)
     assert.equal(first.status, state, first.error)
-    const sourceWorktree = state === 'rework' ? join(f.home, 'moved') : first.worktree
-    if (state === 'rework') git(f.repo, 'worktree', 'move', first.worktree, sourceWorktree)
+    if (anotherAttempt) {
+      await send({ action: 'rework', attempt: 1 })
+      const failed = await f.settle(id, 2)
+      assert.equal(failed.status, 'failed')
+      assert.notEqual(first.branch, failed.branch)
+    }
+    const sourceWorktree = scenario === 'rework' ? join(f.home, 'moved') : first.worktree
+    if (scenario === 'rework') git(f.repo, 'worktree', 'move', first.worktree, sourceWorktree)
     async function change(value) {
       await writeFile(join(sourceWorktree, 'n.mjs'), 'export const n = ' + value + '\n')
       git(sourceWorktree, 'add', 'n.mjs')
@@ -1156,8 +1164,8 @@ for (const state of ['failed', 'interrupted', 'rework']) {
     }
     const commit = await change(1)
     await send({ action: 'adopt', sourceWorktree, commit, confirm: true })
-    const second = await f.settle(id, 2)
-    assert.equal(second.status, 'delivered', second.error)
+    const adopted = await f.settle(id, anotherAttempt ? 3 : 2)
+    assert.equal(adopted.status, 'delivered', adopted.error)
     const later = await change(2)
     const status = await send({ action: 'status' })
     assert.equal(status.delivery.state, 'blocked')

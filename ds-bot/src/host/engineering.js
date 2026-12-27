@@ -16,6 +16,10 @@ import { CHECK_GUIDANCE, MAIN_GUIDANCE } from './engineering-guidance.js'
 const COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const wantsReview = ticket => ticket.review ?? (ticket.batch === undefined)
 
+function provenance({ branch, branchTip, worktree, worktreeBranch, branches }) {
+  return { branch, branchTip, worktree, worktreeBranch, branches }
+}
+
 // A report can quote arbitrary user text. Only the Implementer for this attempt
 // can offer a public message, independently of its private report or tool logs.
 function commitNote(id, redact) {
@@ -364,17 +368,16 @@ export function install(rt) {
   function deliveryBranch(ticket) {
     const attempt = ticket.attempts.at(-1)
     if (!attempt.adopt) return attempt.branch
-    // A retry after failed verification can name just the worktree. Follow the
-    // last implementation through the whole series of detached verifications.
+    // A manual fix may come from any retained attempt, even after a later
+    // implementation failed. A previously delivered branch stays authoritative.
     const origin = ticket.attempts.findLast(run => !run.adopt)
     if (origin?.status === 'delivered') return origin.branch
-    if (!origin?.branch) return
-    // A contributor can move a retained worktree, or switch branches in it.
-    // A detached source has no branch. Older receipts only listed matching tips.
     const source = attempt.adopt
     const branch = source.branch ?? source.worktreeBranch
-    if (branch !== undefined) return branch === origin.branch ? branch : undefined
-    return source.branches?.includes(origin.branch) ? origin.branch : undefined
+    // Detached sources have no branch. Old receipts only listed matching tips.
+    return ticket.attempts.findLast(run => !run.adopt && run.branch && (
+      branch === undefined ? source.branches?.includes(run.branch) : run.branch === branch
+    ))?.branch
   }
 
   // A stored merge is the delivery record: a branch that moves later cannot
@@ -776,6 +779,7 @@ export function install(rt) {
           `Source branch ${source.branch ?? 'not supplied'}`,
           `Source branch tip ${source.branchTip ?? 'not recorded'}`,
           `Source worktree ${source.worktree ?? 'not supplied'}`,
+          `Checked out branch ${source.worktreeBranch === null ? 'detached' : source.worktreeBranch ?? 'not supplied'}`,
           `Local branches at the completion: ${source.branches.join(', ') || 'none'}`,
           `Diff bytes ${source.diff.length}`,
         ].join('\n') + '\n')
@@ -798,7 +802,7 @@ export function install(rt) {
             'Use the verify-candidate Skill to choose project checks and report their real results on the fixed SHA. Keep tracked files and branches intact.',
             ...(verifierBot === undefined ? [] : [`You work as ${verifierBot.name}.`]),
             `Approved base ${base.commit}\nManual candidate ${source.commit}`,
-            `Source provenance\n${JSON.stringify({ branch: source.branch, branchTip: source.branchTip, worktree: source.worktree, worktreeBranch: source.worktreeBranch, branches: source.branches })}`,
+            `Source provenance\n${JSON.stringify(provenance(source))}`,
             standardsText,
             `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`,
           ].join('\n\n'),
@@ -1280,8 +1284,7 @@ export function install(rt) {
         base,
         stage: 'verification',
         checkout: `adopt-${randomUUID()}`,
-        adopt: { commit, base: base.commit, branch: source.branch, branchTip: source.branchTip,
-          worktree: source.worktree, worktreeBranch: source.worktreeBranch, branches: source.branches },
+        adopt: { commit, base: base.commit, ...provenance(source) },
       })
       return report(current)
     }
