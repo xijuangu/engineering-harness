@@ -32,6 +32,7 @@ test('an empty home discovers the shipped engineering Skills through the DSH reg
   const interview = await ctx.skills.get('grilling', options)
   assert.match(interview.content, /one unresolved choice.*recommendation.*trade-off/i)
   assert.match(interview.content, /end.*question.*yes/i)
+  assert.match(interview.content, /option labels.*outcomes.*technical comparison/i)
   assert.match(interview.content, /explicit.*interview.*rounds/i)
   const entry = catalog.find(skill => skill.name === 'prototype')
   assert.ok(entry?.invocation.modelInvocable)

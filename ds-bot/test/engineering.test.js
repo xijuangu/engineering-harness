@@ -331,6 +331,7 @@ test('engineering tools mount for Main Bot without static config and stay scoped
   assert.match(guidance, /grilling.*before.*implementation.*no installation/i)
   assert.match(guidance, /one .*decision.*defaults/i)
   assert.match(guidance, /delegated.*choose/i)
+  assert.match(guidance, /user-visible.*implementation choices/i)
   assert.match(guidance, /publication.*out of .*content/i)
   assert.match(guidance, /diagnosing-bugs.*reproduce/i)
 })

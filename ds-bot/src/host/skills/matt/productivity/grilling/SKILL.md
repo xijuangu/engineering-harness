@@ -7,7 +7,7 @@ description: Grill the user relentlessly about a plan, decision, or idea. Use wh
 
 During ordinary work, Chief uses only this section. Check the repository first. If the user already chose or delegated the decision, proceed within scope. Choose defaults for reversible details.
 
-For one unresolved choice with a material cost or impact on everyday use, state your recommendation and its trade-off. End with one direct question in the user’s language so “yes” accepts that choice. Wait for the answer before installing or building.
+For one unresolved choice with a material cost or impact on everyday use, state your recommendation and its trade-off. Frame the question and any option labels as outcomes the user can recognize. Choose the technology yourself unless the user requests a technical comparison. End with one direct question in the user’s language so “yes” accepts that choice. Wait for the answer before installing or building.
 
 ## Full interview
 
