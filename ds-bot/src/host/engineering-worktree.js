@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { mergeMessage } from './engineering-messages.js'
 import { within } from './folders.js'
 import { checkRegisteredRoot, checkSelectedProject } from './engineering-root.js'
 
@@ -476,13 +477,13 @@ export async function advanceIntegration(repo, branch, expected, commit, signal)
   return true
 }
 
-async function mergeCandidate(repo, candidate, subject, signal) {
-  const title = (await git(repo, ['show', '-s', '--format=%s', candidate], signal)).trim().slice(0, 200)
+async function mergeCandidate(repo, candidate, note, signal) {
+  const title = (await git(repo, ['show', '-s', '--format=%s', candidate], signal)).trim()
   await git(repo, [...AUTHOR, 'merge', '--no-ff', '--no-edit', '--no-gpg-sign',
-    '-m', subject, '-m', title || candidate, candidate], signal)
+    '-m', mergeMessage(note, title), candidate], signal)
 }
 
-export async function inspectIntegration(config, base, { tip, candidate, signal, checkout, ticketId }, inspect) {
+export async function inspectIntegration(config, base, { tip, candidate, signal, checkout, ticketId, redact }, inspect) {
   validate(config)
   requireCommit(tip)
   if (candidate !== undefined) requireCommit(candidate)
@@ -497,7 +498,7 @@ export async function inspectIntegration(config, base, { tip, candidate, signal,
   await openAdoptedCheckout(config, base, name, tip, signal, retained ? path : undefined)
   try {
     if (candidate !== undefined) {
-      try { await mergeCandidate(path, candidate, ticketId ? `Integrate ticket ${ticketId}` : 'Integrate ticket', signal) } catch (error) {
+      try { await mergeCandidate(path, candidate, { subject: 'Integrate ticket', id: ticketId, redact }, signal) } catch (error) {
         throw new Error(error.stdout?.trim() || error.message, { cause: error })
       }
     }
@@ -528,7 +529,7 @@ export async function removeTicketCheckout(config, base, name, candidate) {
   await git(base.repo, ['worktree', 'remove', path])
 }
 
-export async function mergeDelivered(repoPath, { branch, commit, base, targetBranch, subject = 'Merge verified change' }, signal) {
+export async function mergeDelivered(repoPath, { branch, commit, base, targetBranch, subject = 'Merge verified change', id, redact }, signal) {
   requireCommit(commit)
   const repo = await realpath(repoPath)
   // A registered path can become a link to another clone of the same commit.
@@ -561,7 +562,7 @@ export async function mergeDelivered(repoPath, { branch, commit, base, targetBra
     return { branch: currentBranch, merged: commit, mergeCommit: head, alreadyMerged: true }
   }
   try {
-    await mergeCandidate(repo, commit, subject, signal)
+    await mergeCandidate(repo, commit, { subject, id, redact }, signal)
   } catch (error) {
     await git(repo, ['merge', '--abort'], signal).catch(() => {})
     throw new Error(error.stdout?.trim() || error.message, { cause: error })

@@ -977,14 +977,63 @@ test('Git history excludes quoted, ambiguous and sensitive text from private Imp
   }
 })
 
+test('generated Git messages keep sensitive Ticket identifiers out of fallback text and trailers', async t => {
+  const f = await harness(t, async ({ cwd, tools, title }) => {
+    if (title.startsWith('local-only ')) {
+      await tools.get('engineering_commit_message').execute({ subject: 'Use a meaningful title', reason: 'Explain the change.' })
+    }
+    await writeFile(join(cwd, 'result.mjs'), 'export const value = ' + (title.startsWith('local-only ') ? 1 : 2) + '\n')
+    return { text: 'Checked', commandResults: [{ command: 'node --test', output: 'ok' }] }
+  })
+  f.runtime.redactSecrets = text => text.replaceAll('local-only', '[hidden]')
+  for (const id of ['local-only', ['sk', 'syntheticfixture'].join('-')]) {
+    await f.call({ action: 'start', id, spec: 'Change value', ticket: 'Update', review: false })
+    const done = await f.settle(id, 1)
+    assert.equal(done.status, 'delivered', done.error)
+    const message = git(f.repo, 'show', '-s', '--format=%B', done.candidate)
+    assert.ok(!message.includes(id) && !message.includes(id.replaceAll('-', ' ')))
+    if (id === 'local-only') assert.match(message, /Use a meaningful title/)
+    const receipt = JSON.parse(await f.call({ action: 'merge', id, repo: f.repo, confirm: true, expectedCommit: done.candidate }))
+    const merged = git(f.repo, 'show', '-s', '--format=%B', receipt.merge.mergeCommit)
+    assert.ok(!merged.includes(id))
+    assert.equal(receipt.id, id)
+  }
+})
+
+test('integration and batch merge notes do not copy a private contributor title or identifiers', async t => {
+  const title = 'Source note for local-only'
+  const f = await harness(t, async ({ cwd, title: role }) => {
+    if (role.endsWith('Implementer')) {
+      await writeFile(join(cwd, 'feature.mjs'), 'export const value = true\n')
+      git(cwd, 'add', 'feature.mjs')
+      git(cwd, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', title)
+    }
+    return { text: 'Checked', commandResults: [{ command: 'node --test', output: 'ok' }] }
+  })
+  f.runtime.redactSecrets = text => text.replaceAll('local-only', '[hidden]')
+  const id = ['sk', 'batchfixture'].join('-')
+  const settled = Promise.withResolvers()
+  f.runtime.deliver = async message => settled.resolve(JSON.parse(message.text.split('\n').at(-1)))
+  await f.spec({ action: 'start', id, spec: 'Update', tickets: [{ id: 'local-only', ticket: 'Implement' }], review: false })
+  const done = await settled.promise
+  assert.equal(done.status, 'delivered', done.error)
+  const receipt = await f.spec({ action: 'merge', id, repo: f.repo, confirm: true, expectedCommit: done.commit })
+  const subject = commit => git(f.repo, 'show', '-s', '--format=%B', commit)
+  assert.equal(subject(done.tickets[0].candidate), title)
+  for (const commit of [done.commit, receipt.merge.mergeCommit]) {
+    assert.ok(!subject(commit).includes(id))
+    assert.doesNotMatch(subject(commit), /local-only/)
+  }
+})
+
 for (const allowed of [true, false]) {
   test('public messages ' + (allowed ? 'preserve route paths' : 'exclude credential formats known to diagnostics'), async t => {
     const f = await harness(t, async ({ cwd, tools }) => {
       const note = tools.get('engineering_commit_message')
       const subject = 'Update shared navigation'
       const lines = allowed
-        ? ['Fix src/app/[id]/page.tsx rendering', 'Support src/app/(admin)/page.tsx navigation']
-        : ['Authorization: Bearer SYNTHETIC_EXAMPLE', 'API_KEY=SYNTHETIC_EXAMPLE']
+        ? ['Fix src/app/[status]/page.tsx rendering', 'Fix src/app/[id]/page.tsx rendering', 'Support src/app/(admin)/page.tsx navigation']
+        : ['Authorization: Bearer SYNTHETIC_EXAMPLE', 'API_KEY=SYNTHETIC_EXAMPLE', '[status: ok] SYNTHETIC_TRACE', '[stderr] SYNTHETIC_TRACE']
       for (const reason of lines) {
         assert.match(await note.execute({ subject, reason }), allowed ? /^Saved/i : /^Not saved/i)
       }

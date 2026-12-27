@@ -11,8 +11,7 @@ import { installSpec } from './engineering-spec.js'
 import { checkSelectedProject } from './engineering-root.js'
 import { atomicWrite, checkMergeApproval, inOrder, isRecordKey, projectRecords, promptEvidence, recordedDiff, recordId, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
 import { output } from './tools.js'
-import { cleanText } from './diagnostics.js'
-import { looksSecret } from './memory-entries.js'
+import { publicLine, ticketMessage } from './engineering-messages.js'
 import { CHECK_GUIDANCE, MAIN_GUIDANCE } from './engineering-guidance.js'
 
 const COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
@@ -25,18 +24,7 @@ function provenance({ branch, branchTip, worktree, worktreeBranch, branches }) {
 // A report can quote arbitrary user text. Only the Implementer for this attempt
 // can offer a public message, independently of its private report or tool logs.
 function commitNote(id, redact) {
-  const fallback = 'Implement ' + id.replaceAll('-', ' ')
   let note
-  function publicLine(line, max) {
-    if (typeof line !== 'string' || !line.trim() || line.length > max) return false
-    // Check compatibility forms (including full-width punctuation) without
-    // rewriting an accepted public message in the project's Git history.
-    const plain = line.normalize('NFKC')
-    if (/[\p{Cc}\p{Zl}\p{Zp}]|\[(?:stdout|stderr|exit code|status)\b/iu.test(plain)) return false
-    if (/(?:^|[^\p{L}\p{M}\p{N}\p{Pe}_.-])(?:~?\/|[a-z]:[\\/]|\\\\)/iu.test(plain)) return false
-    const safe = text => !looksSecret(text) && cleanText(text, { redact }) === text
-    return safe(line) && (plain === line || safe(plain))
-  }
   const tool = defineTool({
     name: 'engineering_commit_message',
     description: 'Suggest the public Git message for this attempt if the Host creates a commit. No Git action. Omit private details, local paths, prompts and logs.',
@@ -45,15 +33,15 @@ function commitNote(id, redact) {
       reason: { type: 'string', required: true, description: 'Why this change matters, one line up to 320 characters' },
     }, output,
     async execute({ subject, reason }) {
-      if (!publicLine(subject, 100) || !publicLine(reason, 320)) {
+      if (!publicLine(subject, 100, redact) || !publicLine(reason, 320, redact)) {
         note = undefined
-        return 'Not saved. The Ticket name will be used unless you provide two short public lines.'
+        return 'Not saved. Provide two short public lines or use the default message.'
       }
       note = subject.trim() + '\n\n' + reason.trim()
       return 'Saved for this attempt. No commit was made.'
     },
   })
-  return { tool, message: () => (note ?? fallback) + '\n\nTicket: ' + id }
+  return { tool, message: () => ticketMessage(id, note, redact) }
 }
 
 // New receipts can change priority while Chief reads the next page. Progress
@@ -1180,7 +1168,7 @@ export function install(rt) {
     // The delivered attempt may have started from a newer base than the Ticket's
     // original base; merge, clean up, and report from that same attempt base.
     const base = last.base ?? current.base
-    const result = await mergeDelivered(current.project.repo, { branch: deliveryBranch(current), commit: last.candidate, base, targetBranch, subject: `Merge ticket ${current.id}` }, signal)
+    const result = await mergeDelivered(current.project.repo, { branch: deliveryBranch(current), commit: last.candidate, base, targetBranch, subject: 'Merge ticket', id: current.id, redact: rt.redactSecrets }, signal)
     await removeTicketCheckout(current.project, base, last.checkout ?? `${current.id}-${last.runId}`, last.candidate)
       .catch(error => rt.warn('engineering: could not clean merged Ticket %s: %s', current.id, error))
     current.merge = { ...result, ...(base?.commit ? { base: base.commit } : {}), mergedAt: Date.now() }
