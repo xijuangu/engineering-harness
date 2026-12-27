@@ -619,6 +619,50 @@ async function untilSettled(read) {
   throw new Error('Work did not settle.')
 }
 
+for (const batch of [false, true]) {
+  test('a stale resume cannot reach a same-name ' + (batch ? 'batch member' : 'Ticket') + ' in another project', async t => {
+    let implementations = 0
+    const f = await harness(t, async ({ title, cwd }) => {
+      if (title.endsWith('Implementer')) {
+        if (++implementations <= 2) throw new Error('connection lost')
+        await writeFile(join(cwd, 'finished.mjs'), 'export const done = true\n')
+      }
+      return { text: 'Passed', commandResults: [{ command: 'node --test', output: 'ok' }] }
+    })
+    const second = await secondProject(f)
+    const id = 'shared'
+    const send = batch ? f.spec : async args => JSON.parse(await f.call(args))
+    const read = () => send({ action: 'status', id })
+    const member = batch ? { ticketId: 'child' } : {}
+    const work = batch ? { tickets: [{ id: 'child', ticket: 'Finish' }] } : { ticket: 'Finish' }
+    for (const repo of [f.repo, second]) {
+      f.runtime.workDirOf = () => repo
+      await send({ action: 'start', id, spec: 'Finish', review: false, ...work })
+      const result = await untilSettled(read)
+      assert.equal(result.repo, repo)
+      assert.equal(result.status, batch ? 'blocked' : 'failed', result.error)
+    }
+    const resume = { action: 'resume', id, ...member, attempt: 1, confirm: true }
+    await assert.rejects(send({ ...resume, repo: f.repo }), /project/i)
+    await assert.rejects(send(resume), /project/i)
+    await assert.rejects(send({ ...resume, action: 'rework', repo: f.repo }), /project/i)
+    for (const action of batch ? ['resume'] : ['adopt', 'retro']) {
+      await assert.rejects(send({ action, id, repo: f.repo }), /project/i)
+    }
+    const before = await read()
+    assert.equal((batch ? before.tickets[0] : before).attempt, 1)
+    assert.equal(implementations, 2)
+    await send({ ...resume, repo: second })
+    const after = await untilSettled(read)
+    assert.equal(after.status, 'delivered', after.error)
+    assert.equal((batch ? after.tickets[0] : after).attempt, 2)
+    assert.equal(implementations, 3)
+    f.runtime.workDirOf = () => f.repo
+    const original = await read()
+    assert.equal((batch ? original.tickets[0] : original).attempt, 1)
+  })
+}
+
 test('merge approval for the same adopted commit cannot cross between clones', async t => {
   const f = await harness(t, async ({ title }) => {
     if (title.endsWith('Implementer')) throw new Error('The external contributor has finished this change.')
@@ -639,7 +683,7 @@ test('merge approval for the same adopted commit cannot cross between clones', a
     const read = async () => JSON.parse(await f.call({ action: 'status', id }))
     await f.call({ action: 'start', id, spec: 'Fix', ticket: 'Repair', review: false })
     assert.equal((await untilSettled(read)).status, 'failed')
-    await f.call({ action: 'adopt', id, commit, sourceBranch, confirm: true })
+    await f.call({ action: 'adopt', id, repo, commit, sourceBranch, confirm: true })
     const done = await untilSettled(read)
     assert.equal(done.status, 'delivered', done.error)
     assert.equal(done.candidate, commit)

@@ -580,6 +580,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
 
   async function handle(args, exec, owner) {
     const selected = await projectOf(owner, exec.signal)
+    await batches.checkActionProject(args, selected)
     const batch = selected && await load(args.id, selected)
     const wasActive = batch && active.has(recordKey(batch))
     if (batch && batch.owner !== owner) throw new Error('This Spec belongs to another Main Bot.')
@@ -630,7 +631,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       review: { type: 'boolean', description: 'Run independent final review after combined verification (default true for start)' },
       ticketId: textParam('Batch Ticket id for rework or resuming an interrupted member in its Bot conversation'), attempt: { type: 'integer', description: 'Current Ticket attempt for rework or resume' },
       confirm: { type: 'boolean', description: 'Explicit user confirmation for merge or resuming a member' },
-      repo: textParam('Required for merge. Exact project root from the approved delivery receipt.'),
+      repo: textParam('Exact project root from the intended receipt when changing existing work. Required for merge and for changes to a shared id.'),
       expectedCommit: textParam('Required for merge. Full integrated SHA the user confirmed, from the batch receipt.'),
       acceptEvidenceFor: textParam('Exact integrated SHA for merge when the user explicitly accepts its recorded evidence gaps'),
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },

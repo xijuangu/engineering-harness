@@ -1186,6 +1186,7 @@ export function install(rt) {
     if (args.action === 'merge') return report(await mergeTicketCore({ owner, id: args.id, repo: args.repo, confirm: args.confirm,
       expectedCommit: args.expectedCommit, targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal))
     const project = await resolveProject(owner, exec.signal)
+    await records.checkActionProject(args, project)
     const current = await find(args.id, project)
     const wasActive = current && active.has(recordKey(current))
     if (current && current.owner !== owner) throw new Error('This Ticket belongs to another Main Bot.')
@@ -1330,7 +1331,7 @@ export function install(rt) {
       sourceWorktree: textParam('Registered worktree path that proves where the manual completion came from'),
       text: textParam('Evidence-based retrospective Markdown for retro'),
       confirm: { type: 'boolean', description: 'Explicit user confirmation for merge, resume, or adopt' },
-      repo: textParam('Required for merge. Exact project root from the approved delivery receipt.'),
+      repo: textParam('Exact project root from the intended receipt when changing existing work. Required for merge and for changes to a shared id.'),
       expectedCommit: textParam('Required for merge. Full candidate SHA the user confirmed, from the Ticket receipt.'),
       acceptEvidenceFor: textParam('Exact unchanged candidate SHA from the current Ticket receipt when the user explicitly accepts its recorded evidence gaps'),
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },

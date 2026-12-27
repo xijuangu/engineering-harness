@@ -91,12 +91,23 @@ export function projectRecords(root) {
     return scoped
   }
 
+  async function checkActionProject({ action, id, repo }, project) {
+    if (repo !== undefined) return checkSelectedProject(project, repo)
+    if (action === 'start' || action === 'status') return
+    // Older callers can identify work by slug alone while it is unambiguous.
+    // With two copies even their attempt numbers and commit IDs can match.
+    const keys = await storedIds(root)
+    if (keys.filter(key => recordId(key) === id).length > 1) {
+      throw new Error('This id exists in more than one project. Supply repo from the intended receipt before changing it.')
+    }
+  }
+
   async function allocate(record) {
     const key = await read(record.id) ? qualified(record.id, record.project.repo) : record.id
     return { ...record, [slot]: key }
   }
 
-  return { read, find, allocate }
+  return { read, find, allocate, checkActionProject }
 }
 
 export async function storedIds(root) {
