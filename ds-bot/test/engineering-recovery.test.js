@@ -699,6 +699,38 @@ for (const sameBranch of [false, true]) {
   })
 }
 
+test('a registered path redirected to another registered project never silently selects the clone', async t => {
+  const f = await harness(t, async () => { throw new Error('no dispatch expected') })
+  const { repo } = f
+  const second = await secondProject(f)
+  const engineering = f.runtime.engineering
+  const owner = 'main'
+  f.runtime.updateBot = async (_id, { workDir }) => { f.runtime.workDirOf = () => workDir }
+  await engineering.selectProject({ owner, repo })
+  await rename(repo, join(f.home, 'original'))
+  await symlink(second, repo, 'junction')
+  const refs = git(second, 'show-ref')
+  const start = { action: 'start', id: 'update', spec: 'Change', ticket: 'Update' }
+  await assert.rejects(f.call(start), /project changed/i)
+  await assert.rejects(f.spec({ ...start, tickets: [{ id: 'child', ticket: 'Update' }] }), /project changed/i)
+  assert.equal((await engineering.state(owner)).activeRepo, repo)
+  await assert.rejects(engineering.selectProject({ owner, repo }), /project changed/i)
+  await assert.rejects(engineering.registerProject({ owner, repo }), /project changed/i)
+  assert.equal(f.prompts.size, 0)
+  assert.equal(git(second, 'show-ref'), refs)
+
+  await f.restart()
+  assert.equal((await f.runtime.engineering.state(owner)).activeRepo, repo)
+  await assert.rejects(f.call(start), /project changed/i)
+  const alias = join(f.home, 'new-alias')
+  await symlink(second, alias, 'junction')
+  assert.equal((await f.runtime.engineering.selectProject({ owner, repo: alias })).activeRepo, second)
+  const result = await f.runtime.engineering.removeProject({ owner, repo })
+  assert.deepEqual(result.projects.map(p => p.repo), [second])
+  assert.equal(result.activeRepo, second)
+  assert.equal(f.runtime.workDirOf(), second)
+})
+
 test('merge approval for the same adopted commit cannot cross between clones', async t => {
   const f = await harness(t, async ({ title }) => {
     if (title.endsWith('Implementer')) throw new Error('The external contributor has finished this change.')

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { atomicWrite, inOrder } from './engineering-state.js'
+import { atomicWrite, checkSelectedProject, inOrder } from './engineering-state.js'
 import { projectBase } from './engineering-worktree.js'
 import { within } from './folders.js'
 
@@ -54,6 +54,15 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
     if (typeof configured?.repo !== 'string' || !configured.repo) return undefined
     const repo = await gitRootOf(configured.repo)
     if (!repo) return undefined
+    const path = resolve(configured.repo)
+    if (path !== repo) {
+      const original = (await readRegistry()).projects[path]
+      if (original) {
+        seedStored = true
+        seed = original
+        return seed
+      }
+    }
     const worktrees = typeof configured.worktrees === 'string' && configured.worktrees
       ? resolve(configured.worktrees)
       : defaultWorktreesOf(root, repo)
@@ -103,17 +112,19 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
     return map
   }
 
+  // An exact registered root identifies the project even while its files are
+  // offline. Only resolve an alias or subdirectory that has no identity of its own.
+  async function projectAt(projects, workDir, signal) {
+    if (typeof workDir !== 'string' || !isAbsolute(workDir)) return
+    return projects[resolve(workDir)] ?? projects[await gitRootOf(workDir, signal)] ?? projects[await canonicalPath(workDir)]
+  }
+
   async function listState(owner, signal) {
     await resolveSeed()
     const registry = await readRegistry()
     const projects = combinedMap(registry)
     const workDir = owner === undefined ? undefined : (rt.workDirOf?.({ botId: owner }) ?? rt.botOf?.(owner)?.workDir)
-    let active
-    if (typeof workDir === 'string' && isAbsolute(workDir)) {
-      const canonicalDir = await canonicalPath(workDir)
-      const gitRoot = await gitRootOf(workDir, signal)
-      active = (gitRoot && projects[gitRoot]) || (canonicalDir && projects[canonicalDir]) || projects[workDir]
-    }
+    let active = await projectAt(projects, workDir, signal)
     if (!active && owner !== undefined) {
       const chosen = registry.activeByOwner[owner]
       if (chosen && projects[chosen]) active = projects[chosen]
@@ -153,6 +164,8 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
     if (within(canonicalWorktrees, base.repo)) throw new Error('Engineering worktrees must be outside the project repository.')
 
     const registry = await readRegistry()
+    const original = combinedMap(registry)[resolve(repo)]
+    if (original) checkSelectedProject(original, base.repo)
     const entry = {
       ...registry.projects[base.repo],
       repo: base.repo,
@@ -180,8 +193,9 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
     const registry = await readRegistry()
     const canonical = await canonicalPath(repo)
     const map = combinedMap(registry)
-    const found = map[canonical] ?? map[repo]
+    const found = map[resolve(repo)] ?? map[canonical]
     if (!found) throw new Error(`Engineering project is not registered: ${repo}`)
+    checkSelectedProject(found, canonical)
     if (!registry.projects[found.repo]) registry.projects[found.repo] = found
     if (owner !== undefined) {
       await activate(owner, found.repo, exec)
@@ -202,7 +216,7 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
     const registry = await readRegistry()
     const canonical = await canonicalPath(repo)
     const map = combinedMap(registry)
-    const found = map[canonical] ?? map[repo]
+    const found = map[resolve(repo)] ?? map[canonical]
     if (!found) throw new Error(`Engineering project is not registered: ${repo}`)
     const target = found.repo
     const workDir = owner === undefined ? undefined : (rt.workDirOf?.({ botId: owner }) ?? rt.botOf?.(owner)?.workDir)
@@ -213,10 +227,8 @@ export function createProjectRegistry({ root, configured, rt, checkWrite }) {
     }
     // Main's own working folder follows the registry: removing its project moves it
     // back to the team workspace instead of leaving a stale folder behind.
-    if (owner !== undefined && typeof workDir === 'string') {
-      if (await canonicalPath(workDir) === target || await gitRootOf(workDir) === target) {
-        await rt.updateBot(owner, { workDir: '' })
-      }
+    if (owner !== undefined && (await projectAt(map, workDir))?.repo === target) {
+      await rt.updateBot(owner, { workDir: '' })
     }
     await saveRegistry(registry)
     return {
