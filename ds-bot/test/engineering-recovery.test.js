@@ -1187,6 +1187,7 @@ test('a review rework starts a new candidate SHA and a fresh reviewer pair', asy
   assert.match(testHarness.prompts.get(second.sessions.implementer), /Previous attempt to address/)
   const prompt = testHarness.prompts.get(second.sessions.implementer)
   assert.match(prompt, /ROUND-ONE-FINDING/)
+  assert.match(prompt, /regression test.*expected result.*one-off/i)
   assert.doesNotMatch(prompt, /OPTIONAL-LATER/)
   assert.ok(prompt.includes(first.candidate), 'rework identifies the previous reviewed snapshot')
   assert.ok(prompt.includes(testHarness.base), 'the point of comparison is the approved base')

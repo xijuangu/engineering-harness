@@ -325,6 +325,7 @@ test('engineering tools mount for Main Bot without static config and stay scoped
   assert.match(guidance, /current Git .*external/i)
   assert.match(guidance, /nextCursor/)
   assert.match(guidance, /fresh checkout/)
+  assert.match(guidance, /regression test.*expected result.*one-off/i)
   assert.match(guidance, /decisions .*superseded/i)
   assert.match(guidance, /batch.*new .*batch/i)
   assert.match(guidance, /grilling.*before.*implementation.*no installation/i)

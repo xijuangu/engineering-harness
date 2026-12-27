@@ -11,7 +11,7 @@ import { installSpec } from './engineering-spec.js'
 import { atomicWrite, checkMergeApproval, checkSelectedProject, inOrder, isRecordKey, projectRecords, promptEvidence, recordedDiff, recordId, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
 import { output } from './tools.js'
 import { looksSecret } from './memory-entries.js'
-import { MAIN_GUIDANCE } from './engineering-guidance.js'
+import { CHECK_GUIDANCE, MAIN_GUIDANCE } from './engineering-guidance.js'
 
 const COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const wantsReview = ticket => ticket.review ?? (ticket.batch === undefined)
@@ -843,6 +843,7 @@ export function install(rt) {
           prompt: [
             'Engineering Implementer. Work only on this Ticket inside your isolated Git worktree.',
             'Use the implement Skill for the assigned scope. Select supporting Skills such as tdd when the change warrants them. Use the standard file, search, and sandboxed bash tools to change project files and run project checks.',
+            CHECK_GUIDANCE,
             'Leave changes in the worktree or commit on this branch. The Host checks the worktree and creates a commit if needed.',
             'For a Host-created commit, suggest a short public subject and reason with engineering_commit_message. Follow project conventions. Omit personal data, local paths, raw prompts and logs.',
             ...(implementerBot === undefined ? [] : [`You work as ${implementerBot.name}.`]),
