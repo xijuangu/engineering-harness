@@ -393,9 +393,13 @@ for (const [name, extra, project] of [
   })
 }
 
-for (const [name, userRules, before, after, expected] of [
-  ['removes an override', '*.txt -text\n', '*.txt text eol=crlf\n', '# use the global defaults\n', 'candidate\n'],
-  ['starts using a user macro', '[attr]platform eol=crlf filter=external\n', '# original\n', '*.txt platform\n', 'candidate\r\n'],
+function commitTracked(repo, subject) {
+  git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qam', subject)
+}
+
+for (const [name, userRules, before, after, expected, withFilter] of [
+  ['removes an override', '*.txt -text\n', '*.txt text eol=crlf\n', '# use the global defaults\n', 'candidate\n', false],
+  ['starts using a user macro', '[attr]platform eol=crlf filter=external\n', '# original\n', '*.txt platform\n', 'candidate\r\n', true],
 ]) {
   test('user attributes remain isolated when the target ' + name + ' after delivery', async t => {
     const config = await lineEndingClone(t, {
@@ -407,14 +411,14 @@ for (const [name, userRules, before, after, expected] of [
     await checkout.write('new.txt', 'candidate\n')
     const { commit } = await checkout.commit()
     await writeFile(join(base.repo, '.gitattributes'), after)
-    git(base.repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qam', 'Update text rules')
-    if (userRules.includes('filter=')) requireExternalFilter(base.repo)
+    commitTracked(base.repo, 'Update text rules')
+    if (withFilter) requireExternalFilter(base.repo)
     const tip = git(base.repo, 'rev-parse', 'HEAD')
     await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
     assert.equal(git(base.repo, 'show', '-s', '--format=%P', 'HEAD'), tip + ' ' + commit)
     assert.equal(await readFile(join(base.repo, 'new.txt'), 'utf8'), expected)
     // Normal Git would intentionally run the fixture's failing user filter.
-    if (!userRules.includes('filter=')) assert.equal(git(base.repo, 'status', '--porcelain'), '')
+    if (!withFilter) assert.equal(git(base.repo, 'status', '--porcelain'), '')
   })
 }
 
@@ -448,7 +452,7 @@ test('a user attribute for binary line endings leaves project merge drivers alon
   await checkout.write('raw.txt', 'first\nb\nc\nd\ne\n')
   const { commit } = await checkout.commit()
   await writeFile(join(base.repo, 'raw.txt'), 'a\nb\nc\nd\nlast\n')
-  git(base.repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qam', 'Change another line')
+  commitTracked(base.repo, 'Change another line')
   await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
   assert.equal(await readFile(join(base.repo, 'raw.txt'), 'utf8'), 'first\nb\nc\nd\nlast\n')
   assert.equal(git(base.repo, 'status', '--porcelain'), '')
@@ -496,7 +500,7 @@ for (const [side, initial, updated, expected] of [
     const { commit } = await checkout.commit()
     if (side === 'target') await writeFile(join(base.repo, '.gitattributes'), updated)
     await writeFile(join(base.repo, 'seed.md'), 'parallel\n')
-    git(base.repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qam', 'Parallel change')
+    commitTracked(base.repo, 'Parallel change')
     await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
     assert.equal(await readFile(join(base.repo, 'new.txt'), 'utf8'), 'new' + expected)
     await ageFile(join(base.repo, 'raw.txt'))
@@ -518,6 +522,69 @@ for (const pattern of ['"[attr]text"', '"\\133attr\\135text"']) {
     await mergeRawText(base, checkout, '\r\n')
   })
 }
+
+test('user attributes do not run a local merge driver twice when text rules change', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { path: 'settings/git/attributes', content: '*.md -text\n' },
+    files: { '.gitattributes': 'both.txt merge=tracked\n', 'keep.md': 'keep\n', 'both.txt': 'one\ntwo\nthree\nfour\nfive\n' },
+  })
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'driver')
+  await checkout.write('.gitattributes', 'both.txt merge=tracked\n*.new text eol=lf\n')
+  await checkout.write('both.txt', 'candidate\ntwo\nthree\nfour\nfive\n')
+  const { commit } = await checkout.commit()
+  await writeFile(join(base.repo, 'both.txt'), 'one\ntwo\nthree\nfour\ntarget\n')
+  commitTracked(base.repo, 'Change last line')
+  git(base.repo, 'config', 'merge.tracked.driver', 'echo run >> .git/driver-calls && git merge-file %A %O %B')
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal((await readFile(join(base.repo, '.git', 'driver-calls'), 'utf8')).trim().split(/\r?\n/).length, 1)
+  assert.equal(await readFile(join(base.repo, 'both.txt'), 'utf8'), 'candidate\r\ntwo\r\nthree\r\nfour\r\ntarget\r\n')
+  assert.equal(git(base.repo, 'status', '--porcelain'), '')
+})
+
+test('a conflicting merge restores the original user attributes and exact bytes', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { path: 'settings/git/attributes', content: 'raw.txt -text\nspecial.md -text\n' },
+    files: { '.gitattributes': '# default\n', 'special.md': 'unchanged\n', 'raw.txt': 'old\n', 'clash.txt': 'old\n' },
+  })
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'clash')
+  await checkout.write('.gitattributes', 'raw.txt text eol=crlf\n')
+  await checkout.write('raw.txt', 'candidate\r\n')
+  await checkout.write('clash.txt', 'incoming\r\n')
+  const { commit } = await checkout.commit()
+  await writeFile(join(base.repo, 'clash.txt'), 'target\r\n')
+  commitTracked(base.repo, 'Change the same line')
+  const head = git(base.repo, 'rev-parse', 'HEAD')
+  const original = join(base.repo, 'raw.txt')
+  assert.equal(await readFile(original, 'utf8'), 'old\n')
+  await assert.rejects(mergeDelivered(base.repo, { base, branch: checkout.branch, commit }), /conflict/i)
+  assert.equal(git(base.repo, 'rev-parse', 'HEAD'), head)
+  assert.equal(await readFile(original, 'utf8'), 'old\n')
+  assert.equal(await readFile(join(base.repo, 'clash.txt'), 'utf8'), 'target\r\n')
+  await ageFile(original)
+  assert.equal(git(base.repo, 'status', '--porcelain'), '')
+  await assert.rejects(realpath(join(base.repo, '.git', 'MERGE_HEAD')), { code: 'ENOENT' })
+})
+
+test('user attributes cannot activate a private info/attributes filter via text', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { path: 'settings/git/attributes', content: '*.txt text\n' },
+    files: { 'raw.txt': '$Id$\n' },
+  })
+  const base = await projectBase(config)
+  const file = join(base.repo, '.git', 'info', 'attributes')
+  await mkdir(join(file, '..'), { recursive: true })
+  await writeFile(file, '[attr]text filter=external ident\n')
+  requireExternalFilter(base.repo)
+  const checkout = await openCheckout(config, base, 'private')
+  assert.equal(await checkout.read('raw.txt'), '$Id$\r\n')
+  await checkout.write('raw.txt', '$Id$ edited\n')
+  const { commit } = await checkout.commit()
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal(await readFile(join(base.repo, 'raw.txt'), 'utf8'), '$Id$ edited\r\n')
+  assert.equal(await readFile(file, 'utf8'), '[attr]text filter=external ident\n')
+})
 
 test('user attributes distinguish a literal bracket in a new path from a wildcard', async t => {
   const config = await lineEndingClone(t, {

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -9,10 +9,11 @@ import { promisify } from 'node:util'
 const execute = promisify(execFile)
 const GIT_GUARDS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
 
-export async function git(cwd, args, signal, maxBuffer = 512 * 1024, input) {
+export async function git(cwd, args, signal, { maxBuffer = 512 * 1024, input, objects } = {}) {
   const command = execute('git', [...GIT_GUARDS, ...args], {
     cwd, signal, timeout: 20_000, maxBuffer,
     env: {
+      ...(objects && { GIT_OBJECT_DIRECTORY: objects }),
       PATH: process.env.PATH, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
       GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', GIT_NO_LAZY_FETCH: '1',
     },
@@ -59,7 +60,7 @@ async function checkoutRules(cwd, signal) {
 }
 
 const TEXT_FIELDS = ['text', 'crlf', 'eol']
-const PROJECT_FIELDS = ['filter', 'ident', 'working-tree-encoding', 'diff', 'merge', 'whitespace', 'conflict-marker-size']
+const PROJECT_FIELDS = ['diff', 'merge', 'whitespace', 'conflict-marker-size', 'working-tree-encoding', 'ident', 'filter']
 const ATTRIBUTE_BUFFER = 64 * 1024 * 1024
 const BATCH_SIZE = 2048
 
@@ -70,7 +71,7 @@ async function attributesByPath(cwd, source, input, file, signal) {
   args.push('check-attr', '-z', '--stdin')
   if (source) args.push('--source=' + source)
   args.push(...(file ? TEXT_FIELDS : ['--all']))
-  const output = (await git(cwd, args, signal, ATTRIBUTE_BUFFER, input)).split('\0')
+  const output = (await git(cwd, args, signal, { maxBuffer: ATTRIBUTE_BUFFER, input })).split('\0')
   const records = new Map()
   for (let i = 0; i + 2 < output.length; i += 3) {
     const [path, name, value] = output.slice(i, i + 3)
@@ -82,23 +83,38 @@ async function attributesByPath(cwd, source, input, file, signal) {
 }
 
 function attributeField(name, value) {
-  if (value === undefined) return
+  // Private info/attributes macros are still active with an empty source.
+  // Make absent values explicit so a text flag cannot enable a filter.
+  if (value === undefined) return '!' + name
   if (value === 'set') return name
   if (value === 'unset') return '-' + name
   return name + '=' + value
 }
 
-// The incoming tree alone is insufficient when both branches changed
-// attributes. Avoid a trial merge (and its merge drivers) otherwise.
+// A conflict must leave the original bytes intact. When a divergent
+// candidate changes attributes, resolve them before touching the checkout.
+// Otherwise a rollback could apply the incoming EOL to the old contents.
 async function attributeTree(cwd, { tree, incoming }, signal) {
   if (!incoming) return tree
-  const paths = ['--', '.gitattributes', ':(glob)**/.gitattributes']
-  const changes = (from, to) => git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames',
-    '--name-only', from, to, ...paths], signal)
   const base = (await git(cwd, ['merge-base', 'HEAD', incoming], signal)).trim()
-  if (!await changes(base, incoming)) return
-  if (!await changes(base, 'HEAD')) return incoming
-  return (await git(cwd, ['merge-tree', '--write-tree', '--no-messages', 'HEAD', incoming], signal)).trim()
+  const changed = await git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only',
+    base, incoming, '--', '.gitattributes', ':(glob)**/.gitattributes'], signal)
+  if (!changed) return
+  const head = (await git(cwd, ['rev-parse', 'HEAD'], signal)).trim()
+  if (base === head) return incoming
+
+  // Use the same objects without the local config. A custom merge driver
+  // must run only for the actual merge, never for the attribute lookup.
+  const objects = (await git(cwd, ['rev-parse', '--path-format=absolute', '--git-path', 'objects'], signal)).trimEnd()
+  const format = (await git(cwd, ['rev-parse', '--show-object-format'], signal)).trim()
+  const dir = await mkdtemp(join(tmpdir(), 'engineering-attributes-'))
+  try {
+    await git(dir, ['init', '--bare', '--quiet', '--template=', '--object-format=' + format], signal)
+    const result = await git(dir, ['--attr-source=' + head, 'merge-tree', '--write-tree', head, incoming], signal, { objects })
+    return result.split('\n')[0]
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 })
+  }
 }
 
 async function checkoutAttributes(cwd, file, context, signal) {
@@ -106,7 +122,7 @@ async function checkoutAttributes(cwd, file, context, signal) {
   const list = ['ls-files', '-z', '--cached']
   const revision = source ?? context.incoming
   if (revision) list.push('--with-tree=' + revision)
-  const tracked = (await git(cwd, list, signal, ATTRIBUTE_BUFFER)).split('\0').filter(Boolean)
+  const tracked = (await git(cwd, list, signal, { maxBuffer: ATTRIBUTE_BUFFER })).split('\0').filter(Boolean)
   const paths = [...new Set([...tracked, ...(context.paths ?? [])])]
   const rules = []
   let changed = false
@@ -119,19 +135,19 @@ async function checkoutAttributes(cwd, file, context, signal) {
       const text = user.get(path)
       const local = project.get(path)
       if (TEXT_FIELDS.some(key => text?.get(key) !== local?.get(key))) changed = true
+      if (!text && !local) continue
       const fields = [
         ...TEXT_FIELDS.map(key => attributeField(key, text?.get(key))),
         ...PROJECT_FIELDS.map(key => attributeField(key, local?.get(key))),
-      ].filter(Boolean)
-      if (!fields.length) continue
+      ]
       const pattern = JSON.stringify('/' + path.replace(/[\\*?[\]]/g, '\\$&'))
       rules.push([pattern, ...fields].join(' '))
     }
   }
   if (!changed) return
-  // Create no persistent objects. Reading from the empty tree prevents
-  // project macros from expanding the already resolved attributes again.
-  const empty = (await git(cwd, ['hash-object', '-t', 'tree', '--stdin'], signal, 1024, Buffer.alloc(0))).trim()
+  // Reading from the empty tree prevents project macros from expanding
+  // the already resolved attributes again.
+  const empty = (await git(cwd, ['hash-object', '-t', 'tree', '--stdin'], signal, { input: Buffer.alloc(0) })).trim()
   return { empty, text: rules.join('\n') + '\n' }
 }
 

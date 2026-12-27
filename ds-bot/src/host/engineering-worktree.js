@@ -39,7 +39,7 @@ async function removeWorktree(repo, path, { force = false } = {}) {
 }
 
 const gitDiff = (repo, revisions, signal) =>
-  git(repo, ['diff', '--no-ext-diff', '--no-textconv', ...revisions], signal, GIT_EVIDENCE_BUFFER)
+  git(repo, ['diff', '--no-ext-diff', '--no-textconv', ...revisions], signal, { maxBuffer: GIT_EVIDENCE_BUFFER })
 
 // Git for Windows prints forward slashes, even for paths supplied by Node.
 // Keep POSIX backslashes literal and compare marker paths without following aliases.
@@ -120,7 +120,7 @@ async function discoverStandards(repo, commit, signal) {
     const entry = await git(repo, ['ls-tree', commit, '--', name], signal)
     if (!entry) continue
     if (!/^100(?:644|755) blob /.test(entry)) throw new Error(`${name} must be a regular Git file.`)
-    const content = (await git(repo, ['show', `${commit}:${name}`], signal, GIT_EVIDENCE_BUFFER)).trim()
+    const content = (await git(repo, ['show', `${commit}:${name}`], signal, { maxBuffer: GIT_EVIDENCE_BUFFER })).trim()
     if (!content) continue
     standardsFiles.push(name)
     sections.push(`## ${name}\n\n${content}`)
