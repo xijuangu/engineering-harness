@@ -1,41 +1,65 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { access, mkdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createProjectRegistry } from './engineering-projects.js'
-import { branchTip, manualCandidate, mergeDelivered, openAdoptedCheckout, openCheckout, openRetainedCheckout, projectBase, removeTicketCheckout } from './engineering-worktree.js'
+import { branchTip, manualCandidate, mergeDelivered, observeBranch, openAdoptedCheckout, openCheckout, openRetainedCheckout, projectBase, removeTicketCheckout } from './engineering-worktree.js'
 import { reviewPair, reviewResult, sessionRunner, verificationRecord } from './engineering-sessions.js'
 import { ensureRoster, ROSTER_ROLES, rosterBot, rosterView } from './engineering-roster.js'
 import { installSpec } from './engineering-spec.js'
-import { atomicWrite, inOrder, promptEvidence, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
+import { checkSelectedProject } from './engineering-root.js'
+import { atomicWrite, checkMergeApproval, inOrder, isRecordKey, projectRecords, promptEvidence, recordedDiff, recordId, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
 import { output } from './tools.js'
-
-const MAIN_GUIDANCE = [
-  'Lead the engineering project through verified delivery in this chat. Work backward from the user’s goal and acceptance criteria to the next decision or result.',
-  'A project has an engineering roster of real team Bots: an Implementer, two review axes (Standards and Spec), a Verifier, a Merger, and specialists (Researcher, Prototyper, Debugger, Architect). They are prepared when the project is registered or selected, and they are the same Bots in the sidebar on every start. Before the first Ticket, tell the user they can open each Bot and set its model and role instructions; their current model and any problem with it appear in engineering_ticket overview under roster.',
-  'For a project status or next-step question, call engineering_ticket overview. If no active repository is registered yet, register or select one with engineering_project (or align Main’s working folder). Read the relevant project decisions, local tracker files and current Ticket status before answering. Look up the original confirmation with read_own_chat when the approved scope is unclear.',
-  'Use the DSH Skill catalog to choose a method for the current engineering goal. Load applicable Skills with the skill tool as you reach their decisions, including when moving from clarification to planning. You can act on a natural-language request without waiting for a slash command. Keep the process proportionate to the work.',
-  'Handle small authorized changes directly when that fits the work. When starting a Ticket, choose whether it needs independent Standards and Spec review. Use review: false when you and the user plan to rely on the recorded project checks for that Ticket, and explain the choice.',
-  'For work that spans sessions, turn confirmed decisions into a Spec and split it into testable Tickets. Explain the remaining path, dependencies, decisions the user needs to make and what will count as done. When a specialist can contribute, send the matching Bot your question, project location, relevant Skill or method, and the result you need via message_bot. It will reply when the work ends.',
-  'When a milestone settles, proactively tell the user what is evidenced, the next useful action and why it matters. After a scope correction, check which decisions, Specs or Tickets it affects and use the revised acceptance criteria.',
-  'Before engineering_ticket start, present the short Spec and Ticket with explicit acceptance criteria and wait for the user to confirm them. Starting a Ticket hands it to the Implementer Bot as real work: end your turn after the call. Its receipt arrives later as a [Reply from …] message, which brings you back to report; never poll, sleep or look for it in a loop. You can keep talking to the user while the Bot works.',
-  'Report the candidate SHA, the Bot and Session for each role that ran, actual checks and outcomes, and any review verdicts on that SHA. Say when the plan omitted independent review.',
-  'Use verificationCommit in a Ticket or batch integration receipt to identify the fixed checkout used for the checks. When it is absent, describe the recorded checks in their Session and attempt. Separate shell command counts from test outcomes. Check reportedPipelineFailures and output for red tests hidden by a successful wrapper.',
-  'For an approved Spec with multiple dependent Tickets, use engineering_spec when a batch is helpful. The Merger Bot hands back combined checks on the integrated SHA. Choose whether the batch needs independent final review and report the review outcomes when requested.',
-  'For rework, explain the concrete findings and use the current attempt number when the user authorizes it. A new attempt runs on the Bots as they are configured now. After delivery, keep delivered branches isolated until the user confirms merging; ground any Retro improvement in the run evidence.',
-  'Before merging, check the final candidate SHA, the recorded verification, the review outcomes when requested, and the target branch. Get the user’s confirmation for that candidate. If the branch moved, explain which evidence belongs to the earlier SHA and get approval to adopt the current tip before merging.',
-  'When the branch tip still matches the candidate SHA in the Ticket receipt, explain any evidence gaps and their effect. If the user explicitly accepts those gaps for that SHA, pass it as acceptEvidenceFor along with confirm: true. A conditional approval only applies when its stated conditions are met.',
-  'When an attempt failed or the Host stopped it, keep its worktree: report what was retained and, only after the user confirms continuing that attempt, use engineering_ticket resume with the current attempt number and confirm: true. When the user finished the work by hand and identifies its commit, use engineering_ticket adopt with the full local commit SHA, its source branch or worktree, and confirm: true. The Verifier Bot then runs the project verification in an isolated worktree and the usual independent review follows on the resulting candidate.',
-  'A message_bot follow-up goes to the Bot’s current chat. For a formal Ticket, use the engineering tools to continue its task Session.',
-  'Use resume for an interrupted task to continue the same Bot conversation with the retained work. Use rework for a fresh start. After resuming, wait for the reply and compare the Session with the source attempt before reporting what was recovered.',
-  'For a failed or interrupted batch member, use engineering_spec resume with its batch id, ticketId, current attempt and confirm: true after confirmation. Leave integrated members in place. Use rework when the user wants a fresh checkout.',
-  'When an adopted candidate could not finish verification, resume its current attempt after confirmation to rerun verification and the requested review on the same SHA.',
-  'When you report a Ticket or batch, its receipt lists the Skill loads recorded so far with the source Session and result. A Ticket lists new calls for this attempt. For a resumed Session, also check history by Session id for earlier loads. A failed result means the call did not return the Skill body. Use tests and reviews to assess whether the work followed the Skill.',
-].join('\n')
+import { publicLine, ticketMessage } from './engineering-messages.js'
+import { CHECK_GUIDANCE, MAIN_GUIDANCE } from './engineering-guidance.js'
 
 const COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const wantsReview = ticket => ticket.review ?? (ticket.batch === undefined)
+
+function provenance({ branch, branchTip, worktree, worktreeBranch, branches }) {
+  return { branch, branchTip, worktree, worktreeBranch, branches }
+}
+
+// A report can quote arbitrary user text. Only the Implementer for this attempt
+// can offer a public message, independently of its private report or tool logs.
+function commitNote(id, redact) {
+  let note
+  const tool = defineTool({
+    name: 'engineering_commit_message',
+    description: 'Suggest the public Git message for this attempt if the Host creates a commit. No Git action. Omit private details, local paths, prompts and logs.',
+    parameters: {
+      subject: { type: 'string', required: true, description: 'Brief imperative change, one line up to 100 characters' },
+      reason: { type: 'string', required: true, description: 'Why this change matters, one line up to 320 characters' },
+    }, output,
+    async execute({ subject, reason }) {
+      if (!publicLine(subject, 100, redact) || !publicLine(reason, 320, redact)) {
+        note = undefined
+        return 'Not saved. Provide two short public lines or use the default message.'
+      }
+      note = subject.trim() + '\n\n' + reason.trim()
+      return 'Saved for this attempt. No commit was made.'
+    },
+  })
+  return { tool, message: () => ticketMessage(id, note, redact) }
+}
+
+// New receipts can change priority while Chief reads the next page. Progress
+// text may change freely, but advancing through a different order skips work.
+function ticketPage(owner, repo, tickets, cursor) {
+  const pageSize = 24
+  if (cursor === undefined && tickets.length <= pageSize) return { tickets }
+  const order = JSON.stringify([owner, repo, tickets.map(ticket => ticket.id)])
+  const version = createHash('sha256').update(order).digest('hex').slice(0, 24)
+  const offset = cursor === undefined ? 0 : Number(cursor.split('.')[0])
+  if (cursor !== undefined && (!Number.isSafeInteger(offset) || offset <= 0 || offset % pageSize !== 0 || offset >= tickets.length
+    || cursor !== `${offset}.${version}`)) {
+    throw new Error('The Ticket list changed or the cursor is invalid. Read the first page again without a cursor.')
+  }
+  const end = offset + pageSize
+  return { tickets: tickets.slice(offset, end),
+    ...(tickets.length > end ? { remaining: tickets.length - end, nextCursor: `${end}.${version}` } : {}) }
+}
 
 function commandChecks(commands) {
   const count = status => commands.filter(entry => entry.status === status).length
@@ -81,7 +105,7 @@ function recordedSessions(root, warn) {
     return sessions
   }
   for (const entry of directories) {
-    if (!entry.isDirectory() || !ticketId.test(entry.name)) continue
+    if (!entry.isDirectory() || !isRecordKey(entry.name)) continue
     try {
       const ticket = JSON.parse(readFileSync(join(root, entry.name, 'state.json'), 'utf8'))
       for (const attempt of ticket.attempts) {
@@ -119,7 +143,8 @@ export function install(rt) {
 
   const projects = createProjectRegistry({ root, configured, rt, checkWrite })
   const resolveProject = async (owner, signal) => (await projects.listState(owner, signal)).active
-  const find = id => readState(join(root, id))
+  const records = projectRecords(root)
+  const find = records.find
 
   // The live project entry a Ticket works in, when the owner still has it selected;
   // else the snapshot the Ticket stored when it started.
@@ -220,28 +245,36 @@ export function install(rt) {
     }
   }
 
-  async function overview(owner, signal) {
+  async function overview(owner, signal, { panel = false, cursor } = {}) {
     const projectState = await projects.listState(owner, signal)
     const activeProject = projectState.active
     if (!activeProject) {
-      return JSON.stringify({ repo: null, tracker: null, needsProject: true, projects: projectState.projects, tickets: [] })
+      return { ...(panel ? { ...projectState, batches: [], roles: null } : {}),
+        repo: null, tracker: null, needsProject: true, projects: projectState.projects, tickets: [] }
     }
     const repo = activeProject.repo
     if (typeof repo !== 'string' || !isAbsolute(repo)) throw new Error('Engineering requires an absolute project path.')
     const roster = await rosterFor(owner, activeProject, { create: true })
-    const batches = await specs.overview(owner)
+    const { batches, integrations } = await specs.details(owner, activeProject, panel, signal)
+    const roleTickets = []
     const tickets = []
     let unreadable = 0
     for (const id of await storedIds(root)) {
       try {
-        const summary = await inOrder(commands, id, async () => {
+        const summary = await inOrder(commands, recordId(id), async () => {
           const wasActive = active.has(id)
-          const ticket = await find(id)
-          if (ticket?.owner !== owner || ticket.project?.repo !== repo) return
+          const ticket = await records.read(id)
+          if (ticket?.owner !== owner || !sameProject(ticket, repo)) return
           if (ticket.batch === undefined && !wasActive) await reconcileTicket(ticket)
           const attempt = ticket.attempts.at(-1)
-          return { id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate,
-            branch: attempt.branch, batch: ticket.batch,
+          if (panel) roleTickets.push(roleTicket(ticket, attempt))
+          // Members stay ready on disk after their batch incorporates them.
+          const member = integrations.get(ticket.batch)?.[ticket.id]
+          const integrated = member?.attempt === attempt.number && member?.candidate === attempt.candidate
+            ? member?.commit : undefined
+          return { id: ticket.id, integrated, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate,
+            branch: deliveryBranch(ticket), targetBranch: ticket.merge?.branch ?? (attempt.base ?? ticket.base)?.branch, batch: ticket.batch,
+            ...(ticket.batch === undefined && attempt.candidate ? { delivery: await deliveryOf(ticket, signal) } : {}),
             ...(attempt.endReason ? { endReason: attempt.endReason } : {}),
             ...(attempt.progress ? { progress: attempt.progress } : {}),
             ...(ticket.merge?.mergeCommit ? { merged: true, merge: ticket.merge } : {}) }
@@ -251,22 +284,31 @@ export function install(rt) {
         unreadable += 1
       }
     }
-    tickets.sort((left, right) => Number(left.status === 'delivered') - Number(right.status === 'delivered') || left.id.localeCompare(right.id))
-    return JSON.stringify({ repo, tracker: join(repo, '.scratch'), projects: projectState.projects,
-      roster: rosterSummary(owner, activeProject, roster),
-      tickets: tickets.slice(0, 24), ...(batches.length ? { batches } : {}),
-      ...(tickets.length > 24 ? { remaining: tickets.length - 24 } : {}), ...(unreadable ? { unreadable } : {}) })
+    const rank = item => {
+      if (item.merged) return 3
+      if (item.integrated || (item.batch && item.status === 'delivered')) return 2
+      return item.status === 'delivered' && item.delivery?.state !== 'blocked' ? 1 : 0
+    }
+    const order = (a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id)
+    tickets.sort(order)
+    batches.sort(order)
+    const summary = { repo, tracker: join(repo, '.scratch'), projects: projectState.projects,
+      roster: rosterSummary(owner, activeProject, roster), ...(unreadable ? { unreadable } : {}) }
+    if (panel) {
+      return { ...projectState, ...summary, tickets, batches, roles: rolesFor(owner, activeProject, roster, roleTickets, batches) }
+    }
+    return { ...summary, ...ticketPage(owner, repo, tickets, cursor), ...(batches.length ? { batches } : {}) }
   }
 
-  async function diff({ owner, kind, id }, signal) {
+  async function diff({ owner, kind, id, repo }, signal) {
     if (kind !== 'ticket' && kind !== 'batch') throw new Error('Choose a Ticket or batch diff.')
     if (typeof id !== 'string' || !ticketId.test(id)) throw new Error('Use a lowercase slug of at most 40 characters.')
     const project = (await projects.listState(owner, signal)).active
+    if (repo !== undefined) checkSelectedProject(project, repo)
     if (!project) throw new Error('Select an engineering project to read a delivery diff.')
     if (kind === 'batch') return specs.diff(owner, id, project)
-    const ticket = await find(id)
-    if (!ticket || ticket.owner !== owner) throw new Error('No engineering Ticket with that id.')
-    if (ticket.project?.repo !== project.repo) throw new Error('This delivery belongs to another engineering project.')
+    const ticket = await find(id, project)
+    if (!ticket || ticket.owner !== owner) throw new Error('No Ticket with that id here. It may belong to another engineering project.')
     if (ticket.batch !== undefined) throw new Error('Use the batch diff for a Ticket in a batch.')
     const attempt = ticket.attempts.at(-1)
     if (attempt?.status !== 'delivered' || typeof attempt.candidate !== 'string') {
@@ -274,13 +316,13 @@ export function install(rt) {
     }
     return {
       kind: 'ticket', id, sha: attempt.candidate,
-      diff: await recordedDiff(join(root, ticket.id, `attempt-${attempt.number}`, 'candidate.diff')),
+      diff: await recordedDiff(join(root, recordKey(ticket), `attempt-${attempt.number}`, 'candidate.diff')),
     }
   }
 
   async function save(ticket) {
     checkWrite()
-    await atomicWrite(join(root, ticket.id, 'state.json'), `${JSON.stringify(ticket, null, 2)}\n`, checkWrite)
+    await atomicWrite(join(root, recordKey(ticket), 'state.json'), `${JSON.stringify(ticket, null, 2)}\n`, checkWrite)
   }
 
   const REVIEW_AXES = ['standards', 'spec']
@@ -311,6 +353,23 @@ export function install(rt) {
       : `The Ticket branch moved from the ${reviewRequested ? 'reviewed' : 'recorded'} candidate ${reviewed} to ${final}. The final SHA ${final} has no ${listed}; the recorded evidence applies only to ${reviewed}. Adopt the final SHA before merging.`
   }
 
+  // Verifier works on a detached checkout. Keep following the original Ticket
+  // branch across adoptions, without tracking unrelated manual source branches.
+  function deliveryBranch(ticket) {
+    const attempt = ticket.attempts.at(-1)
+    if (!attempt.adopt) return attempt.branch
+    // A manual fix may come from any retained attempt, even after a later
+    // implementation failed. A previously delivered branch stays authoritative.
+    const origin = ticket.attempts.findLast(run => !run.adopt)
+    if (origin?.status === 'delivered') return origin.branch
+    const source = attempt.adopt
+    const branch = source.branch ?? source.worktreeBranch
+    // Detached sources have no branch. Old receipts only listed matching tips.
+    return ticket.attempts.findLast(run => !run.adopt && run.branch && (
+      branch === undefined ? source.branches?.includes(run.branch) : run.branch === branch
+    ))?.branch
+  }
+
   // A stored merge is the delivery record: a branch that moves later cannot
   // rewrite it. Only an unmerged Ticket follows its active branch tip.
   async function deliveryOf(ticket, signal) {
@@ -336,7 +395,9 @@ export function install(rt) {
     }
     const reviewed = typeof attempt.candidate === 'string' ? attempt.candidate : undefined
     if (!['delivered', 'rework'].includes(attempt.status) || reviewed === undefined) return { state: 'pending', reviewRequested }
-    const tip = await branchTip(ticket.project?.repo, attempt.branch, signal)
+    const observed = await observeBranch(() => branchTip(ticket.project?.repo, deliveryBranch(ticket), signal), signal)
+    if (observed.unavailable) return { state: 'blocked', ...observed, reviewRequested, verification, axes, missing }
+    const { tip } = observed
     const final = tip ?? reviewed
     const moved = tip !== undefined && tip !== reviewed
     const activeMissing = moved ? ['verification', ...REVIEW_AXES] : missing
@@ -356,7 +417,8 @@ export function install(rt) {
     const attempt = ticket.attempts.at(-1)
     return JSON.stringify({ id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage,
       endReason: attempt.endReason, progress: attempt.progress,
-      repo: ticket.project?.repo, base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: attempt.branch,
+      targetBranch: ticket.merge?.branch ?? (attempt.base ?? ticket.base).branch,
+      repo: ticket.project?.repo, base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: deliveryBranch(ticket),
       checkout: attempt.checkout, continuation: attempt.continuation, adopt: attempt.adopt,
       candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, sessions: attempt.sessions,
       bots: attempt.bots, config: attempt.config, receipt: attempt.receipt,
@@ -364,15 +426,15 @@ export function install(rt) {
       verification: attempt.status === 'running' ? undefined : attempt.verification,
       verificationCommit: attempt.verificationCommit ?? null, verificationFrom: attempt.verificationFrom,
       delivery: await deliveryOf(ticket),
-      attemptEvidence: join(root, ticket.id, `attempt-${attempt.number}`),
+      attemptEvidence: join(root, recordKey(ticket), `attempt-${attempt.number}`),
       history: ticket.attempts.map(entry => ({ number: entry.number, status: entry.status, stage: entry.stage,
         base: (entry.base ?? ticket.base).commit, worktree: entry.worktree, branch: entry.branch, checkout: entry.checkout,
         candidate: entry.candidate, verificationCommit: entry.verificationCommit ?? null, verificationFrom: entry.verificationFrom,
         continuation: entry.continuation?.sourceAttempt, adopt: entry.adopt?.commit,
         bots: entry.bots, config: entry.config, receipt: entry.receipt,
         sessions: entry.sessions, skills: entry.skills ?? [], checks: entry.checks, reviews: entry.reviews,
-        error: entry.error, evidence: join(root, ticket.id, `attempt-${entry.number}`) })),
-      merge: ticket.merge, error: attempt.error, evidence: join(root, ticket.id), retro: ticket.retro === true })
+        error: entry.error, evidence: join(root, recordKey(ticket), `attempt-${entry.number}`) })),
+      merge: ticket.merge, error: attempt.error, evidence: join(root, recordKey(ticket)), retro: ticket.retro === true })
   }
 
   // What each role is doing, read from the Tickets and batches: the same Session ids
@@ -405,22 +467,10 @@ export function install(rt) {
     return work
   }
 
-  async function roleTickets(owner, repo) {
-    const tickets = []
-    for (const id of await storedIds(root)) {
-      try {
-        const ticket = await find(id)
-        if (ticket?.owner !== owner || ticket.project?.repo !== repo) continue
-        const attempt = ticket.attempts.at(-1)
-        if (!attempt) continue
-        tickets.push({ id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, batch: ticket.batch,
-          adopt: attempt.adopt !== undefined, bots: attempt.bots ?? {}, sessions: attempt.sessions ?? {}, reviews: attempt.reviews ?? {},
-          sessionHistory: ticket.attempts.flatMap(entry => Object.entries(entry.sessions ?? {}).map(([role, sessionId]) => ({ attempt: entry.number, role, sessionId }))) })
-      } catch (error) {
-        rt.warn('engineering: could not read %s for the role state: %s', id, error)
-      }
-    }
-    return tickets
+  function roleTicket(ticket, attempt) {
+    return { id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, batch: ticket.batch,
+      adopt: attempt.adopt !== undefined, bots: attempt.bots ?? {}, sessions: attempt.sessions ?? {}, reviews: attempt.reviews ?? {},
+      sessionHistory: ticket.attempts.flatMap(entry => Object.entries(entry.sessions ?? {}).map(([role, sessionId]) => ({ attempt: entry.number, role, sessionId }))) }
   }
 
   // The engineering roles as the panel shows them: the real Bot behind each role, the
@@ -467,9 +517,9 @@ export function install(rt) {
     const finished = Promise.resolve().then(() => execute(ticket, attempt, signal)).catch(error => {
       rt.warn('engineering: could not settle %s: %s', ticket.id, error)
     }).finally(() => {
-      if (active.get(ticket.id)?.runId === attempt.runId) active.delete(ticket.id)
+      if (active.get(recordKey(ticket))?.runId === attempt.runId) active.delete(recordKey(ticket))
     })
-    active.set(ticket.id, { runId: attempt.runId, work: attempt.work, controller, finished })
+    active.set(recordKey(ticket), { runId: attempt.runId, work: attempt.work, controller, finished })
     return finished
   }
 
@@ -572,9 +622,9 @@ export function install(rt) {
   const batchWorkId = id => `batch:${id}:merge`
   function openBatchWork(batch, roster) {
     if (roster === undefined || batch.bots?.merger === undefined || typeof rt.openWork !== 'function') return
-    const work = batchWorkId(batch.id)
+    const work = batchWorkId(recordKey(batch))
     if (rt.state?.works?.[work] !== undefined) return
-    const parent = batchParentId(batch.id)
+    const parent = batchParentId(recordKey(batch))
     rt.openWork(parent, { to: batch.owner, name: batch.id })
     rt.openWork(work, { from: batch.owner, to: batch.bots.merger, parent, name: batch.id })
     batch.work = work
@@ -607,7 +657,7 @@ export function install(rt) {
   }
 
   async function execute(ticket, attempt, signal) {
-    const directory = join(root, ticket.id, `attempt-${attempt.number}`)
+    const directory = join(root, recordKey(ticket), `attempt-${attempt.number}`)
     let writing = Promise.resolve()
     const persist = () => {
       const pending = writing.then(() => save(ticket))
@@ -676,7 +726,10 @@ export function install(rt) {
       const standardsText = base.standards
         ? `Pinned repository standards\n${promptEvidence(base.standards, standardsPath)}`
         : 'No repository standards file was present in the pinned commit.'
-      const priorFindings = prior === undefined ? '' : `\nPrevious attempt to address\n${JSON.stringify({ reviews: prior.reviews, error: prior.error, integration: attempt.retryReason })}`
+      const priorFindings = prior === undefined ? '' : 'Previous attempt to address\n' + JSON.stringify({
+        findings: REVIEW_AXES.flatMap(axis => prior.reviews?.[axis]?.findings ?? []),
+        error: prior.error, integration: attempt.retryReason,
+      })
       let verification = ''
       let candidate
       let reviewerCwd
@@ -716,6 +769,7 @@ export function install(rt) {
           `Source branch ${source.branch ?? 'not supplied'}`,
           `Source branch tip ${source.branchTip ?? 'not recorded'}`,
           `Source worktree ${source.worktree ?? 'not supplied'}`,
+          `Checked out branch ${source.worktreeBranch === null ? 'detached' : source.worktreeBranch ?? 'not supplied'}`,
           `Local branches at the completion: ${source.branches.join(', ') || 'none'}`,
           `Diff bytes ${source.diff.length}`,
         ].join('\n') + '\n')
@@ -738,7 +792,7 @@ export function install(rt) {
             'Use the verify-candidate Skill to choose project checks and report their real results on the fixed SHA. Keep tracked files and branches intact.',
             ...(verifierBot === undefined ? [] : [`You work as ${verifierBot.name}.`]),
             `Approved base ${base.commit}\nManual candidate ${source.commit}`,
-            `Source provenance\n${JSON.stringify({ branch: source.branch, branchTip: source.branchTip, worktree: source.worktree, branches: source.branches })}`,
+            `Source provenance\n${JSON.stringify(provenance(source))}`,
             standardsText,
             `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`,
           ].join('\n\n'),
@@ -776,7 +830,13 @@ export function install(rt) {
             : 'Re-run the project verification commands for this attempt before finishing.',
         ].join('\n')
         const implementerBot = requireBot('implementer', 'Implementer')
+        const previousCandidate = prior?.status === 'rework' && (prior.base ?? ticket.base).commit === base.commit
+          && COMMIT_SHA.test(prior.candidate)
+          ? `This checkout starts at the approved base ${base.commit}. Inspect the previous candidate with git diff ${base.commit}...${prior.candidate}. Reuse the parts that still satisfy the Ticket and preserve earlier fixes. Address the blockers, then verify the new result.`
+          : ''
+        const note = commitNote(ticket.id, rt.redactSecrets)
         const implResult = await runSession({
+          tools: [note.tool],
           title: `${ticket.id} Implementer`, cwd: checkout.path, route: attempt.route, role: 'implement',
           record: recordSession('implementer'), signal,
           ...(implementerBot === undefined ? {} : { bot: implementerBot, task: taskOf('implementer') }),
@@ -791,9 +851,12 @@ export function install(rt) {
           prompt: [
             'Engineering Implementer. Work only on this Ticket inside your isolated Git worktree.',
             'Use the implement Skill for the assigned scope. Select supporting Skills such as tdd when the change warrants them. Use the standard file, search, and sandboxed bash tools to change project files and run project checks.',
-            'Leave clean changes in the worktree (or commit on this branch). The Host will verify worktree safety, create the candidate commit if needed, and pass your verification command log and Git diff to independent Standards and Spec reviewers.',
+            CHECK_GUIDANCE,
+            'Leave changes in the worktree or commit on this branch. The Host checks the worktree and creates a commit if needed.',
+            'For a Host-created commit, suggest a short public subject and reason with engineering_commit_message. Follow project conventions. Omit personal data, local paths, raw prompts and logs.',
             ...(implementerBot === undefined ? [] : [`You work as ${implementerBot.name}.`]),
             retainedText,
+            previousCandidate,
             standardsText,
             `Approved Spec\n${ticket.spec}`, `Approved Ticket\n${ticket.body}`, priorFindings,
           ].filter(Boolean).join('\n\n'),
@@ -808,7 +871,7 @@ export function install(rt) {
           throw new Error(`The Implementer ended with ${unfinished.length} verification command(s) still running or stopped; the Ticket cannot be delivered from partial evidence.`)
         }
 
-        candidate = await checkout.commit()
+        candidate = await checkout.commit(note.message())
         verifyCandidate = () => checkout.verifyCandidate(candidate.commit)
       }
 
@@ -901,7 +964,7 @@ export function install(rt) {
           await settleAttemptWork(ticket, attempt, receipt)
         }
       } finally {
-        if (active.get(ticket.id)?.runId === attempt.runId) active.delete(ticket.id)
+        if (active.get(recordKey(ticket))?.runId === attempt.runId) active.delete(recordKey(ticket))
       }
     })
   }
@@ -927,7 +990,7 @@ export function install(rt) {
   // is closed so the next Chief turn can report the interruption from the Ticket.
   async function reconcileTicket(current) {
     const previous = current?.attempts.at(-1)
-    if (previous === undefined || active.has(current.id)
+    if (previous === undefined || active.has(recordKey(current))
       || closing || rt.readOnly() !== undefined || !rt.ownsHomeLock()) return current
     if (previous.status === 'running') {
       previous.status = 'interrupted'
@@ -952,8 +1015,9 @@ export function install(rt) {
     return current
   }
 
-  async function initializeTicket(ticket) {
-    const directory = join(root, ticket.id)
+  async function initializeTicket(input) {
+    const ticket = await records.allocate(input)
+    const directory = join(root, recordKey(ticket))
     await mkdir(directory, { recursive: true, mode: 0o700 })
     await atomicWrite(join(directory, 'spec.md'), `${ticket.spec}\n`)
     await atomicWrite(join(directory, 'ticket.md'), `${ticket.body}\n`)
@@ -980,7 +1044,7 @@ export function install(rt) {
         if (task.resume) runSession.checkResume(attempt.bots[role], task, prior.worktree)
       }
       if (ticket.batch !== undefined) {
-        const batchWork = batchWorkId(ticket.batch)
+        const batchWork = ticket.batchWork ?? batchWorkId(ticket.batch)
         if (rt.state?.works?.[batchWork] !== undefined && attempt.bots.merger !== undefined) {
           attempt.workParent = batchWork
           attempt.workFrom = attempt.bots.merger
@@ -995,8 +1059,8 @@ export function install(rt) {
 
   function readMember(batch, id, reconcile) {
     const read = async () => {
-      const wasActive = active.has(id)
-      const ticket = await find(id)
+      const ticket = await find(id, batch.project)
+      const wasActive = ticket && active.has(recordKey(ticket))
       if (ticket && (ticket.batch !== batch.id || ticket.owner !== batch.owner)) throw new Error('A batch Ticket id is already in use.')
       if (reconcile && !wasActive) await reconcileTicket(ticket)
       return ticket
@@ -1037,7 +1101,7 @@ export function install(rt) {
     const changed = await retained.changes()
     const evidence = {}
     for (const name of ['implementer.md', 'verification.md', 'verification.json', 'candidate.diff']) {
-      evidence[name] = await exists(join(root, current.id, `attempt-${previous.number}`, name))
+      evidence[name] = await exists(join(root, recordKey(current), `attempt-${previous.number}`, name))
     }
     return {
       base: sourceBase,
@@ -1059,9 +1123,9 @@ export function install(rt) {
   function beginMember(batch, member, base, signal, retry) {
     return inOrder(commands, member.id, async () => {
       let ticket = await readMember(batch, member.id)
-      if (active.has(member.id)) throw new Error('The batch Ticket is already running.')
+      if (ticket && active.has(recordKey(ticket))) throw new Error('The batch Ticket is already running.')
       if (!ticket) {
-        ticket = await initializeTicket({ id: member.id, batch: batch.id, owner: batch.owner,
+        ticket = await initializeTicket({ id: member.id, batch: batch.id, batchWork: batch.work, owner: batch.owner,
           project: { ...batch.project }, base, spec: batch.spec, body: member.ticket, review: member.review })
       }
       if (retry?.resume) {
@@ -1075,9 +1139,11 @@ export function install(rt) {
     })
   }
 
-  async function mergeTicketCore({ owner, id, confirm, targetBranch, acceptEvidenceFor }, signal) {
-    const wasActive = active.has(id)
-    const current = await find(id)
+  async function mergeTicketCore({ owner, id, repo, confirm, expectedCommit, targetBranch, acceptEvidenceFor }, signal) {
+    const project = await resolveProject(owner, signal)
+    checkSelectedProject(project, repo)
+    const current = await find(id, project)
+    const wasActive = current && active.has(recordKey(current))
     if (!current) throw new Error('No engineering Ticket with that id.')
     if (current.owner !== owner) throw new Error('This Ticket belongs to another Main Bot.')
     if (!wasActive) await reconcileTicket(current)
@@ -1089,19 +1155,20 @@ export function install(rt) {
     if (!last?.candidate || !['delivered', 'rework'].includes(last.status)) {
       throw new Error('Merge requires a delivered Ticket or an explicitly accepted rework candidate.')
     }
+    checkMergeApproval(expectedCommit, last.candidate)
     if (current.merge?.mergeCommit) return current
     if (acceptEvidenceFor !== undefined && acceptEvidenceFor !== last.candidate) {
       throw new Error('Acceptance must name the exact candidate in the current Ticket receipt.')
     }
     const delivery = await deliveryOf(current, signal)
-    const accepted = delivery.state === 'blocked' && !delivery.moved && acceptEvidenceFor === last.candidate
+    const accepted = delivery.state === 'blocked' && !delivery.moved && !delivery.unavailable && acceptEvidenceFor === last.candidate
     if (delivery.state !== 'ready' && !accepted) {
       throw new Error(delivery.reason ?? 'The Ticket is not ready for delivery.')
     }
     // The delivered attempt may have started from a newer base than the Ticket's
     // original base; merge, clean up, and report from that same attempt base.
     const base = last.base ?? current.base
-    const result = await mergeDelivered(current.project.repo, { branch: last.branch, commit: last.candidate, base, targetBranch }, signal)
+    const result = await mergeDelivered(current.project.repo, { branch: deliveryBranch(current), commit: last.candidate, base, targetBranch, subject: 'Merge ticket', id: current.id, redact: rt.redactSecrets }, signal)
     await removeTicketCheckout(current.project, base, last.checkout ?? `${current.id}-${last.runId}`, last.candidate)
       .catch(error => rt.warn('engineering: could not clean merged Ticket %s: %s', current.id, error))
     current.merge = { ...result, ...(base?.commit ? { base: base.commit } : {}), mergedAt: Date.now() }
@@ -1116,20 +1183,22 @@ export function install(rt) {
   }
 
   async function handle(args, exec, owner) {
-    if (args.action === 'merge') return report(await mergeTicketCore({ owner, id: args.id, confirm: args.confirm,
-      targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal))
-    const wasActive = active.has(args.id)
-    const current = await find(args.id)
+    if (args.action === 'merge') return report(await mergeTicketCore({ owner, id: args.id, repo: args.repo, confirm: args.confirm,
+      expectedCommit: args.expectedCommit, targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal))
+    const project = await resolveProject(owner, exec.signal)
+    await records.checkActionProject(args, project, exec.signal)
+    const current = await find(args.id, project)
+    const wasActive = current && active.has(recordKey(current))
     if (current && current.owner !== owner) throw new Error('This Ticket belongs to another Main Bot.')
     if (!wasActive) await reconcileTicket(current)
     const previous = current?.attempts.at(-1)
     if (args.action === 'status') return current ? report(current) : 'No engineering Ticket with that id.'
     if (closing) throw new Error('The engineering Host is stopping.')
     checkWrite()
-    if (current?.batch || (args.action === 'start' && await specs.reserved(args.id))) throw new Error('Use engineering_spec to change this batch Ticket.')
+    if (current?.batch || (args.action === 'start' && await specs.reserved(args.id, project))) throw new Error('Use engineering_spec to change this batch Ticket.')
     if (args.action === 'retro') {
       if (current?.attempts.at(-1).status !== 'delivered') throw new Error('Retro requires a delivered Ticket.')
-      await atomicWrite(join(root, args.id, 'retro.md'), `${requiredText(args.text, 'Retro')}\n`)
+      await atomicWrite(join(root, recordKey(current), 'retro.md'), `${requiredText(args.text, 'Retro')}\n`)
       current.retro = true
       await save(current)
       return report(current)
@@ -1181,7 +1250,7 @@ export function install(rt) {
       // A delivered but unmerged Ticket can take its full final branch tip back
       // through adopt when a commit landed after delivery. The new attempt
       // verifies the new tip and follows the Ticket's review choice.
-      let drifted = false
+      const movedBranch = previous?.adopt || previous?.status === 'delivered' ? deliveryBranch(current) : undefined
       if (previous?.status === 'delivered') {
         const delivery = await deliveryOf(current, exec.signal)
         if (current.merge?.mergeCommit || delivery.moved !== true) {
@@ -1190,30 +1259,28 @@ export function install(rt) {
         if (commit !== delivery.final) {
           throw new Error('Adopt must name the current final branch tip of this Ticket after a post-review commit.')
         }
-        if (args.sourceBranch !== undefined && args.sourceBranch !== previous.branch) {
-          throw new Error('The adopt source branch must be the Ticket branch that moved after review.')
-        }
-        drifted = true
       }
-      const source = await manualCandidate(current.project.repo, current.base.commit, commit,
-        { branch: args.sourceBranch || (drifted ? previous.branch : undefined),
+      if (movedBranch && args.sourceBranch !== undefined && args.sourceBranch !== movedBranch) {
+        throw new Error('The adopt source branch must be the Ticket branch that moved after review.')
+      }
+      const base = movedBranch ? previous.base ?? current.base : current.base
+      const source = await manualCandidate(current.project.repo, base.commit, commit,
+        { branch: args.sourceBranch || movedBranch,
           worktree: args.sourceWorktree || undefined }, exec.signal)
-      if (drifted && source.branchTip !== commit) {
+      if (movedBranch && source.branchTip !== commit) {
         throw new Error('Adopt the full final branch tip after a post-review commit; an earlier commit would leave the final SHA unreviewed.')
       }
       await begin(current, routeOf(exec), exec.signal, {
-        base: current.base,
+        base,
         stage: 'verification',
         checkout: `adopt-${randomUUID()}`,
-        adopt: { commit, base: current.base.commit, branch: source.branch, branchTip: source.branchTip,
-          worktree: source.worktree, branches: source.branches },
+        adopt: { commit, base: base.commit, ...provenance(source) },
       })
       return report(current)
     }
     const route = routeOf(exec)
     let ticket = current
     if (!ticket) {
-      const project = await resolveProject(owner, exec.signal)
       if (!project) throw new Error('No active engineering project. Register or select a Git repository with engineering_project first.')
       const spec = requiredText(args.spec, 'Spec')
       const body = requiredText(args.ticket, 'Ticket')
@@ -1253,6 +1320,7 @@ export function install(rt) {
     name: 'engineering_ticket', description: 'Read the active project overview, start an approved Ticket, check one Ticket, resume the same Bot conversation in its retained worktree or rerun incomplete checks on an adopted SHA, adopt a manually finished local commit, rework a specific attempt, merge a delivered Ticket, or save a delivery retrospective.',
     parameters: {
       action: { type: 'string', enum: ['overview', 'start', 'status', 'resume', 'adopt', 'rework', 'retro', 'merge'], required: true },
+      cursor: textParam('Pass nextCursor from the previous overview to read more Tickets in the same project.'),
       id: { type: 'string', description: 'Stable lowercase Ticket slug, required for actions other than overview' },
       spec: textParam('Approved Spec Markdown for start'), ticket: textParam('Approved Ticket Markdown for start'),
       review: { type: 'boolean', description: 'Run independent Standards and Spec review for this Ticket (default true for start)' },
@@ -1262,6 +1330,8 @@ export function install(rt) {
       sourceWorktree: textParam('Registered worktree path that proves where the manual completion came from'),
       text: textParam('Evidence-based retrospective Markdown for retro'),
       confirm: { type: 'boolean', description: 'Explicit user confirmation for merge, resume, or adopt' },
+      repo: textParam('Exact project root from the intended receipt when changing existing work. Required for merge and for changes to a shared id.'),
+      expectedCommit: textParam('Required for merge. Full candidate SHA the user confirmed, from the Ticket receipt.'),
       acceptEvidenceFor: textParam('Exact unchanged candidate SHA from the current Ticket receipt when the user explicitly accepts its recorded evidence gaps'),
       targetBranch: { type: 'string', description: 'Optional target branch name for merge' },
     }, output,
@@ -1269,7 +1339,7 @@ export function install(rt) {
       await rt.refresh()
       const owner = ownerOf(exec.agent)
       if (owner === undefined) throw new Error('Only a Main Bot can manage engineering Tickets in its own chat.')
-      if (args.action === 'overview') return overview(owner, exec.signal)
+      if (args.action === 'overview') return JSON.stringify(await overview(owner, exec.signal, { cursor: args.cursor }))
       if (typeof args.id !== 'string' || !ticketId.test(args.id)) throw new Error('Use a lowercase Ticket slug of at most 40 characters.')
       const request = () => inOrder(commands, args.id, () => handle(args, exec, owner))
       return args.action === 'start' ? admit(request) : request()
@@ -1307,25 +1377,13 @@ export function install(rt) {
     prepareRosters,
     async recover() {
       if (closing || rt.readOnly() !== undefined || !rt.ownsHomeLock()) return
-      await Promise.all((await storedIds(root)).map(id => inOrder(commands, id, async () => {
-        const ticket = await find(id)
+      await Promise.all((await storedIds(root)).map(id => inOrder(commands, recordId(id), async () => {
+        const ticket = await records.read(id)
         if (ticket?.batch === undefined) await reconcileTicket(ticket)
       })))
       await specs.recover()
     },
-    async state(owner, signal) {
-      const [projectState, summaryText, batches] = await Promise.all([
-        projects.listState(owner, signal),
-        overview(owner, signal),
-        specs.details(owner, signal),
-      ])
-      const summary = JSON.parse(summaryText)
-      const roster = projectState.active ? await rosterFor(owner, projectState.active, { create: true }) : undefined
-      const roles = projectState.active
-        ? rolesFor(owner, projectState.active, roster, await roleTickets(owner, projectState.active.repo), batches)
-        : null
-      return { ...projectState, ...summary, batches, roles }
-    },
+    state: (owner, signal) => overview(owner, signal, { panel: true }),
     registerProject,
     selectProject,
     removeProject: args => projects.remove(args),

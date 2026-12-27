@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { dialogue } from '../dev/engineering-fixture.mjs'
 import { engineeringReply } from '../dev/engineering-mock.mjs'
 import { initialEngineeringProject, install } from '../src/host/engineering.js'
 import { reviewPair, reviewResult, sessionRunner } from '../src/host/engineering-sessions.js'
@@ -62,23 +63,78 @@ test('project overview reads fresh Ticket summaries for this Main and configured
   assert.deepEqual(archived, [])
   assert.equal((await read()).attempts[0].status, 'running')
   await put({ id: 'case', attempts: [{ number: 1, status: 'rework', stage: 'review', candidate: 'candidate' }] })
-  assert.deepEqual(JSON.parse(await call('overview')).tickets,
-    [{ id: 'case', attempt: 1, status: 'rework', stage: 'review', candidate: 'candidate' }])
+  const [updated] = JSON.parse(await call('overview')).tickets
+  assert.equal(updated.delivery.state, 'blocked')
+  const { delivery, ...summary } = updated
+  assert.deepEqual(summary, { id: 'case', attempt: 1, status: 'rework', stage: 'review', candidate: 'candidate' })
+})
+
+test('overview keeps work ahead of merged history and can reach every Ticket', async t => {
+  const { open, put } = await storedTicket(t, 'delivered')
+  const { call } = open({ readOnly: true })
+  for (let i = 0; i < 30; i++) {
+    await put({ id: 'archive-' + i, merge: { mergeCommit: 'a'.repeat(40) } })
+  }
+  const first = JSON.parse(await call('overview'))
+  assert.equal(first.tickets[0].id, 'case', 'unmerged work comes first')
+  assert.equal(first.remaining, 7)
+  assert.equal(typeof first.nextCursor, 'string')
+  assert.equal(first.tickets.length, 24)
+  const last = JSON.parse(await call('overview', { cursor: first.nextCursor }))
+  assert.equal(last.tickets.length, 7)
+  assert.equal(last.nextCursor, undefined)
+  assert.equal(new Set([...first.tickets, ...last.tickets].map(t => t.id)).size, 31)
+})
+
+test('a history cursor cannot cross to another project with the same Ticket order', async t => {
+  async function list() {
+    const { open, put } = await storedTicket(t, 'delivered')
+    const { call } = open({ readOnly: true })
+    for (let i = 0; i < 50; i++) await put({ id: 'entry-' + i })
+    return async args => JSON.parse(await call('overview', args))
+  }
+  const a = await list()
+  const b = await list()
+  const first = await a()
+  await assert.rejects(b({ cursor: first.nextCursor }), /changed.*first page/i)
+  await assert.rejects(a({ cursor: '24' }), /invalid/i)
+  const second = await a({ cursor: first.nextCursor })
+  const third = await a({ cursor: second.nextCursor })
+  assert.equal(third.tickets.length, 3)
+  assert.equal(third.nextCursor, undefined)
+  assert.equal(new Set([first, second, third].flatMap(page => page.tickets.map(ticket => ticket.id))).size, 51)
+})
+
+test('a changed work list cannot silently skip a Ticket between overview pages', async t => {
+  const { open, put } = await storedTicket(t, 'delivered')
+  const { call } = open({ readOnly: true })
+  for (let i = 0; i < 24; i++) await put({ id: 'ticket-' + String(i).padStart(2, '0') })
+  const first = JSON.parse(await call('overview'))
+  assert.equal(first.remaining, 1)
+  assert.equal(first.tickets[0].id, 'case')
+  await put({ id: 'case', merge: { mergeCommit: 'a'.repeat(40) } })
+  await assert.rejects(call('overview', { cursor: first.nextCursor }), /changed.*first page/i)
+  const updated = JSON.parse(await call('overview'))
+  assert.ok(updated.tickets.some(item => item.id === 'ticket-23'))
+  const last = JSON.parse(await call('overview', { cursor: updated.nextCursor }))
+  assert.deepEqual(last.tickets.map(item => item.id), ['case'])
 })
 
 test('a settled Ticket keeps its reply pending until Chief can receive it after a restart', async t => {
-  const { open, put, read } = await storedTicket(t, 'failed')
+  const { open, put, read, home, repo } = await storedTicket(t, 'failed')
   await put({ id: 'case', attempts: [{
     number: 1, runId: 'old-run', status: 'failed', stage: 'implementation',
     work: 'old-run', workParent: 'old-run:ticket', bots: { implementer: 'implementer' },
   }] })
   const works = { 'old-run': { from: 'main', to: 'implementer' }, 'old-run:ticket': { open: ['old-run'] } }
   const deliveryIds = []
+  const roots = []
   const runtime = {
     state: { works },
     botOf: id => ({ name: id }),
     closeWork: id => { delete works[id] },
-    deliver: async ({ exchangeId, fromId, toId }) => {
+    deliver: async ({ exchangeId, fromId, toId, text }) => {
+      roots.push(JSON.parse(text.split('\n').at(-1)).repo)
       assert.equal(fromId, 'implementer')
       assert.equal(toId, 'main')
       deliveryIds.push(exchangeId)
@@ -90,8 +146,12 @@ test('a settled Ticket keeps its reply pending until Chief can receive it after 
   const receipt = (await read()).attempts[0].receipt
   assert.ok(receipt?.exchangeId, 'a terminal state with a live wait recovers its receipt')
   assert.equal(receipt.deliveredAt, undefined)
+  const alias = join(home, 'project-alias')
+  await symlink(repo, alias, 'junction')
+  await put({ ...await read(), project: { repo: alias }, base: { repo, commit: 'base' } })
   const restarted = open({ runtime })
   await restarted.rt.engineering.recover()
+  assert.deepEqual(roots, [repo, repo])
   assert.deepEqual(deliveryIds, [receipt.exchangeId, receipt.exchangeId])
   assert.ok((await read()).attempts[0].receipt.deliveredAt)
   assert.deepEqual(works, {})
@@ -122,6 +182,15 @@ test('a Host restart records the interrupted Ticket for the next Chief turn', as
   assert.deepEqual(works, {})
   assert.equal(JSON.parse(await call('status')).status, 'interrupted')
   assert.deepEqual(deliveries, [])
+})
+
+test('the scripted model sends only the SHA attached to the merge request', () => {
+  const expectedCommit = 'a'.repeat(40)
+  const repo = '/tmp/project area'
+  const content = [`Context ${'b'.repeat(40)}`, `${dialogue.merge} ${expectedCommit} ${JSON.stringify(repo)}`, 'Current project'].join('\n')
+  const [reply] = engineeringReply([{ role: 'user', content }], new Set(), '')
+  assert.equal(reply.input.expectedCommit, expectedCommit)
+  assert.equal(reply.input.repo, repo)
 })
 
 test('the scripted model reads an engineering receipt followed by DSH session context', () => {
@@ -252,6 +321,19 @@ test('engineering tools mount for Main Bot without static config and stay scoped
   assert.match(guidance, /engineering_ticket overview/)
   assert.match(guidance, /scope correction/)
   assert.match(guidance, /When a milestone settles/)
+  assert.match(guidance, /optional improvements .*separate/i)
+  assert.match(guidance, /current Git .*external/i)
+  assert.match(guidance, /nextCursor/)
+  assert.match(guidance, /fresh checkout/)
+  assert.match(guidance, /regression test.*expected result.*one-off/i)
+  assert.match(guidance, /decisions .*superseded/i)
+  assert.match(guidance, /batch.*new .*batch/i)
+  assert.match(guidance, /grilling.*before.*implementation.*no installation/i)
+  assert.match(guidance, /one .*decision.*defaults/i)
+  assert.match(guidance, /delegated.*choose/i)
+  assert.match(guidance, /user-visible.*implementation choices/i)
+  assert.match(guidance, /publication.*out of .*content/i)
+  assert.match(guidance, /diagnosing-bugs.*reproduce/i)
 })
 
 test('engineering roles follow the formal Ticket stage and keep Main identity', async t => {
@@ -663,16 +745,16 @@ test('delivered standalone Ticket merges via --no-ff only after explicit confirm
     attempts: [{ number: 1, runId: 'run-1', status: 'delivered', stage: 'delivered', worktree: checkout.path, branch: checkout.branch, candidate: commit, verification: '$ npm test [status: ok]', checks: { commands: 1, failedCommands: 0 }, reviews: { standards: { verdict: 'pass', findings: [] }, spec: { verdict: 'pass', findings: [] } } }],
   }))
 
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'feat-1' }), /explicit confirmation/i)
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'feat-1', confirm: true }, 'worker'), /Main Bot/)
+  await assert.rejects(call('engineering_ticket', { action: 'merge', repo, id: 'feat-1' }), /explicit confirmation/i)
+  await assert.rejects(call('engineering_ticket', { action: 'merge', repo, id: 'feat-1', confirm: true, expectedCommit: commit }, 'worker'), /Main Bot/)
   assert.equal(execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), baseCommit)
 
   execFileSync('git', ['-C', repo, 'switch', '-qc', 'maintenance'])
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'feat-1', confirm: true }), /expected/)
+  await assert.rejects(call('engineering_ticket', { action: 'merge', repo, id: 'feat-1', confirm: true, expectedCommit: commit }), /expected/)
   assert.equal(execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), baseCommit)
   execFileSync('git', ['-C', repo, 'switch', '-q', targetBranch])
 
-  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'feat-1', confirm: true }))
+  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', repo, id: 'feat-1', confirm: true, expectedCommit: commit }))
   assert.equal(merged.merge.branch, targetBranch)
   assert.equal(merged.merge.merged, commit)
   assert.equal(execFileSync('git', ['-C', repo, 'show', '-s', '--format=%P', merged.merge.mergeCommit], { encoding: 'utf8' }).trim(), `${baseCommit} ${commit}`)
@@ -680,7 +762,7 @@ test('delivered standalone Ticket merges via --no-ff only after explicit confirm
   assert.doesNotMatch(execFileSync('git', ['-C', repo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' }), /feat-1-run-1/)
 
   // Idempotent on repeat merge
-  const again = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'feat-1', confirm: true, targetBranch }))
+  const again = JSON.parse(await call('engineering_ticket', { action: 'merge', repo, id: 'feat-1', confirm: true, expectedCommit: commit, targetBranch }))
   assert.equal(again.merge.mergeCommit, merged.merge.mergeCommit)
 
   // Non-delivered ticket rejected
@@ -694,7 +776,7 @@ test('delivered standalone Ticket merges via --no-ff only after explicit confirm
       attempts: [{ number: 1, status: 'rework', stage: 'review' }],
     }))
   })
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'not-ready', confirm: true }), /delivered/i)
+  await assert.rejects(call('engineering_ticket', { action: 'merge', repo, id: 'not-ready', confirm: true }), /delivered/i)
 })
 
 test('a delivered Ticket merges, cleans, and reports from its attempt base when the Ticket base is stale', async t => {
@@ -745,7 +827,7 @@ test('a delivered Ticket merges, cleans, and reports from its attempt base when 
     }],
   }))
 
-  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'feat-attempt', confirm: true }))
+  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', repo, id: 'feat-attempt', confirm: true, expectedCommit: commit }))
   assert.equal(merged.base, attemptBase)
   assert.equal(merged.merge.merged, commit)
   assert.equal(execFileSync('git', ['-C', repo, 'show', '-s', '--format=%P', merged.merge.mergeCommit], { encoding: 'utf8' }).trim(), `${attemptBase} ${commit}`)
@@ -812,10 +894,12 @@ test('delivery waits for the final SHA to match the reviewed candidate, then mer
   assert.equal(blocked.delivery.final, moved)
   assert.equal(blocked.delivery.reviewed, reviewed)
   assert.deepEqual(blocked.delivery.missing, ['verification', 'standards', 'spec'])
+  const overview = JSON.parse(await call('engineering_ticket', { action: 'overview' }))
+  assert.deepEqual(overview.tickets[0].delivery, blocked.delivery, 'Chief sees the same drift as the status report')
   assert.match(blocked.delivery.reason, new RegExp(`final SHA ${moved}`))
   assert.match(blocked.delivery.reason, new RegExp(`reviewed candidate ${reviewed}`))
 
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'final-sha', confirm: true }), error =>
+  await assert.rejects(call('engineering_ticket', { action: 'merge', repo, id: 'final-sha', confirm: true, expectedCommit: reviewed }), error =>
     error.message.includes(`final SHA ${moved}`) && /project verification/.test(error.message)
       && /Standards review/.test(error.message) && /Spec review/.test(error.message))
   assert.equal(execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), baseCommit)
@@ -824,7 +908,7 @@ test('delivery waits for the final SHA to match the reviewed candidate, then mer
   execFileSync('git', ['-C', checkout.path, 'reset', '--hard', reviewed])
   assert.equal(JSON.parse(await call('engineering_ticket', { action: 'status', id: 'final-sha' })).delivery.state, 'ready')
 
-  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'final-sha', confirm: true }))
+  const merged = JSON.parse(await call('engineering_ticket', { action: 'merge', repo, id: 'final-sha', confirm: true, expectedCommit: reviewed }))
   assert.equal(merged.merge.merged, reviewed)
   assert.equal(merged.delivery.state, 'merged')
   assert.equal(merged.attempt, 1)
@@ -840,7 +924,7 @@ test('delivery waits for the final SHA to match the reviewed candidate, then mer
   assert.equal(afterMove.delivery.state, 'merged')
   assert.equal(afterMove.delivery.final, reviewed)
   assert.equal(afterMove.delivery.reviewed, reviewed)
-  const replay = JSON.parse(await call('engineering_ticket', { action: 'merge', id: 'final-sha', confirm: true }))
+  const replay = JSON.parse(await call('engineering_ticket', { action: 'merge', repo, id: 'final-sha', confirm: true, expectedCommit: reviewed }))
   assert.equal(replay.merge.mergeCommit, merged.merge.mergeCommit)
   assert.equal(replay.delivery.state, 'merged')
   assert.equal(replay.delivery.final, reviewed)
@@ -897,7 +981,7 @@ test('delivery names the missing verification or review axis for the final candi
   assert.equal(noVerification.delivery.state, 'blocked')
   assert.deepEqual(noVerification.delivery.missing, ['verification'])
   assert.equal(noVerification.delivery.axes.standards, 'pass')
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'evidence', confirm: true }),
+  await assert.rejects(call('engineering_ticket', { action: 'merge', repo, id: 'evidence', confirm: true, expectedCommit: candidate }),
     /final SHA .* missing project verification/)
 
   await put({ verification: '$ npm test [status: ok]\n$ npm run build [status: unknown]',
@@ -905,7 +989,7 @@ test('delivery names the missing verification or review axis for the final candi
     reviews: { standards: pass, spec: pass } })
   const unfinished = JSON.parse(await call('engineering_ticket', { action: 'status', id: 'evidence' }))
   assert.deepEqual(unfinished.delivery.missing, ['verification'])
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'evidence', confirm: true }),
+  await assert.rejects(call('engineering_ticket', { action: 'merge', repo, id: 'evidence', confirm: true, expectedCommit: candidate }),
     /missing project verification/)
 
   await put({ verification: '$ npm test [status: ok]\n$ npm test -- suite [status: failed (exit 1)]',
@@ -927,7 +1011,7 @@ test('delivery names the missing verification or review axis for the final candi
   assert.equal(singleAxis.delivery.state, 'blocked')
   assert.deepEqual(singleAxis.delivery.missing, ['spec'])
   assert.equal(singleAxis.delivery.verification, 'recorded')
-  await assert.rejects(call('engineering_ticket', { action: 'merge', id: 'evidence', confirm: true }), error =>
+  await assert.rejects(call('engineering_ticket', { action: 'merge', repo, id: 'evidence', confirm: true, expectedCommit: candidate }), error =>
     /Spec review/.test(error.message) && !/Standards review/.test(error.message))
 
   await put({ verification: '$ npm test [status: ok]', checks: { commands: 1, failedCommands: 0 },
@@ -956,6 +1040,10 @@ test('each review must give a structured, unambiguous verdict', () => {
   assert.deepEqual(reviewResult('{"verdict":"rework","findings":["index.js:7 uses let without reassignment"]}'), {
     verdict: 'rework', findings: ['index.js:7 uses let without reassignment'],
   })
+  const advice = { verdict: 'pass', findings: [], suggestions: ['index.js:4 possible duplication'] }
+  assert.deepEqual(reviewResult(JSON.stringify(advice)), advice)
+  assert.deepEqual(reviewResult(JSON.stringify({ ...advice, suggestions: ['', ...advice.suggestions] })), advice)
+  assert.deepEqual(reviewResult(JSON.stringify({ ...advice, suggestions: null })), { verdict: 'pass', findings: [] })
   assert.throws(() => reviewResult('It looks good.'), /valid review/)
   assert.throws(() => reviewResult('{"verdict":"pass","findings":["Blocking violation"]}'), /valid review/)
   assert.throws(() => reviewResult('{"verdict":"rework","findings":[]}'), /valid review/)
@@ -1414,6 +1502,8 @@ test('reviewPair includes baseline code smells even without repo standards and p
   const specCall = calls.find(call => call.title.includes('spec'))
   assert.match(standardsCall.prompt, /Mysterious Name/)
   assert.match(standardsCall.prompt, /No repository standards file/)
+  assert.match(standardsCall.prompt, /judgement.*suggestions/i)
+  assert.match(specCall.prompt, /suggestions/)
   assert.match(standardsCall.prompt, /\$ npm test/)
   assert.match(specCall.prompt, /Approved Spec/)
   assert.match(specCall.prompt, /\$ npm test/)

@@ -3,6 +3,16 @@ name: grilling
 description: Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases.
 ---
 
+## Engineering Harness
+
+During ordinary work, Chief uses only this section. Check the repository first. If the user already chose or delegated the decision, proceed within scope. Choose defaults for reversible details.
+
+For one unresolved choice with a material cost or impact on everyday use, state your recommendation and its trade-off. Frame the question and any option labels as outcomes the user can recognize. Choose the technology yourself unless the user requests a technical comparison. End with one direct question in the user’s language so “yes” accepts that choice. Wait for the answer before installing or building.
+
+## Full interview
+
+For an explicit request for an interview or a stress test, use the rounds below.
+
 Interview the user relentlessly until you reach a shared understanding. Map this as a **design tree**: every decision branches into the decisions that hang off it.
 
 Work the tree in **rounds**. The **frontier** is every decision whose prerequisites are already settled: the questions you can ask _now_ without guessing at answers you haven't heard yet. Ask the whole frontier in one round: number each question and give your recommended answer. Then wait for the user's answers before the next round.

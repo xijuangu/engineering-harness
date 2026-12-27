@@ -1,11 +1,9 @@
-<!--
-Base branch: dev. Hotfixes and releases only: main.
-目标分支选 dev。只有热修和发版才选 main。
--->
+<!-- Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md. -->
+<!-- Target main in this fork. 本项目的目标分支为 main。 -->
 
 ## Issue
 
-Fixes #
+<!-- Link a public issue if available. -->
 
 ## What changed / 改了什么
 

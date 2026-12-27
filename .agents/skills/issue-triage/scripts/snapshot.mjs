@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 // Read-only: collects the open issues and pull requests and writes a digest for triage.
 // Usage: node .agents/skills/issue-triage/scripts/snapshot.mjs [--out <dir>] [--repo <owner/name>]
 import { execFileSync } from 'node:child_process'
@@ -9,7 +10,7 @@ import { join, resolve } from 'node:path'
 const args = process.argv.slice(2)
 const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback)
 const out = resolve(option('--out', join(tmpdir(), 'issue-triage')))
-const repo = option('--repo', 'Fei2411/DS-Bot')
+const repo = option('--repo', 'xijuangu/engineering-harness')
 
 const run = (cmd, cmdArgs) => execFileSync(cmd, cmdArgs, { encoding: 'utf8', maxBuffer: 1 << 28 })
 const gh = cmdArgs => JSON.parse(run('gh', [...cmdArgs, '--repo', repo]))
@@ -31,19 +32,19 @@ const days = iso => Math.floor((Date.now() - new Date(iso).getTime()) / DAY)
 const pullRefs = new Map()
 for (const pull of pulls) for (const n of refsIn(`${pull.title}\n${pull.body}`)) pullRefs.set(n, [...(pullRefs.get(n) ?? []), pull.number])
 
-// Commits on dev and main that name an issue: the cheapest evidence that it is fixed.
+// A reference is a lead for triage. Verify the actual fix before closing.
 const commitRefs = new Map()
-for (const branch of ['origin/dev', 'origin/main']) {
-  let log = ''
-  try { log = run('git', ['log', branch, '-n', '3000', '--format=%h%x1f%s%x1f%b%x1e']) } catch { continue }
-  for (const entry of log.split('\x1e')) {
-    const [hash, subject = '', body = ''] = entry.trim().split('\x1f')
-    if (!hash) continue
-    for (const n of refsIn(`${subject}\n${body}`)) {
-      const list = commitRefs.get(n) ?? []
-      if (list.length < 3 && !list.some(item => item.startsWith(hash))) list.push(`${hash} (${branch.slice(7)}) ${subject.slice(0, 90)}`)
-      commitRefs.set(n, list)
-    }
+let log = ''
+try { log = run('git', ['log', 'origin/main', '-n', '3000', '--format=%h%x1f%s%x1f%b%x1e']) } catch {
+  console.warn('Could not read origin/main. Verify the history before closing issues.')
+}
+for (const entry of log.split('\x1e')) {
+  const [hash, subject = '', body = ''] = entry.trim().split('\x1f')
+  if (!hash) continue
+  for (const n of refsIn(`${subject}\n${body}`)) {
+    const list = commitRefs.get(n) ?? []
+    if (list.length < 3 && !list.some(item => item.startsWith(hash))) list.push(`${hash} (main) ${subject.slice(0, 90)}`)
+    commitRefs.set(n, list)
   }
 }
 

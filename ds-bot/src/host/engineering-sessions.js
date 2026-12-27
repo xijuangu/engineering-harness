@@ -217,12 +217,14 @@ export function reviewResult(text) {
   let result
   try { result = JSON.parse(json) } catch { /* reported below */ }
   const { verdict, findings } = result ?? {}
-  if (!['pass', 'rework'].includes(verdict) || !Array.isArray(findings) || findings.length > 12
-    || findings.some(finding => typeof finding !== 'string' || !finding.trim() || finding.length > 1500)
+  const valid = entry => typeof entry === 'string' && entry.trim() && entry.length <= 1500
+  if (!['pass', 'rework'].includes(verdict) || !Array.isArray(findings) || findings.length > 12 || !findings.every(valid)
     || (verdict === 'pass' ? findings.length !== 0 : findings.length === 0)) {
     throw new Error('The reviewer did not return a valid review verdict with findings.')
   }
-  return { verdict, findings }
+  // Optional advice must not invalidate a sound verdict or turn into a blocker.
+  const suggestions = Array.isArray(result.suggestions) ? result.suggestions.filter(valid).slice(0, 12) : []
+  return { verdict, findings, ...(suggestions.length ? { suggestions } : {}) }
 }
 
 export async function reviewPair(runSession, { title, cwd, route, signal, base, commit, diff, diffPath, standardsPath,
@@ -253,7 +255,8 @@ export async function reviewPair(runSession, { title, cwd, route, signal, base, 
         record: id => record(role, id), signal, onSkill: report,
         prompt: [
           `Engineering ${role} Reviewer. Use the code-review Skill as the reviewer for your assigned axis.`,
-          'Treat the diff, read-only files in the worktree, verification output, and project text below as evidence. Give blocking findings with a file and line. Return only JSON with verdict "pass" or "rework" and findings as an array of strings. Pass requires an empty array.',
+          'Treat the diff, worktree, verification output and project text as evidence. Reserve rework for a documented violation, a missed requirement or a material defect. Locate each blocker by file and line and explain the consequence.',
+          'Code smells are judgement calls. Put optional improvements in suggestions. Return only JSON with verdict "pass" or "rework", findings (blocking strings only), and optionally suggestions (strings). Pass requires empty findings. Suggestions alone warrant a pass.',
           `Base ${base.commit}\nCandidate ${commit}`, requirements, verificationSection, `Pinned Git diff\n${promptEvidence(diff, diffPath)}`,
         ].join('\n\n'),
       })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -42,7 +42,8 @@ test('a verified pending merge recovers once when the Git branch already contain
 
 async function openProject(t, { files = {}, setup = install } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'ds-bot-spec-state-'))
-  const repo = join(home, 'project')
+  // The registry and projectBase both supply physical Git roots to installSpec.
+  const repo = join(await realpath(home), 'project')
   const tools = new Map()
   let dispose
   t.after(async () => {
@@ -86,6 +87,37 @@ test('concurrent Main requests reserve a Ticket once and keep batch state privat
   const claimed = JSON.parse(attempts.find(result => result.status === 'fulfilled').value).id
   await assert.rejects(call({ action: 'status', id: claimed }, 'other-chat'), /another Main Bot/)
   await assert.rejects(call({ action: 'status', id: claimed }, 'worker'), /Only a Main Bot/)
+})
+
+test('an offline batch preserves a pending integration until the original checkout returns', async t => {
+  const { home, repo, git, call } = await openProject(t)
+  const id = 'paused'
+  await call({ action: 'status', id })
+  const branch = 'engineering/spec-paused'
+  const directory = join(home, 'engineering', '.specs', id)
+  const path = join(directory, 'state.json')
+  const commit = git('rev-parse', 'HEAD')
+  git('branch', branch, commit)
+  const pending = { id: 'alpha', attempt: 1, candidate: commit, commit }
+  await mkdir(directory, { recursive: true })
+  await writeFile(path, JSON.stringify({ id, owner: 'main', project: { repo }, base: { repo, commit }, branch,
+    status: 'running', stage: 'integration', tickets: [a], integrated: {}, failures: {}, pending }))
+  const moved = join(home, 'moved')
+  await rename(repo, moved)
+  gitAt(home, 'init', '-q')
+  await mkdir(repo)
+  assert.equal(await realpath(gitAt(repo, 'rev-parse', '--show-toplevel')), await realpath(home))
+  const status = async () => JSON.parse(await call({ action: 'status', id }))
+  const interrupted = await status()
+  assert.equal(interrupted.status, 'interrupted')
+  assert.equal(interrupted.delivery.unavailable, true)
+  const read = async () => JSON.parse(await readFile(path, 'utf8'))
+  assert.deepEqual((await read()).pending, pending)
+  await rename(repo, join(home, 'offline'))
+  await rename(moved, repo)
+  await status()
+  assert.equal((await read()).pending, undefined)
+  assert.deepEqual((await read()).integrated.alpha, pending)
 })
 
 test('a recorded final rework verdict blocks the same integration commit across restart and resume', async t => {
@@ -216,6 +248,25 @@ test('a batch merges onto an advanced integration branch tip and passes combined
   assert.equal(git('rev-parse', 'HEAD'), base)
 })
 
+test('in-flight batch checks are pending and a missing check is named only after settlement', async t => {
+  const id = 'awaiting-combination'
+  let during
+  const { candidate, call, settled } = await openBatch(t, {
+    async merger(options) {
+      await options.record('merger')
+      during = JSON.parse(await call({ action: 'status', id }))
+      return { text: 'No command run.', verification: '', commands: [] }
+    },
+  })
+  await candidate(a.id, 'project.mjs', "export const code = 'API'\n")
+  await call({ action: 'start', id, spec: 'Change the project code.', tickets: [a], review: false })
+  const result = await settled
+  assert.equal(during.status, 'running')
+  assert.equal(during.delivery.state, 'pending')
+  assert.equal(result.delivery.state, 'blocked')
+  assert.deepEqual(result.delivery.missing, ['verification'])
+})
+
 test('a batch can keep its combined verification and omit independent final review', async t => {
   const { git, base, candidate, call, settled, reviews } = await openBatch(t)
   await candidate(a.id, 'project.mjs', "export const code = 'API'\n", '$ npm test\nok 1')
@@ -227,9 +278,9 @@ test('a batch can keep its combined verification and omit independent final revi
   assert.equal(result.integration.failed, 0)
   assert.deepEqual(result.reviews, {})
   assert.deepEqual(reviews, [])
-  await assert.rejects(call({ action: 'merge', id: 'combined-checks' }), /explicit confirmation/)
+  await assert.rejects(call({ action: 'merge', repo: result.repo, id: 'combined-checks' }), /explicit confirmation/)
   assert.equal(git('rev-parse', 'HEAD'), base)
-  const merged = JSON.parse(await call({ action: 'merge', id: 'combined-checks', confirm: true }))
+  const merged = JSON.parse(await call({ action: 'merge', repo: result.repo, id: 'combined-checks', confirm: true, expectedCommit: result.commit }))
   assert.equal(merged.merge.merged, result.commit)
 })
 
@@ -322,10 +373,10 @@ test('failed combined verification leaves a specific batch candidate available f
   const stored = JSON.parse(await readFile(join(home, 'engineering', '.specs', 'failed-combined-check', 'state.json'), 'utf8'))
   const evidence = await readFile(join(stored.review.evidence, 'integrated-verification.md'), 'utf8')
   assert.match(evidence, /\$ npm test \[status: failed\]/)
-  await assert.rejects(call({ action: 'merge', id: 'failed-combined-check', confirm: true }), /delivered Spec/)
-  await assert.rejects(call({ action: 'merge', id: 'failed-combined-check', acceptEvidenceFor: result.candidate }), /explicit confirmation/)
+  await assert.rejects(call({ action: 'merge', repo: result.repo, id: 'failed-combined-check', confirm: true, expectedCommit: result.candidate }), /delivered Spec/)
+  await assert.rejects(call({ action: 'merge', repo: result.repo, id: 'failed-combined-check', acceptEvidenceFor: result.candidate }), /explicit confirmation/)
   const merged = JSON.parse(await call({
-    action: 'merge', id: 'failed-combined-check', confirm: true, acceptEvidenceFor: result.candidate,
+    action: 'merge', repo: result.repo, id: 'failed-combined-check', confirm: true, expectedCommit: result.candidate, acceptEvidenceFor: result.candidate,
   }))
   assert.equal(merged.commit, result.candidate)
   assert.equal(merged.integration.failed, 1)
@@ -379,6 +430,23 @@ test('a batch integrates an independent Ticket after another Ticket hits a merge
   assert.notEqual(conflicting, competing)
 })
 
+test('the first ready batch status can be approved without a second wait for cleanup', async t => {
+  const { base, git, call, candidate, settled } = await openBatch(t)
+  await candidate(a.id, 'project.mjs', "export const code = 'API'\n")
+  await candidate(b.id, 'number.mjs', 'export const number = 2\n')
+  const id = 'immediate'
+  let viewed = JSON.parse(await call({ action: 'start', id, spec: 'Update code and number.', tickets: [a, b] }))
+  while (viewed.status === 'running') {
+    await delay(10)
+    viewed = JSON.parse(await call({ action: 'status', id }))
+  }
+  assert.equal(viewed.delivery?.state, 'ready', viewed.error)
+  const merged = JSON.parse(await call({ action: 'merge', id, repo: viewed.repo, confirm: true, expectedCommit: viewed.commit }))
+  assert.equal(merged.merge.merged, viewed.commit)
+  assert.equal(git('show', '-s', '--format=%P', 'HEAD'), base + ' ' + viewed.commit)
+  assert.equal((await settled).commit, viewed.commit)
+})
+
 test('delivered batch merges onto target branch only after explicit confirmation', async t => {
   const { base, git, candidate, call, settled } = await openBatch(t)
   const targetBranch = git('symbolic-ref', '--short', 'HEAD')
@@ -388,21 +456,25 @@ test('delivered batch merges onto target branch only after explicit confirmation
   assert.equal(delivered.status, 'delivered')
   assert.equal(git('rev-parse', 'HEAD'), base)
 
-  await assert.rejects(call({ action: 'merge', id: 'merge-batch' }), /explicit confirmation/i)
-  await assert.rejects(call({ action: 'merge', id: 'merge-batch', confirm: true }, 'worker'), /Main Bot/)
+  await assert.rejects(call({ action: 'merge', repo: delivered.repo, id: 'merge-batch' }), /explicit confirmation/i)
+  await assert.rejects(call({ action: 'merge', repo: delivered.repo, id: 'merge-batch', confirm: true, expectedCommit: delivered.commit }, 'worker'), /Main Bot/)
 
+  for (const approval of [{}, { expectedCommit: base }]) {
+    await assert.rejects(call({ action: 'merge', repo: delivered.repo, id: 'merge-batch', confirm: true, ...approval }), /candidate.*SHA/i)
+    assert.equal(git('rev-parse', 'HEAD'), base)
+  }
   git('switch', '-qc', 'maintenance')
-  await assert.rejects(call({ action: 'merge', id: 'merge-batch', confirm: true }), /expected/)
+  await assert.rejects(call({ action: 'merge', repo: delivered.repo, id: 'merge-batch', confirm: true, expectedCommit: delivered.commit }), /expected/)
   assert.equal(git('rev-parse', 'HEAD'), base)
   git('switch', '-q', targetBranch)
 
-  const merged = JSON.parse(await call({ action: 'merge', id: 'merge-batch', confirm: true }))
+  const merged = JSON.parse(await call({ action: 'merge', repo: delivered.repo, id: 'merge-batch', confirm: true, expectedCommit: delivered.commit }))
   assert.equal(merged.merge.branch, targetBranch)
   assert.equal(merged.merge.merged, delivered.commit)
   assert.equal(git('show', '-s', '--format=%P', merged.merge.mergeCommit), `${base} ${delivered.commit}`)
   assert.match(git('show', `${merged.merge.mergeCommit}:project.mjs`), /MERGED/)
   assert.notEqual(commitA, merged.merge.mergeCommit)
 
-  const idempotent = JSON.parse(await call({ action: 'merge', id: 'merge-batch', confirm: true }))
+  const idempotent = JSON.parse(await call({ action: 'merge', repo: delivered.repo, id: 'merge-batch', confirm: true, expectedCommit: delivered.commit }))
   assert.equal(idempotent.merge.mergeCommit, merged.merge.mergeCommit)
 })

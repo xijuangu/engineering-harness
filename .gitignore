@@ -1,3 +1,4 @@
+# Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md.
 node_modules/
 *.tgz
 # The experimental UI output, desktop packages (npm run build, npm run dist)
@@ -36,3 +37,6 @@ node_modules/
 
 # Bytecode from the record-browser-gif encoder's local media tests.
 __pycache__/
+
+# Local planning and private acceptance evidence.
+/.scratch/

@@ -355,11 +355,15 @@ test('supports valid issue numbers', () => {
   await reply(/Engineering ticket issue-code delivered/)
   assert.equal(second.reviews.standards.verdict, 'pass')
   assert.equal(second.reviews.spec.verdict, 'pass')
+  const suggestion = 'Consider a worked example for mixed-case inputs.'
+  assert.deepEqual(second.reviews.standards.suggestions, [suggestion])
   const sessions = [...Object.values(first.sessions), ...Object.values(second.sessions)]
   assert.equal(new Set([main, ...sessions]).size, 7)
   assert.notEqual(second.worktree, first.worktree)
   assert.equal(git(repo, 'rev-parse', 'HEAD'), base)
   assert.equal(git(repo, 'rev-parse', `${second.candidate}^`), base)
+  assert.equal(git(repo, 'show', '-s', '--format=%B', second.candidate),
+    'Normalize issue codes\n\nKeep project codes consistent across mixed-case inputs.\n\nTicket: issue-code')
   assert.equal(`${git(repo, 'show', `${second.candidate}:${example.source}`)}\n`, fixedSource)
   assert.equal(`${git(repo, 'show', `${second.candidate}:${example.docFile}`)}\n`, example.docContent)
   assert.equal(await readFile(join(repo, example.source), 'utf8'), beforeSource)
@@ -378,6 +382,10 @@ test('supports valid issue numbers', () => {
   const calls = await modelCalls()
   const taskCalls = calls.filter(call => /Engineering (Implementer|(?:standards|spec) Reviewer)\./.test(call.last))
   assert.equal(taskCalls.length, 6)
+  assert.ok(taskCalls.some(call => call.last.includes('Engineering Implementer.')
+    && call.last.includes(`git diff ${base}...${first.candidate}`)), 'the new Implementer can compare against the previous candidate')
+  assert.ok(calls.some(call => /^\[Reply from Implementer(?: \d+)?\]/.test(call.last)
+    && call.last.includes(suggestion)), 'the successful receipt carries optional advice back to Chief')
   assert.ok(taskCalls.every(call => !call.watchHit), 'A worker or reviewer received Main-only context')
   for (const run of [first, second]) {
     const pair = taskCalls.filter(call => call.last.includes(`Candidate ${run.candidate}`))
@@ -417,7 +425,7 @@ test('supports valid issue numbers', () => {
     .find(call => call.last?.includes('Engineering standards Reviewer.') && call.last.includes(fallbackAttempt.candidate))
   assert.ok(fallbackStandardsCall?.last.includes('No repository standards file was found'))
   assert.ok(fallbackStandardsCall?.last.includes('Code-smell baseline'))
-  const mergedB = await api('engineering-ticket-merge', { owner: main, id: noStandardsCase.id, confirm: true })
+  const mergedB = await api('engineering-ticket-merge', { owner: main, repo: repoB, id: noStandardsCase.id, confirm: true, expectedCommit: fallbackAttempt.candidate })
   assert.ok(mergedB.merge?.mergeCommit)
   assert.equal(git(repoB, 'show', `HEAD:${noStandardsCase.file}`) + '\n', noStandardsCase.content)
   await api('update-bot', { id: main, workDir: repo })
@@ -891,7 +899,7 @@ test('supports valid issue numbers', () => {
   git(second.worktree, '-c', 'user.name=Demo Fixture', '-c', 'user.email=fixture@local.invalid', 'commit', '-qm', 'Add an unreviewed follow-up')
   const moved = git(second.worktree, 'rev-parse', 'HEAD')
   assert.notEqual(moved, second.candidate)
-  await send(dialogue.merge)
+  await send(`${dialogue.merge} ${second.candidate} ${JSON.stringify(repo)}`)
   await reply(new RegExp(`Engineering request failed:.*final SHA ${moved} has no project verification, Standards review and Spec review`))
   assert.equal(git(repo, 'rev-parse', 'HEAD'), base)
   await send(dialogue.status)
@@ -946,7 +954,7 @@ test('supports valid issue numbers', () => {
   if (git(repo, 'status', '--porcelain')) {
     await rm(join(repo, '.scratch'), { recursive: true, force: true })
   }
-  await send(dialogue.merge)
+  await send(`${dialogue.merge} ${moved} ${JSON.stringify(repo)}`)
   const merged = await nextReceipt('merged Ticket receipt', text => text.includes('"delivery":{"state":"merged"'))
   assert.equal(merged.attempt, 3)
   assert.equal(merged.candidate, moved)
@@ -967,7 +975,7 @@ test('supports valid issue numbers', () => {
 
   // Replaying the merge keeps the same merge commit, and Retro points at B.
   const beforeReplay = git(repo, 'rev-parse', 'HEAD')
-  await send(dialogue.merge)
+  await send(`${dialogue.merge} ${moved} ${JSON.stringify(repo)}`)
   const replayed = await nextReceipt('replayed merge receipt', text => text.includes(merged.merge.mergeCommit))
   assert.equal(replayed.merge.mergeCommit, merged.merge.mergeCommit)
   assert.equal(git(repo, 'rev-parse', 'HEAD'), beforeReplay)
@@ -998,7 +1006,7 @@ test('supports valid issue numbers', () => {
     }, null, 2)}\n`)
   }
 
-  const mergedBatch = await api('engineering-spec-merge', { owner: main, id: 'parser', confirm: true })
+  const mergedBatch = await api('engineering-spec-merge', { owner: main, repo, id: 'parser', confirm: true, expectedCommit: healthy.review.commit })
   assert.ok(mergedBatch.merge?.mergeCommit)
   const batchMergeParents = git(repo, 'rev-list', '--parents', '-n', '1', 'HEAD').split(/\s+/)
   assert.equal(batchMergeParents.length, 3, 'Expected a --no-ff merge commit for parser batch')

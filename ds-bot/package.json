@@ -1,6 +1,6 @@
 {
   "name": "engineering-harness-ds-bot",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Engineering Harness, a DS Bot fork for skill-driven engineering on DeepSeek Harness",
   "x-fork-notice": "Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md in the source distribution.",
   "keywords": [

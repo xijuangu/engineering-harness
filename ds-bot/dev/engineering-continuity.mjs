@@ -188,8 +188,11 @@ export async function runContinuity({ api, eventually, git, main, home, repo, ga
   async function grow(action, label) {
     const previous = (await chat()).sessionId
     const start = (await modelCalls()).length
+    // The newest reply stays in the checkpoint tail. A large step can leave it
+    // above the check line and legitimately trigger an immediate Handoff as well.
+    const size = action === 'compact' ? 12 : 30
     for (let round = 1; round <= 7; round += 1) {
-      await send(`长文 30 ${action === 'compact' ? '阶段未完' : '阶段收尾'} ${label} ${round}`)
+      await send(`长文 ${size} ${action === 'compact' ? '阶段未完' : '阶段收尾'} ${label} ${round}`)
       await settle()
       const calls = (await modelCalls()).slice(start)
       const summary = action === 'compact' ? 'checkpoint' : 'handoff'

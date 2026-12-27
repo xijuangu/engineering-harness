@@ -195,6 +195,10 @@ export function engineeringReply(messages, tools, system) {
       if (/\[status: running/.test(response)) return use('job_output', { job_id: previousTool.input.job_id, wait: true })
       return say('The background verification settled. The Host can verify the candidate.')
     }
+    if (!budgetFixture && previousTool.name === 'bash' && request.includes(example.ticket)) {
+      if (!tools.has('engineering_commit_message')) return say('The public message tool is missing.')
+      return use('engineering_commit_message', { subject: 'Normalize issue codes', reason: 'Keep project codes consistent across mixed-case inputs.' })
+    }
     return say('The public tests are green. The Host can verify the candidate.')
   }
 
@@ -236,6 +240,11 @@ export function engineeringReply(messages, tools, system) {
           ? say(JSON.stringify({ verdict: 'pass', findings: [] }))
           : say(JSON.stringify({ verdict: 'rework', findings: [`The reviewer could not read ${reviewFile} from the pinned candidate.`] }))
       }
+    }
+    if (reviewer === 'standards' && /^\+\s+const prefix = project\.toUpperCase/m.test(request)) {
+      return say(JSON.stringify({
+        verdict: 'pass', findings: [], suggestions: ['Consider a worked example for mixed-case inputs.'],
+      }))
     }
     if (reviewer === 'standards' && /^\+\s+let prefix/m.test(request)) {
       return say(JSON.stringify({
@@ -309,7 +318,10 @@ export function engineeringReply(messages, tools, system) {
     return use('engineering_ticket', { action: 'start', id: noStandardsCase.id, spec: noStandardsCase.spec, ticket: noStandardsCase.ticket })
   }
   if (request.includes(dialogue.merge)) {
-    return use('engineering_ticket', { action: 'merge', id: example.id, confirm: true })
+    const approval = userText.split(dialogue.merge).at(-1).trim().split('\n')[0]
+    const [expectedCommit, path] = approval.split(/ (.+)/)
+    const repo = path ? JSON.parse(path) : undefined
+    return use('engineering_ticket', { action: 'merge', id: example.id, confirm: true, expectedCommit, repo })
   }
   if (request.includes(dialogue.rework.replace(example.id, id))) return use('engineering_ticket', { action: 'rework', id, attempt: 1 })
   if (request.includes(dialogue.retro)) return use('engineering_ticket', {

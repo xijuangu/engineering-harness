@@ -100,11 +100,25 @@ test('api/bot engineering endpoints manage projects and require confirmation for
       reviews: { standards: { verdict: 'pass', findings: [] }, spec: { verdict: 'pass', findings: [] } } }],
   }))
 
-  const unconfirmed = await call('engineering-ticket-merge', { id: 'ui-t1' })
+  const unconfirmed = await call('engineering-ticket-merge', { id: 'ui-t1', repo: repoB })
   assert.equal(unconfirmed.ok, false)
   assert.match(unconfirmed.error.message, /explicit confirmation/i)
 
-  const merged = await call('engineering-ticket-merge', { id: 'ui-t1', confirm: true })
+  for (const expectedCommit of [undefined, baseCommit, commit.slice(0, 8)]) {
+    const stale = await call('engineering-ticket-merge', { id: 'ui-t1', repo: repoB, confirm: true, expectedCommit })
+    assert.equal(stale.ok, false, 'merging requires the exact commit the user viewed')
+    assert.match(stale.error.message, /candidate.*SHA/i)
+    assert.equal(execFileSync('git', ['-C', repoB, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), baseCommit)
+  }
+  const staleProject = await call('engineering-ticket-merge', {
+    id: 'ui-t1', repo: repoA, expectedCommit: commit, confirm: true,
+  })
+  assert.equal(staleProject.ok, false, 'the user confirmed a different project')
+  assert.match(staleProject.error.message, /project/i)
+  const withoutRepo = await call('engineering-ticket-merge', { id: 'ui-t1', confirm: true, expectedCommit: commit })
+  assert.equal(withoutRepo.ok, false)
+  assert.match(withoutRepo.error.message, /project/i)
+  const merged = await call('engineering-ticket-merge', { id: 'ui-t1', repo: repoB, confirm: true, expectedCommit: commit })
   assert.equal(merged.ok, true, merged.error?.message)
   assert.equal(merged.value.merge.merged, commit)
 
@@ -369,11 +383,11 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
       ],
     },
     tickets: [
-      { id: 'doc-update', attempt: 1, status: 'delivered', stage: 'delivered', candidate: ticketSha, branch: 'engineering/doc-update' },
+      { id: 'doc-update', attempt: 1, status: 'delivered', stage: 'delivered', candidate: ticketSha, targetBranch: 'hotfix', branch: 'engineering/doc-update' },
       { id: 'doc-review', attempt: 1, status: 'running', stage: 'review', branch: 'engineering/doc-review' },
     ],
     batches: [
-      { id: 'spec-batch', status: 'delivered', stage: 'delivered', commit: batchSha, branch: 'engineering/spec-batch' },
+      { id: 'spec-batch', status: 'delivered', stage: 'delivered', commit: batchSha, targetBranch: 'stable', branch: 'engineering/spec-batch' },
       { id: 'spec-failed', status: 'delivered', stage: 'delivered', commit: 'c'.repeat(40), branch: 'engineering/spec-failed' },
     ],
   }
@@ -449,6 +463,13 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   assert.match(flatten(axisRows[3]).join(' '), /doc-review/)
   assert.ok(collect(n => n.props?.['data-session'] === 'session-spec', axisRows[3])[0], 'Spec keeps its Session')
 
+  // A refresh that started before the switch can arrive after the new project.
+  const stale = Promise.withResolvers()
+  const alpha = currentState
+  const state = actions.engineeringState
+  actions.engineeringState = () => stale.promise
+  refresh.props.onClick()
+  actions.engineeringState = state
   // Switch project via select
   const select = collect(n => n.type === 'select')[0]
   assert.ok(select, 'project selector')
@@ -456,6 +477,8 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   assert.deepEqual(calls[0], ['select', { owner: 'main-1', repo: '/repos/beta' }])
   await new Promise(resolve => setTimeout(resolve, 10))
   rerender()
+  stale.resolve(alpha)
+  await new Promise(resolve => setImmediate(resolve))
   const projectLabel = collect(n => typeof n.props?.className === 'string' && n.props.className.includes('bt-eng-role-project'))[0]
   assert.ok(projectLabel, 'role project label')
   assert.equal(flatten(projectLabel).join(''), 'beta')
@@ -468,7 +491,8 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   input.props.onChange({ target: { value: '/repos/gamma' } })
   const addBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Add project')[0]
   assert.ok(addBtn, 'Add project button')
-  await addBtn.props.onClick()
+  addBtn.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(calls[1], ['register', { owner: 'main-1', repo: '/repos/gamma' }])
 
   // Two-step merge confirmation on delivered ticket
@@ -481,8 +505,9 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   const updatedTicketRow = collect(n => n.props?.['data-key'] === 'ticket:doc-update')[0]
   const confirmBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Confirm merge', updatedTicketRow)[0]
   assert.ok(confirmBtn, 'Confirm merge button')
+  assert.ok(flatten(updatedTicketRow).join('').includes('/repos/beta → hotfix'))
   await confirmBtn.props.onClick()
-  assert.deepEqual(calls[2], ['mergeTicket', { owner: 'main-1', id: 'doc-update', confirm: true }])
+  assert.deepEqual(calls[2], ['mergeTicket', { owner: 'main-1', repo: '/repos/beta', id: 'doc-update', confirm: true, expectedCommit: ticketSha }])
 
   // Two-step merge confirmation on delivered batch
   const batchRow = collect(n => n.props?.['data-key'] === 'batch:spec-batch')[0]
@@ -491,8 +516,9 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   batchMergeBtn.props.onClick()
   const updatedBatchRow = collect(n => n.props?.['data-key'] === 'batch:spec-batch')[0]
   const batchConfirmBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Confirm merge', updatedBatchRow)[0]
+  assert.ok(flatten(updatedBatchRow).join('').includes('/repos/beta → stable'))
   await batchConfirmBtn.props.onClick()
-  assert.deepEqual(calls[3], ['mergeBatch', { owner: 'main-1', id: 'spec-batch', confirm: true }])
+  assert.deepEqual(calls[3], ['mergeBatch', { owner: 'main-1', repo: '/repos/beta', id: 'spec-batch', confirm: true, expectedCommit: batchSha }])
 
   // Read-only plain-text diffs with explicit commit SHAs for a Ticket and a batch.
   const ticketRowBeforeDiff = collect(n => n.props?.['data-key'] === 'ticket:doc-update')[0]
@@ -502,7 +528,7 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   await new Promise(resolve => setTimeout(resolve, 10))
   rerender()
   const ticketRowWithDiff = collect(n => n.props?.['data-key'] === 'ticket:doc-update')[0]
-  assert.deepEqual(calls[4], ['diff', { owner: 'main-1', kind: 'ticket', id: 'doc-update' }])
+  assert.deepEqual(calls[4], ['diff', { owner: 'main-1', repo: '/repos/beta', kind: 'ticket', id: 'doc-update' }])
   assert.ok(flatten(ticketRowWithDiff).join('').includes(ticketSha), 'full ticket SHA')
   const ticketPatch = collect(n => n.type === 'pre', ticketRowWithDiff)[0]
   assert.ok(ticketPatch, 'ticket diff is plain text')
@@ -515,7 +541,7 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   await new Promise(resolve => setTimeout(resolve, 10))
   rerender()
   const batchRowWithDiff = collect(n => n.props?.['data-key'] === 'batch:spec-batch')[0]
-  assert.deepEqual(calls[5], ['diff', { owner: 'main-1', kind: 'batch', id: 'spec-batch' }])
+  assert.deepEqual(calls[5], ['diff', { owner: 'main-1', repo: '/repos/beta', kind: 'batch', id: 'spec-batch' }])
   assert.ok(flatten(batchRowWithDiff).join('').includes(batchSha), 'full batch SHA')
   const batchPatch = collect(n => n.type === 'pre', batchRowWithDiff)[0]
   assert.match(flatten(batchPatch).join(''), /\+beta/)
@@ -527,6 +553,72 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   rerender()
   const failedRowAfter = collect(n => n.props?.['data-key'] === 'batch:spec-failed')[0]
   assert.match(flatten(failedRowAfter).join(''), /No recorded diff for this delivery/)
+
+  // Another attempt can land while the user is looking at the previous diff.
+  const button = (label, parent) => collect(n => n.type === 'button' && flatten(n).join('') === label, parent)[0]
+  const batchView = () => collect(n => n.props?.['data-key'] === 'batch:spec-batch')[0]
+  button('Merge…', batchView()).props.onClick()
+  assert.ok(button('Confirm merge', batchView()))
+  currentState = { ...currentState, batches: currentState.batches.map(batch => batch.id === 'spec-batch'
+    ? { ...batch, commit: 'f'.repeat(40) } : batch) }
+  await button('Refresh').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(!flatten(batchView()).includes(batchSha))
+  assert.equal(button('Confirm merge', batchView()), undefined)
+  assert.ok(button('Merge…', batchView()))
+
+  currentState = {
+    ...currentState,
+    batches: [{ ...currentState.batches[0], delivery: { state: 'blocked', moved: true, final: 'e'.repeat(40) } }],
+    tickets: [
+      { id: 'member', batch: 'spec-batch', status: 'ready', candidate: ticketSha, integrated: batchSha },
+      { id: 'offline', status: 'delivered', candidate: batchSha, delivery: { state: 'blocked', unavailable: true } },
+      { id: 'awaiting', batch: 'spec-batch', status: 'ready', candidate: ticketSha },
+      { id: 'to-fix', status: 'rework', candidate: ticketSha,
+        delivery: { state: 'blocked', reviewRequested: true, missing: ['spec'], axes: { standards: 'pass', spec: 'rework' } } },
+      { id: 'good', status: 'delivered', candidate: batchSha,
+        delivery: { state: 'ready', reviewRequested: false, missing: ['standards', 'spec'] } },
+      ...Array.from({ length: 30 }, (_, i) => ({ id: 'archived-' + i, status: 'delivered', merged: true, candidate: ticketSha })),
+    ],
+  }
+  await button('Refresh').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(flatten(batchView()).join('').includes('eeeeeee'))
+  assert.equal(button('Merge…', batchView()), undefined)
+  assert.equal(button('Merge…', collect(n => n.props?.['data-key'] === 'ticket:member')[0]), undefined)
+  const label = key => flatten(collect(n => n.props?.['data-key'] === 'ticket:' + key)[0]).join(' ')
+  assert.match(label('offline'), /Restore the original Git folder/)
+  const offline = collect(n => n.props?.['data-key'] === 'ticket:offline')[0]
+  assert.ok(button('View diff', offline))
+  assert.equal(button('Merge…', offline), undefined)
+  assert.match(label('member'), /spec-batch/)
+  assert.match(label('member'), /Done/)
+  assert.match(label('awaiting'), /Ready/)
+  assert.doesNotMatch(label('awaiting'), /Ready to merge/)
+  assert.match(label('to-fix'), /Spec/)
+  assert.doesNotMatch(label('to-fix'), /Standards/)
+  assert.match(label('good'), /Ready to merge/)
+  assert.doesNotMatch(label('good'), /Standards|Spec/)
+  assert.ok(!flatten(concrete).includes('archived-23'))
+  assert.ok(!flatten(concrete).includes('archived-29'))
+  button('Load more').props.onClick()
+  assert.ok(flatten(concrete).includes('archived-29'))
+
+  const pending = collect(n => n.props?.['data-key'] === 'ticket:good')[0]
+  button('Merge…', pending).props.onClick()
+  assert.ok(button('Confirm merge'))
+  actions.engineeringState = async () => { throw new Error('offline') }
+  collect(n => n.type === 'select')[0].props.onChange({ target: { value: '/repos/alpha' } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(Boolean(button('Confirm merge')), false)
+  assert.equal(collect(n => n.props?.['data-key'] === 'ticket:good').length, 0)
+  assert.match(flatten(concrete).join(' '), /Could not load the project/)
+  actions.engineeringState = state
+  currentState = { ...currentState, tickets: [], batches: [] }
+  button('Refresh').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(collect(n => n.type === 'select')[0].props.value, '/repos/alpha')
+  assert.doesNotMatch(flatten(concrete).join(' '), /Could not load the project/)
 
   // Chinese panel: role names and the Ticket/Batch labels in a work title come through
   // the locale instead of the raw role or work ids.

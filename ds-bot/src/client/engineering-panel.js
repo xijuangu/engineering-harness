@@ -1,31 +1,74 @@
-import { createElement as h, useEffect, useState } from 'react'
+import { createElement as h, useEffect, useRef, useState } from 'react'
 import { taskStatus, taskTitle } from './task-feed.js'
 import { hostText, t } from './i18n.js'
 
 const shortSha = sha => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '')
 
-function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
-  const [confirming, setConfirming] = useState(false)
-  const [diffOpen, setDiffOpen] = useState(false)
-  const [diff, setDiff] = useState(null)
+function deliveryLabel(item) {
+  if (item.merged) return t('Merged')
+  if (item.integrated) return t('Done')
+  if (item.status === 'ready') return t('Ready')
+  if (item.delivery?.state === 'blocked' || item.status === 'rework') return t('Needs attention')
+  if (item.status === 'delivered') return item.batch ? t('Done') : t('Ready to merge')
+  if (item.status === 'blocked') return t('Blocked')
+  if (item.status === 'running') return t('In progress')
+  return taskStatus(item)
+}
+
+function outstandingChecks(delivery) {
+  const missing = delivery?.missing ?? []
+  const checks = []
+  if (missing.includes('verification')) checks.push(t('Verification needed'))
+  if (delivery.reviewRequested !== false) {
+    if (missing.includes('standards')) checks.push(t('Standards'))
+    if (missing.includes('spec')) checks.push(t('Spec'))
+  }
+  return checks.join(' · ')
+}
+
+function deliveryNotice(delivery) {
+  if (delivery?.unavailable) {
+    return h('div', { className: 'bt-eng-err' }, t('Cannot check the project branch. Restore the original Git folder and refresh.'))
+  }
+  if (delivery?.moved) {
+    return h('div', { className: 'bt-eng-err' }, t('Branch changed. Check the new commit before merging.'), ' ',
+      h('span', { className: 'bt-eng-mono', title: delivery.final }, shortSha(delivery.final)))
+  }
+  if (delivery?.state === 'blocked') return h('div', { className: 'bt-note' }, t('Ask Chief about the missing checks or review findings.'))
+  return null
+}
+
+function DeliveryRow({ kind, item, repo, owner, actions, run, onReload, readOnly }) {
+  const [approved, setApproved] = useState(null)
+  const [viewing, setViewing] = useState(null)
+  const [record, setDiff] = useState(null)
   const [diffError, setDiffError] = useState(null)
   const [diffLoading, setDiffLoading] = useState(false)
   const sha = kind === 'batch' ? item.commit : item.candidate
   const mergeKey = `${kind}:${item.id}`
-  const isDelivered = item.status === 'delivered' && !item.merged
+  const confirming = Boolean(sha) && approved === sha
+  const diffOpen = Boolean(sha) && viewing === sha
+  const diff = record?.sha === sha ? record : null
+  const blocked = item.delivery?.state === 'blocked'
+  const isDelivered = !readOnly && Boolean(sha) && item.status === 'delivered' && !item.merged && !item.batch && !blocked
   const canDiff = Boolean(sha) && Boolean(actions?.engineeringDiff)
     && (item.status === 'delivered' || item.merged === true) && (kind === 'batch' || !item.batch)
   const toggleDiff = async () => {
     if (diffOpen) {
-      setDiffOpen(false)
+      setViewing(null)
       return
     }
-    setDiffOpen(true)
+    setViewing(sha)
     if (diff !== null || diffLoading) return
     setDiffLoading(true)
     setDiffError(null)
     try {
-      setDiff(await actions.engineeringDiff({ owner, kind, id: item.id }))
+      const result = await actions.engineeringDiff({ owner, repo, kind, id: item.id })
+      if (result.sha !== sha) {
+        await onReload()
+        return
+      }
+      setDiff(result)
     } catch (error) {
       setDiffError(error?.message ?? String(error))
     } finally {
@@ -34,14 +77,19 @@ function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
   }
   const confirmMerge = async () => {
     const call = kind === 'batch' ? actions.engineeringMergeBatch : actions.engineeringMergeTicket
-    const ok = await run(call({ owner, id: item.id, confirm: true }).then(() => onReload()))
-    if (ok) setConfirming(false)
+    const ok = await run(call({ owner, repo, id: item.id, confirm: true, expectedCommit: sha }).then(() => onReload()))
+    if (ok) setApproved(null)
   }
   return h('div', { className: 'bt-eng-item', 'data-key': mergeKey },
     h('div', { className: 'bt-eng-item-head' },
       h('span', { className: 'bt-eng-item-id' }, item.id),
       h('span', { className: 'bt-tag' }, kind === 'batch' ? t('Batch') : t('Ticket')),
-      h('span', { className: `bt-tag ${item.merged ? 'bt-eng-merged' : ''}`.trim() }, item.merged ? t('Merged') : item.status)),
+      h('span', { className: `bt-tag ${item.merged ? 'bt-eng-merged' : ''}`.trim() }, deliveryLabel(item))),
+    item.batch ? h('div', { className: 'bt-note' }, t('Batch'), ' · ', item.batch) : null,
+    blocked && item.delivery?.missing?.length
+      ? h('div', { className: 'bt-eng-err' }, outstandingChecks(item.delivery))
+      : null,
+    deliveryNotice(item.delivery),
     item.branch || sha || item.merge?.mergeCommit
       ? h('div', { className: 'bt-eng-meta' },
           item.branch ? h('span', { className: 'bt-eng-mono' }, item.branch) : null,
@@ -69,12 +117,14 @@ function DeliveryRow({ kind, item, owner, actions, run, onReload }) {
       : null,
     isDelivered && !confirming
       ? h('div', { className: 'bt-eng-actions' },
-          h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setConfirming(true) }, t('Merge…')))
+          h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setApproved(sha) }, t('Merge…')))
       : null,
     isDelivered && confirming
       ? h('div', { className: 'bt-eng-actions' },
+          h('span', { className: 'bt-eng-mono' }, sha),
+          h('span', { className: 'bt-eng-mono' }, item.targetBranch ? `${repo} → ${item.targetBranch}` : repo),
           h('button', { type: 'button', className: 'bt-soft bt-soft-sm bt-eng-confirm', onClick: confirmMerge }, t('Confirm merge')),
-          h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setConfirming(false) }, t('Cancel')))
+          h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setApproved(null) }, t('Cancel')))
       : null)
 }
 
@@ -150,13 +200,28 @@ function RoleRow({ item, owner, actions }) {
 }
 
 export function EngineeringSection({ owner, roster, actions, run }) {
-  const [data, setData] = useState(null)
+  const [snapshot, setSnapshot] = useState(null)
+  const data = snapshot?.owner === owner ? snapshot?.data : null
+  const latest = useRef(0)
   const [draft, setDraft] = useState('')
+  const [page, setPage] = useState(null)
   const readOnly = roster?.readOnly === true
-  const load = () => Promise.resolve(actions?.engineeringState?.(owner)).then(next => {
-    if (next) setData(next)
-    return next
-  }).catch(() => undefined)
+  const load = async () => {
+    // A refresh may finish after selection or a newer roster revision.
+    const request = ++latest.current
+    try {
+      const next = await actions.engineeringState(owner)
+      if (request === latest.current) setSnapshot({ owner, data: next })
+    } catch {
+      if (request === latest.current) setSnapshot({ owner, data: null })
+    }
+  }
+  const reloadProject = () => {
+    // Selection is already committed even if the next state request fails.
+    setSnapshot(null)
+    setPage(null)
+    return load()
+  }
 
   useEffect(() => {
     if (actions?.engineeringState) void load()
@@ -167,28 +232,38 @@ export function EngineeringSection({ owner, roster, actions, run }) {
   const roles = data?.roles ?? null
   const tickets = data?.tickets ?? []
   const batches = data?.batches ?? []
+  const limit = page?.repo === activeRepo ? page.limit : 24
+  const rows = [...batches.map(item => ({ item, kind: 'batch' })), ...tickets.map(item => ({ item, kind: 'ticket' }))]
+  const historical = ({ item }) => item.merged || item.integrated || (item.batch && item.status === 'delivered')
+  const current = rows.filter(row => !historical(row))
+  const history = rows.filter(historical)
+  const visible = [...current, ...history.slice(0, limit)]
 
   const selectProject = (repo) => {
     if (!repo || repo === activeRepo) return
-    void run(actions.engineeringSelect({ owner, repo }).then(load))
+    void run(actions.engineeringSelect({ owner, repo }).then(reloadProject))
   }
   const addProject = () => {
     const repo = draft.trim()
     if (!repo) return
     return run(actions.engineeringRegister({ owner, repo }).then(async () => {
       setDraft('')
-      await load()
+      await reloadProject()
     }))
   }
   const removeActive = () => {
     if (!activeRepo) return
-    void run(actions.engineeringRemove({ owner, repo: activeRepo }).then(load))
+    void run(actions.engineeringRemove({ owner, repo: activeRepo }).then(reloadProject))
   }
 
-  return h('div', { className: 'bt-eng' },
-    h('div', { className: 'bt-eng-head' },
-      h('div', { className: 'bt-section-title' }, t('Engineering project')),
-      h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => { void load() } }, t('Refresh'))),
+  const header = h('div', { className: 'bt-eng-head' },
+    h('div', { className: 'bt-section-title' }, t('Engineering project')),
+    h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => { void load() } }, t('Refresh')))
+  if (!data) return h('div', { className: 'bt-eng' }, header,
+    snapshot?.owner === owner
+      ? h('div', { className: 'bt-eng-err', role: 'alert' }, t('Could not load the project. Refresh to try again.'))
+      : h('div', { className: 'bt-note' }, t('Loading…')))
+  return h('div', { className: 'bt-eng' }, header,
     projects.length > 0
       ? h('div', { className: 'bt-eng-row' },
           h('select', {
@@ -219,8 +294,14 @@ export function EngineeringSection({ owner, roster, actions, run }) {
     tickets.length === 0 && batches.length === 0
       ? h('div', { className: 'bt-note' }, t('No tickets or batches yet.'))
       : h('div', { className: 'bt-eng-list' },
-          batches.map(item => h(DeliveryRow, { key: `b:${item.id}`, kind: 'batch', item, owner, actions, run, onReload: load })),
-          tickets.map(item => h(DeliveryRow, { key: `t:${item.id}`, kind: 'ticket', item, owner, actions, run, onReload: load }))))
+          visible.map(({ item, kind }) => h(DeliveryRow, {
+            key: JSON.stringify([owner, activeRepo, kind, item.id, item.attempt, item.candidate ?? item.commit, item.delivery?.final, item.targetBranch]),
+            readOnly, kind, item, repo: activeRepo, owner, actions, run, onReload: load,
+          })),
+          history.length > limit
+            ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => setPage({ repo: activeRepo, limit: limit + 24 }) }, t('Load more'))
+            : null))
+
 }
 
 export function EngineeringPage({ roster, actions, run, Section }) {

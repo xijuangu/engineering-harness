@@ -391,7 +391,7 @@ export function install(rt) {
         case 'engineering-diff':
           await rt.load()
           return ok(await rt.engineering.diff({
-            owner: engineeringOwner(body), kind: body.kind, id: body.id,
+            owner: engineeringOwner(body), repo: body.repo, kind: body.kind, id: body.id,
           }, signal))
         case 'engineering-task-open':
           await rt.load()
@@ -420,13 +420,13 @@ export function install(rt) {
         case 'engineering-ticket-merge':
           await rt.load()
           return ok(await rt.engineering.mergeTicket({
-            owner: engineeringOwner(body), id: body.id, confirm: body.confirm, targetBranch: body.targetBranch,
+            owner: engineeringOwner(body), repo: body.repo, id: body.id, confirm: body.confirm, expectedCommit: body.expectedCommit, targetBranch: body.targetBranch,
             acceptEvidenceFor: body.acceptEvidenceFor,
           }, signal))
         case 'engineering-spec-merge':
           await rt.load()
           return ok(await rt.engineering.mergeBatch({
-            owner: engineeringOwner(body), id: body.id, confirm: body.confirm, targetBranch: body.targetBranch,
+            owner: engineeringOwner(body), repo: body.repo, id: body.id, confirm: body.confirm, expectedCommit: body.expectedCommit, targetBranch: body.targetBranch,
             acceptEvidenceFor: body.acceptEvidenceFor,
           }, signal))
         case 'group-rows': {

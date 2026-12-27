@@ -5,7 +5,7 @@
 
 **Start with a wish. Ship code people and AI can maintain.**
 
-Engineering Harness brings vibe coding to local Git projects. Start with “I want a desktop timer I can pause, resume, and reset.” Work out the behavior and acceptance criteria with Chief. Specialist Bots implement, verify, and review the change. Specs, tickets, test results, review findings, and Git commits let the next person or AI understand what changed, why, and how to check it.
+Engineering Harness brings vibe coding to local Git projects. Start with “I want a desktop timer I can pause, resume, and reset.” Work out the behavior and acceptance criteria with Chief. Chief can make a small authorized change directly. When several Bots work together, a ticket records implementation, checks and reviews. Leave lasting decisions and repeatable checks in the repository so the next person or AI can understand what changed and why.
 
 Chief uses your confirmed decisions and ticket status to explain where the project stands, what comes next, and why. It applies the Matt Skills that fit the work, from clarifying a design to writing a small ticket or planning a batch of dependent changes. Engineering Harness builds on DS Bot and runs on DeepSeek Harness (DSH). [DS Bot](https://github.com/Fei-Craft/DS-Bot) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) · [Matt Skills](https://github.com/mattpocock/skills)
 
@@ -13,7 +13,7 @@ Chief uses your confirmed decisions and ticket status to explain where the proje
 
 ## Prerequisites
 
-The commands below use macOS or Linux with Git, Node.js 24.9 or later, and npm. `engineering-harness-ds-bot@0.1.0` includes Matt's engineering Skills. DSH makes them available automatically. The verified Web host is **DSH 0.2.2-rc.1**. [Plugin installation and compatibility](ds-bot/README.md#install)
+The commands below use macOS or Linux with Git, Node.js 24.9 or later, and npm. `engineering-harness-ds-bot@0.1.1` includes Matt's engineering Skills. DSH makes them available automatically. The verified Web host is **DSH 0.2.2-rc.1**. [Plugin installation and compatibility](ds-bot/README.md#install)
 
 ## Web (recommended)
 
@@ -41,7 +41,7 @@ Download the `.tgz` from [Engineering Harness Releases](https://github.com/xijua
 npm install -g @deepseek-ai/dsh@0.2.2-rc.1
 export DSH_HOME="$HOME/.engineering-harness"
 export DSH_AGENTS_HOME="$DSH_HOME/agents"
-dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.0.tgz
+dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.1.tgz
 dsh --profile web --host 127.0.0.1 --port 3080
 ```
 
@@ -69,11 +69,13 @@ On Windows, run `.\start.ps1` in PowerShell from the checkout root. Data default
 1. In Settings, configure your model provider and select a model for **Chief**.
 2. Open **Engineering** and register a local Git repository. The specialist Bots appear in the project section of the sidebar. Set each Bot's model and instructions before starting.
 3. Tell Chief the result you want. For example, “Add pause and resume to the timer and keep the last settings across restarts. Agree on the scope and checks with me first.”
-4. Approve the ticket when it is ready. You can keep talking to Chief while the work runs or open a task to follow its progress. Results come back to Chief's original chat.
+4. To request a review, tell Chief, “Use a ticket this time. Check the repository standards and the behavior we agreed on separately.” Keep talking to Chief while the work runs or open a task to follow its progress. Results come back to Chief's original chat.
 
 ## Follow a ticket
 
-For the timer's pause-and-resume ticket, agree with Chief that time stops while paused and resumes where it left off. **Implementer** writes code and runs tests in an isolated Git worktree. **Standards** checks the repository's engineering standards and **Spec** checks the agreed behavior. They review the same candidate commit in separate read-only sessions. Inspect the diff, checks, and findings before approving the merge. A new candidate commit needs its own checks and reviews.
+For the timer's pause-and-resume ticket, agree with Chief that time stops while paused and resumes where it left off. **Implementer** writes code and runs tests in an isolated Git worktree. **Standards** checks the repository's engineering standards and **Spec** checks the agreed behavior. They review the same candidate commit in separate read-only sessions. Reviewers distinguish blocking findings from optional advice.
+
+The Engineering panel puts open work ahead of history. Inspect the diff, checks and reviews, then verify the project, target branch and full commit ID before approving a merge. A different candidate needs its own evidence. Even if it passes all checks, an earlier approval cannot authorize it.
 
 | Bot | When to use it |
 | --- | --- |
@@ -89,6 +91,8 @@ Tell Chief, “Continue that ticket with the same Bot in its original conversati
 Ask for `rework` to start fresh. For older tickets that kept only the worktree, or if the original Bot was deleted, ask Chief which parts it could recover. Chief hands off its own context automatically and can look up earlier approvals and decisions in the same chat.
 
 ## Development and feedback
+
+[Vision](docs/vision.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md) · [Timer handoff trial](docs/evaluation/timer.md)
 
 With the Web dependencies installed, run these from the checkout root.
 

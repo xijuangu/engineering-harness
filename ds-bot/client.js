@@ -1865,6 +1865,17 @@ var JA = {
   "View diff": "Diff を表示",
   "Hide diff": "Diff を閉じる",
   "Commit": "コミット",
+  "Ready to merge": "マージ可能",
+  "Needs attention": "要確認",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "プロジェクトのブランチを確認できません。元の Git フォルダーを復元して再読み込みしてください。",
+  "Branch changed. Check the new commit before merging.": "ブランチが更新されました。マージ前に新しいコミットを確認してください。",
+  "Ask Chief about the missing checks or review findings.": "不足しているチェックやレビュー結果を Chief に確認してください。",
+  "Could not load the project. Refresh to try again.": "プロジェクトを読み込めませんでした。更新して再試行してください。",
+  "The selected engineering project changed. Refresh and try again.": "選択したプロジェクトが変わりました。更新して再試行してください。",
+  "Confirm the project from the delivery receipt before merging.": "マージする前に、納品レポートに記載されたプロジェクトを確認してください。",
+  "Confirm the current candidate by its full SHA. Refresh the delivery and review it again.": "納品情報を更新し、現在の候補の完全な SHA をもう一度確認してください。",
+  "No Ticket with that id here. It may belong to another engineering project.": "このプロジェクトには該当するチケットがありません。他のプロジェクトを確認してください。",
+  "No Spec with that id here. It may belong to another engineering project.": "このプロジェクトには該当する仕様がありません。他のプロジェクトを確認してください。",
   "No recorded diff for this delivery.": "この納品には Diff が記録されていません。",
   "Leads this project in this chat.": "このチャットでこのプロジェクトを率います。",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "これらはサイドバーにいる実際の Bot です。Bot を開いてモデル・役割の説明・履歴を設定できます。各チケットはその Bot 自身のタスクセッションで実行されます。",
@@ -4376,6 +4387,17 @@ var KO = {
   "View diff": "Diff 보기",
   "Hide diff": "Diff 숨기기",
   "Commit": "커밋",
+  "Ready to merge": "병합 준비 완료",
+  "Needs attention": "확인 필요",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "프로젝트 브랜치를 확인할 수 없습니다. 원래 Git 폴더를 복원한 후 새로 고치세요.",
+  "Branch changed. Check the new commit before merging.": "브랜치가 변경되었습니다. 병합 전에 새 커밋을 확인하세요.",
+  "Ask Chief about the missing checks or review findings.": "누락된 검사나 검토 결과를 Chief에게 문의하세요.",
+  "Could not load the project. Refresh to try again.": "프로젝트를 불러오지 못했습니다. 새로 고침 후 다시 시도하세요.",
+  "The selected engineering project changed. Refresh and try again.": "선택한 프로젝트가 변경되었습니다. 새로 고침 후 다시 시도하세요.",
+  "Confirm the project from the delivery receipt before merging.": "병합하기 전에 전달 내역의 프로젝트를 확인하세요.",
+  "Confirm the current candidate by its full SHA. Refresh the delivery and review it again.": "전달 내역을 새로 고치고 현재 후보의 전체 SHA를 다시 확인하세요.",
+  "No Ticket with that id here. It may belong to another engineering project.": "현재 프로젝트에 해당 작업이 없습니다. 다른 프로젝트를 확인하세요.",
+  "No Spec with that id here. It may belong to another engineering project.": "현재 프로젝트에 해당 명세가 없습니다. 다른 프로젝트를 확인하세요.",
   "No recorded diff for this delivery.": "이 배포에는 기록된 Diff가 없습니다.",
   "Leads this project in this chat.": "이 채팅에서 이 프로젝트를 이끕니다.",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "사이드바에 있는 실제 Bot입니다. Bot을 열어 모델, 역할 설명, 기록을 설정하세요. 각 티켓은 해당 Bot 자신의 작업 세션에서 실행됩니다.",
@@ -6888,6 +6910,17 @@ var ES = {
   "View diff": "Ver diff",
   "Hide diff": "Ocultar diff",
   "Commit": "Commit",
+  "Ready to merge": "Listo para fusionar",
+  "Needs attention": "Requiere atención",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "No se puede comprobar la rama del proyecto. Restaura la carpeta Git original y actualiza la vista.",
+  "Branch changed. Check the new commit before merging.": "La rama cambió. Revisa el nuevo commit antes de fusionar.",
+  "Ask Chief about the missing checks or review findings.": "Pregunta a Chief por las verificaciones pendientes o los resultados de la revisión.",
+  "Could not load the project. Refresh to try again.": "No se pudo cargar el proyecto. Actualiza la vista para volver a intentarlo.",
+  "The selected engineering project changed. Refresh and try again.": "El proyecto seleccionado cambió. Actualiza la vista y vuelve a intentarlo.",
+  "Confirm the project from the delivery receipt before merging.": "Antes de fusionar, confirma el proyecto que figura en el informe de entrega.",
+  "Confirm the current candidate by its full SHA. Refresh the delivery and review it again.": "Actualiza la entrega y vuelve a comprobar el SHA completo del candidato actual.",
+  "No Ticket with that id here. It may belong to another engineering project.": "No se encontró esa tarea aquí. Comprueba los demás proyectos.",
+  "No Spec with that id here. It may belong to another engineering project.": "No se encontró esa especificación aquí. Comprueba los demás proyectos.",
   "No recorded diff for this delivery.": "Esta entrega no tiene un diff registrado.",
   "Leads this project in this chat.": "Dirige este proyecto en este chat.",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "Son Bots reales de la barra lateral. Abre un Bot para definir su modelo, instrucciones e historial; cada Ticket se ejecuta en su propia sesión de tarea.",
@@ -9356,6 +9389,17 @@ var FR = {
   "View diff": "Voir le diff",
   "Hide diff": "Masquer le diff",
   "Commit": "Commit",
+  "Ready to merge": "Prêt à fusionner",
+  "Needs attention": "À vérifier",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "Impossible de vérifier la branche du projet. Restaurez le dossier Git d’origine et actualisez la vue.",
+  "Branch changed. Check the new commit before merging.": "La branche a changé. Vérifiez le nouveau commit avant de fusionner.",
+  "Ask Chief about the missing checks or review findings.": "Demandez à Chief les vérifications manquantes ou les résultats de la revue.",
+  "Could not load the project. Refresh to try again.": "Impossible de charger le projet. Actualisez la vue pour réessayer.",
+  "The selected engineering project changed. Refresh and try again.": "Le projet sélectionné a changé. Actualisez la vue et réessayez.",
+  "Confirm the project from the delivery receipt before merging.": "Avant la fusion, confirmez le projet indiqué dans le compte rendu de livraison.",
+  "Confirm the current candidate by its full SHA. Refresh the delivery and review it again.": "Actualisez la livraison et vérifiez à nouveau le SHA complet du candidat actuel.",
+  "No Ticket with that id here. It may belong to another engineering project.": "Cette tâche est introuvable ici. Vérifiez les autres projets.",
+  "No Spec with that id here. It may belong to another engineering project.": "Cette spécification est introuvable ici. Vérifiez les autres projets.",
   "No recorded diff for this delivery.": "Cette livraison n’a pas de diff enregistré.",
   "Leads this project in this chat.": "Pilote ce projet dans cette conversation.",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "Ce sont de vrais Bots dans la barre latérale. Ouvrez un Bot pour définir son modèle, ses instructions et son historique ; chaque Ticket s’exécute dans sa propre session de tâche.",
@@ -11867,6 +11911,17 @@ var DE = {
   "View diff": "Diff anzeigen",
   "Hide diff": "Diff ausblenden",
   "Commit": "Commit",
+  "Ready to merge": "Bereit zum Zusammenführen",
+  "Needs attention": "Prüfung nötig",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "Der Projektbranch lässt sich nicht prüfen. Stelle den ursprünglichen Git-Ordner wieder her und aktualisiere die Ansicht.",
+  "Branch changed. Check the new commit before merging.": "Branch geändert. Vor dem Zusammenführen neuen Commit prüfen.",
+  "Ask Chief about the missing checks or review findings.": "Frag Chief nach fehlenden Prüfungen oder Review-Ergebnissen.",
+  "Could not load the project. Refresh to try again.": "Das Projekt konnte nicht geladen werden. Bitte aktualisieren Sie die Ansicht.",
+  "The selected engineering project changed. Refresh and try again.": "Das ausgewählte Projekt hat sich geändert. Bitte aktualisieren Sie die Ansicht und versuchen Sie es erneut.",
+  "Confirm the project from the delivery receipt before merging.": "Bestätigen Sie vor dem Zusammenführen das Projekt aus dem Übergabebericht.",
+  "Confirm the current candidate by its full SHA. Refresh the delivery and review it again.": "Aktualisieren Sie den Übergabebericht. Prüfen und bestätigen Sie den vollständigen SHA des aktuellen Kandidaten.",
+  "No Ticket with that id here. It may belong to another engineering project.": "Diese Aufgabe wurde hier nicht gefunden. Prüfen Sie die anderen Projekte.",
+  "No Spec with that id here. It may belong to another engineering project.": "Diese Spezifikation wurde hier nicht gefunden. Prüfen Sie die anderen Projekte.",
   "No recorded diff for this delivery.": "Für diese Lieferung ist kein Diff gespeichert.",
   "Leads this project in this chat.": "Führt dieses Projekt in diesem Chat.",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "Das sind echte Bots in der Seitenleiste. Öffne einen Bot, um Modell, Rollenbeschreibung und Verlauf festzulegen; jedes Ticket läuft in seiner eigenen Aufgabensitzung.",
@@ -14282,6 +14337,17 @@ var ZH = {
   "View diff": "查看 Diff",
   "Hide diff": "收起 Diff",
   "Commit": "提交",
+  "Ready to merge": "可合入",
+  "Needs attention": "需要处理",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "无法核对项目分支。请恢复原 Git 目录后刷新。",
+  "Branch changed. Check the new commit before merging.": "分支已更新，合入前请核对新提交。",
+  "Ask Chief about the missing checks or review findings.": "可询问 Chief 还缺哪些检查、评审发现了什么。",
+  "Could not load the project. Refresh to try again.": "无法加载项目，请刷新后重试。",
+  "The selected engineering project changed. Refresh and try again.": "已切换工程项目，请刷新后重试。",
+  "Confirm the project from the delivery receipt before merging.": "请先确认交付回执里的项目，再合入。",
+  "Confirm the current candidate by its full SHA. Refresh the delivery and review it again.": "请刷新交付记录并重新核对当前候选的完整 SHA。",
+  "No Ticket with that id here. It may belong to another engineering project.": "当前项目没有这个任务单，请检查其他项目。",
+  "No Spec with that id here. It may belong to another engineering project.": "当前项目没有这份规格，请检查其他项目。",
   "No recorded diff for this delivery.": "这次交付没有记录 Diff。",
   "Leads this project in this chat.": "在本聊天里带领这个项目。",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "这些是侧边栏里的真实 Bot。打开任一 Bot 可设置它的模型和角色说明并查看历史；每张工单都在该 Bot 自己的任务会话里运行。",
@@ -37004,27 +37070,72 @@ function BotTaskList({ bot, actions }) {
 // src/client/engineering-panel.js
 var import_react52 = require("react");
 var shortSha = (sha) => typeof sha === "string" && sha ? sha.slice(0, 7) : "";
-function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
-  const [confirming, setConfirming] = (0, import_react52.useState)(false);
-  const [diffOpen, setDiffOpen] = (0, import_react52.useState)(false);
-  const [diff, setDiff] = (0, import_react52.useState)(null);
+function deliveryLabel(item) {
+  if (item.merged) return t("Merged");
+  if (item.integrated) return t("Done");
+  if (item.status === "ready") return t("Ready");
+  if (item.delivery?.state === "blocked" || item.status === "rework") return t("Needs attention");
+  if (item.status === "delivered") return item.batch ? t("Done") : t("Ready to merge");
+  if (item.status === "blocked") return t("Blocked");
+  if (item.status === "running") return t("In progress");
+  return taskStatus(item);
+}
+function outstandingChecks(delivery) {
+  const missing = delivery?.missing ?? [];
+  const checks = [];
+  if (missing.includes("verification")) checks.push(t("Verification needed"));
+  if (delivery.reviewRequested !== false) {
+    if (missing.includes("standards")) checks.push(t("Standards"));
+    if (missing.includes("spec")) checks.push(t("Spec"));
+  }
+  return checks.join(" · ");
+}
+function deliveryNotice(delivery) {
+  if (delivery?.unavailable) {
+    return (0, import_react52.createElement)("div", { className: "bt-eng-err" }, t("Cannot check the project branch. Restore the original Git folder and refresh."));
+  }
+  if (delivery?.moved) {
+    return (0, import_react52.createElement)(
+      "div",
+      { className: "bt-eng-err" },
+      t("Branch changed. Check the new commit before merging."),
+      " ",
+      (0, import_react52.createElement)("span", { className: "bt-eng-mono", title: delivery.final }, shortSha(delivery.final))
+    );
+  }
+  if (delivery?.state === "blocked") return (0, import_react52.createElement)("div", { className: "bt-note" }, t("Ask Chief about the missing checks or review findings."));
+  return null;
+}
+function DeliveryRow({ kind, item, repo, owner, actions, run: run2, onReload, readOnly }) {
+  const [approved, setApproved] = (0, import_react52.useState)(null);
+  const [viewing, setViewing] = (0, import_react52.useState)(null);
+  const [record, setDiff] = (0, import_react52.useState)(null);
   const [diffError, setDiffError] = (0, import_react52.useState)(null);
   const [diffLoading, setDiffLoading] = (0, import_react52.useState)(false);
   const sha = kind === "batch" ? item.commit : item.candidate;
   const mergeKey = `${kind}:${item.id}`;
-  const isDelivered = item.status === "delivered" && !item.merged;
+  const confirming = Boolean(sha) && approved === sha;
+  const diffOpen = Boolean(sha) && viewing === sha;
+  const diff = record?.sha === sha ? record : null;
+  const blocked = item.delivery?.state === "blocked";
+  const isDelivered = !readOnly && Boolean(sha) && item.status === "delivered" && !item.merged && !item.batch && !blocked;
   const canDiff = Boolean(sha) && Boolean(actions?.engineeringDiff) && (item.status === "delivered" || item.merged === true) && (kind === "batch" || !item.batch);
   const toggleDiff = async () => {
     if (diffOpen) {
-      setDiffOpen(false);
+      setViewing(null);
       return;
     }
-    setDiffOpen(true);
+    setViewing(sha);
     if (diff !== null || diffLoading) return;
     setDiffLoading(true);
     setDiffError(null);
     try {
-      setDiff(await actions.engineeringDiff({ owner, kind, id: item.id }));
+      const result = await actions.engineeringDiff({ owner, repo, kind, id: item.id });
+      if (result.sha !== sha) {
+        await onReload();
+        return;
+      }
+      setDiff(result);
     } catch (error) {
       setDiffError(error?.message ?? String(error));
     } finally {
@@ -37033,8 +37144,8 @@ function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
   };
   const confirmMerge = async () => {
     const call2 = kind === "batch" ? actions.engineeringMergeBatch : actions.engineeringMergeTicket;
-    const ok = await run2(call2({ owner, id: item.id, confirm: true }).then(() => onReload()));
-    if (ok) setConfirming(false);
+    const ok = await run2(call2({ owner, repo, id: item.id, confirm: true, expectedCommit: sha }).then(() => onReload()));
+    if (ok) setApproved(null);
   };
   return (0, import_react52.createElement)(
     "div",
@@ -37044,8 +37155,11 @@ function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
       { className: "bt-eng-item-head" },
       (0, import_react52.createElement)("span", { className: "bt-eng-item-id" }, item.id),
       (0, import_react52.createElement)("span", { className: "bt-tag" }, kind === "batch" ? t("Batch") : t("Ticket")),
-      (0, import_react52.createElement)("span", { className: `bt-tag ${item.merged ? "bt-eng-merged" : ""}`.trim() }, item.merged ? t("Merged") : item.status)
+      (0, import_react52.createElement)("span", { className: `bt-tag ${item.merged ? "bt-eng-merged" : ""}`.trim() }, deliveryLabel(item))
     ),
+    item.batch ? (0, import_react52.createElement)("div", { className: "bt-note" }, t("Batch"), " · ", item.batch) : null,
+    blocked && item.delivery?.missing?.length ? (0, import_react52.createElement)("div", { className: "bt-eng-err" }, outstandingChecks(item.delivery)) : null,
+    deliveryNotice(item.delivery),
     item.branch || sha || item.merge?.mergeCommit ? (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-meta" },
@@ -37080,13 +37194,15 @@ function DeliveryRow({ kind, item, owner, actions, run: run2, onReload }) {
     isDelivered && !confirming ? (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-actions" },
-      (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => setConfirming(true) }, t("Merge…"))
+      (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => setApproved(sha) }, t("Merge…"))
     ) : null,
     isDelivered && confirming ? (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-actions" },
+      (0, import_react52.createElement)("span", { className: "bt-eng-mono" }, sha),
+      (0, import_react52.createElement)("span", { className: "bt-eng-mono" }, item.targetBranch ? `${repo} → ${item.targetBranch}` : repo),
       (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm bt-eng-confirm", onClick: confirmMerge }, t("Confirm merge")),
-      (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => setConfirming(false) }, t("Cancel"))
+      (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => setApproved(null) }, t("Cancel"))
     ) : null
   );
 }
@@ -37174,13 +37290,26 @@ function RoleRow({ item, owner, actions }) {
   );
 }
 function EngineeringSection({ owner, roster, actions, run: run2 }) {
-  const [data, setData] = (0, import_react52.useState)(null);
+  const [snapshot, setSnapshot] = (0, import_react52.useState)(null);
+  const data = snapshot?.owner === owner ? snapshot?.data : null;
+  const latest = (0, import_react52.useRef)(0);
   const [draft, setDraft] = (0, import_react52.useState)("");
+  const [page, setPage] = (0, import_react52.useState)(null);
   const readOnly = roster?.readOnly === true;
-  const load = () => Promise.resolve(actions?.engineeringState?.(owner)).then((next) => {
-    if (next) setData(next);
-    return next;
-  }).catch(() => void 0);
+  const load = async () => {
+    const request = ++latest.current;
+    try {
+      const next = await actions.engineeringState(owner);
+      if (request === latest.current) setSnapshot({ owner, data: next });
+    } catch {
+      if (request === latest.current) setSnapshot({ owner, data: null });
+    }
+  };
+  const reloadProject = () => {
+    setSnapshot(null);
+    setPage(null);
+    return load();
+  };
   (0, import_react52.useEffect)(() => {
     if (actions?.engineeringState) void load();
   }, [owner, roster?.revision]);
@@ -37189,33 +37318,46 @@ function EngineeringSection({ owner, roster, actions, run: run2 }) {
   const roles = data?.roles ?? null;
   const tickets = data?.tickets ?? [];
   const batches = data?.batches ?? [];
+  const limit = page?.repo === activeRepo ? page.limit : 24;
+  const rows2 = [...batches.map((item) => ({ item, kind: "batch" })), ...tickets.map((item) => ({ item, kind: "ticket" }))];
+  const historical = ({ item }) => item.merged || item.integrated || item.batch && item.status === "delivered";
+  const current2 = rows2.filter((row) => !historical(row));
+  const history = rows2.filter(historical);
+  const visible = [...current2, ...history.slice(0, limit)];
   const selectProject = (repo) => {
     if (!repo || repo === activeRepo) return;
-    void run2(actions.engineeringSelect({ owner, repo }).then(load));
+    void run2(actions.engineeringSelect({ owner, repo }).then(reloadProject));
   };
   const addProject = () => {
     const repo = draft.trim();
     if (!repo) return;
     return run2(actions.engineeringRegister({ owner, repo }).then(async () => {
       setDraft("");
-      await load();
+      await reloadProject();
     }));
   };
   const removeActive = () => {
     if (!activeRepo) return;
-    void run2(actions.engineeringRemove({ owner, repo: activeRepo }).then(load));
+    void run2(actions.engineeringRemove({ owner, repo: activeRepo }).then(reloadProject));
   };
+  const header = (0, import_react52.createElement)(
+    "div",
+    { className: "bt-eng-head" },
+    (0, import_react52.createElement)("div", { className: "bt-section-title" }, t("Engineering project")),
+    (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => {
+      void load();
+    } }, t("Refresh"))
+  );
+  if (!data) return (0, import_react52.createElement)(
+    "div",
+    { className: "bt-eng" },
+    header,
+    snapshot?.owner === owner ? (0, import_react52.createElement)("div", { className: "bt-eng-err", role: "alert" }, t("Could not load the project. Refresh to try again.")) : (0, import_react52.createElement)("div", { className: "bt-note" }, t("Loading…"))
+  );
   return (0, import_react52.createElement)(
     "div",
     { className: "bt-eng" },
-    (0, import_react52.createElement)(
-      "div",
-      { className: "bt-eng-head" },
-      (0, import_react52.createElement)("div", { className: "bt-section-title" }, t("Engineering project")),
-      (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => {
-        void load();
-      } }, t("Refresh"))
-    ),
+    header,
     projects2.length > 0 ? (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-row" },
@@ -37262,8 +37404,18 @@ function EngineeringSection({ owner, roster, actions, run: run2 }) {
     tickets.length === 0 && batches.length === 0 ? (0, import_react52.createElement)("div", { className: "bt-note" }, t("No tickets or batches yet.")) : (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-list" },
-      batches.map((item) => (0, import_react52.createElement)(DeliveryRow, { key: `b:${item.id}`, kind: "batch", item, owner, actions, run: run2, onReload: load })),
-      tickets.map((item) => (0, import_react52.createElement)(DeliveryRow, { key: `t:${item.id}`, kind: "ticket", item, owner, actions, run: run2, onReload: load }))
+      visible.map(({ item, kind }) => (0, import_react52.createElement)(DeliveryRow, {
+        key: JSON.stringify([owner, activeRepo, kind, item.id, item.attempt, item.candidate ?? item.commit, item.delivery?.final, item.targetBranch]),
+        readOnly,
+        kind,
+        item,
+        repo: activeRepo,
+        owner,
+        actions,
+        run: run2,
+        onReload: load
+      })),
+      history.length > limit ? (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => setPage({ repo: activeRepo, limit: limit + 24 }) }, t("Load more")) : null
     )
   );
 }

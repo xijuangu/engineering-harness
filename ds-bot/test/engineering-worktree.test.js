@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, open, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, realpath, rename, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -215,6 +215,21 @@ test('an integration prepares and merges arbitrary regular file changes and reje
   await assert.rejects(worktree.inspectIntegration(config, base, { tip: badTip }, () => badTip), /regular/)
 })
 
+test('a local tag sharing a branch name does not change approval or worktree provenance', async t => {
+  const { config, base } = await project(t)
+  const checkout = await openCheckout(config, base, 'same-tag')
+  await checkout.write('index.mjs', 'export const value = 4\n')
+  const { commit } = await checkout.commit()
+  git(base.repo, 'tag', base.branch, base.commit)
+  git(base.repo, 'tag', checkout.branch, commit)
+  assert.equal((await projectBase(config)).branch, base.branch)
+  const source = await worktree.manualCandidate(base.repo, base.commit, commit, { worktree: checkout.path })
+  assert.equal(source.worktreeBranch, checkout.branch)
+  assert.deepEqual(source.branches, [checkout.branch])
+  const result = await mergeDelivered(base.repo, { branch: checkout.branch, commit, base })
+  assert.equal(result.merged, commit)
+})
+
 test('an integration conflict leaves the original branch and worktrees intact', async t => {
   const { config, base } = await project(t)
   const branch = 'engineering/spec-conflict'
@@ -230,6 +245,47 @@ test('an integration conflict leaves the original branch and worktrees intact', 
   await assert.rejects(worktree.inspectIntegration(config, base, { tip: first, candidate: candidates[1] }, assert.fail), /CONFLICT/)
   assert.equal(await worktree.integrationTip(base.repo, branch), first)
   assert.equal(git(base.repo, 'status', '--porcelain'), '')
+})
+
+test('an empty nested Git root cannot create worktrees in the parent repository', async t => {
+  const { home, config, base } = await project(t)
+  const nested = join(base.repo, 'nested')
+  git(base.repo, 'clone', '-q', '--no-local', base.repo, nested)
+  const inner = { ...config, repo: nested }
+  const approved = await projectBase(inner)
+  await rename(nested, join(home, 'moved'))
+  await mkdir(nested)
+  const prior = git(base.repo, 'worktree', 'list', '--porcelain')
+  await assert.rejects(openCheckout(inner, approved, 'unavailable'), /project changed/i)
+  assert.equal(git(base.repo, 'worktree', 'list', '--porcelain'), prior)
+})
+
+test('ongoing integration and merge approval do not follow a redirected Git root into an identical clone', async t => {
+  const { home, config, base } = await project(t)
+  const checkout = await openCheckout(config, base, 'approved')
+  await checkout.write('index.mjs', 'export const value = 42\n')
+  const { commit } = await checkout.commit()
+  const clone = join(home, 'copy')
+  git(base.repo, 'clone', '--quiet', '--no-local', base.repo, clone)
+  git(clone, 'branch', checkout.branch, commit)
+  const original = join(home, 'original')
+  await rename(base.repo, original)
+  await symlink(clone, base.repo, 'junction')
+
+  const integration = 'engineering/spec-in-progress'
+  git(clone, 'branch', integration, base.commit)
+  const refs = git(clone, 'show-ref')
+  await assert.rejects(worktree.createIntegration(base.repo, 'engineering/spec-new', base.commit), /project changed/i)
+  await assert.rejects(worktree.advanceIntegration(base.repo, integration, base.commit, commit), /project changed/i)
+  await assert.rejects(worktree.integrationTip(base.repo, integration), /project changed/i)
+  await assert.rejects(worktree.branchTip(base.repo, checkout.branch), /project changed/i)
+  await assert.rejects(projectBase({ ...config, repo: base.repo }, undefined, base.commit), /project changed/i)
+  assert.equal(git(clone, 'show-ref'), refs)
+  for (const branch of [undefined, checkout.branch]) {
+    await assert.rejects(mergeDelivered(base.repo, { branch, base, commit }), /project changed/i)
+    assert.equal(git(clone, 'rev-parse', 'HEAD'), base.commit)
+    assert.equal(git(original, 'rev-parse', 'HEAD'), base.commit)
+  }
 })
 
 test('mergeDelivered performs a --no-ff merge on clean matching target and aborts safely on dirty or conflicted trees', async t => {

@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { mergeMessage } from './engineering-messages.js'
 import { within } from './folders.js'
+import { checkRegisteredRoot, checkSelectedProject } from './engineering-root.js'
 
 const execute = promisify(execFile)
 const MAX_FILE = 64_000
@@ -34,6 +36,16 @@ const nativeGitPath = path => path.replaceAll('/', sep)
 async function projectRoot(repo, signal) {
   const top = await git(repo, ['rev-parse', '--show-toplevel'], signal)
   return realpath(top.trim())
+}
+
+async function checkedOutBranch(repo, signal) {
+  try {
+    const ref = await git(repo, ['symbolic-ref', '--quiet', 'HEAD'], signal)
+    return ref.trim().replace(/^refs\/heads\//, '')
+  } catch (error) {
+    if (error.code !== 1) throw error
+    return null
+  }
 }
 
 async function registeredWorktree(repo, path, signal) {
@@ -108,22 +120,21 @@ export async function projectBase(config, signal, pinned) {
   validate(config)
   if (pinned !== undefined && !SHA.test(pinned)) throw new Error('An engineering base must be a full commit SHA.')
   const repo = await realpath(config.repo)
+  if (pinned !== undefined) checkSelectedProject(config, repo)
   if (await projectRoot(repo, signal) !== repo) throw new Error('Engineering repo must be the Git project root.')
   const commit = (await git(repo, ['rev-parse', `${pinned ?? 'HEAD'}^{commit}`], signal)).trim()
   if (pinned !== undefined && pinned !== commit) throw new Error('The engineering base must name a commit.')
   const { standards, standardsFiles } = await discoverStandards(repo, commit, signal)
   if (pinned !== undefined) return { repo, commit, standards, standardsFiles }
-  const branch = await git(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'], signal).then(name => name.trim()).catch(error => {
-    if (error.code !== 1) throw error
-    return null
-  })
+  const branch = await checkedOutBranch(repo, signal)
   return { repo, commit, branch, standards, standardsFiles }
 }
 
-async function checkoutPath(config, base, name) {
+async function checkoutPath(config, base, name, signal) {
   if (!CHECKOUT_NAME.test(name) || !SHA.test(base.commit) || await realpath(config.repo) !== base.repo) {
     throw new Error('Invalid engineering worktree identity or base.')
   }
+  await checkRegisteredRoot(base.repo, signal)
   const root = resolve(config.worktrees)
   await mkdir(root, { recursive: true })
   const physicalRoot = await realpath(root)
@@ -208,12 +219,12 @@ function checkoutHandle(path, branch, name, base, signal, expectedMarker) {
     return entries.map(entry => entry.file)
   }
 
-  async function commit() {
+  async function commit(message = 'Implement the project change') {
     const changed = await changes()
     if (changed.length > 0) {
       await git(path, ['add', '-A', '--', ...changed], signal)
       await git(path, ['diff', '--cached', '--check'], signal)
-      await git(path, [...AUTHOR, 'commit', '--quiet', '--no-gpg-sign', '-m', `Implement ${name}`], signal)
+      await git(path, [...AUTHOR, 'commit', '--quiet', '--no-gpg-sign', '-m', message], signal)
     }
     const candidate = (await git(path, ['rev-parse', 'HEAD'], signal)).trim()
     if (candidate === base.commit) throw new Error('A candidate requires at least one committed file change.')
@@ -233,7 +244,7 @@ function checkoutHandle(path, branch, name, base, signal, expectedMarker) {
 
 export async function openCheckout(config, base, name, signal) {
   validate(config)
-  const path = await checkoutPath(config, base, name)
+  const path = await checkoutPath(config, base, name, signal)
   const branch = `engineering/${name}`
   await git(base.repo, ['worktree', 'add', '--quiet', '-b', branch, path, base.commit], signal)
   return checkoutHandle(path, branch, name, base, signal, await readFile(join(path, '.git'), 'utf8'))
@@ -264,7 +275,7 @@ async function retainedWorktree(config, base, retained, signal) {
     throw new Error('A retained Ticket worktree must stay outside the project checkout.')
   }
   const name = basename(path)
-  if (!within(path, root) || !CHECKOUT_NAME.test(name) || await checkoutPath(config, base, name) !== path) {
+  if (!within(path, root) || !CHECKOUT_NAME.test(name) || await checkoutPath(config, base, name, signal) !== path) {
     throw new Error('The retained Ticket worktree is outside the configured worktrees root.')
   }
   if (!await registeredWorktree(base.repo, path, signal)) throw new Error('The retained Ticket worktree is not registered with the project.')
@@ -280,12 +291,7 @@ async function retainedWorktree(config, base, retained, signal) {
   }
   const backPointer = await readFile(join(gitDir, 'gitdir'), 'utf8').catch(() => '')
   if (nativeGitPath(backPointer.trim()) !== marker) throw new Error('The retained Ticket worktree marker does not match its Git record.')
-  let currentBranch
-  try {
-    currentBranch = (await git(path, ['symbolic-ref', '--quiet', '--short', 'HEAD'], signal)).trim()
-  } catch (error) {
-    if (error.code !== 1) throw error
-  }
+  const currentBranch = await checkedOutBranch(path, signal)
   return { path, name, currentBranch, expectedMarker }
 }
 
@@ -317,7 +323,7 @@ export async function manualCandidate(repoPath, baseCommit, commit, source = {},
   if (!await isAncestor(repo, baseCommit, commit, signal)) {
     throw new Error('The manual completion must descend from the Ticket base.')
   }
-  const branches = (await git(repo, ['for-each-ref', '--format=%(refname:short)', '--points-at', commit, 'refs/heads'], signal))
+  const branches = (await git(repo, ['for-each-ref', '--format=%(refname:lstrip=2)', '--points-at', commit, 'refs/heads'], signal))
     .split('\n').filter(Boolean)
   let branch
   let branchTip
@@ -333,10 +339,12 @@ export async function manualCandidate(repoPath, baseCommit, commit, source = {},
     }
   }
   let worktree
+  let worktreeBranch
   if (source.worktree !== undefined) {
     if (typeof source.worktree !== 'string' || !isAbsolute(source.worktree)) throw new Error('The source worktree path must be absolute.')
     worktree = await realpath(source.worktree).catch(() => { throw new Error('The source worktree is missing.') })
     if (!await registeredWorktree(repo, worktree, signal)) throw new Error('The source worktree is not registered with this project.')
+    worktreeBranch = await checkedOutBranch(worktree, signal)
     if ((await git(worktree, ['rev-parse', 'HEAD'], signal)).trim() !== commit) {
       throw new Error('The source worktree is not at the manual completion commit.')
     }
@@ -347,13 +355,13 @@ export async function manualCandidate(repoPath, baseCommit, commit, source = {},
   await verifyRegularCommitEntries(repo, baseCommit, commit, signal)
   const diff = await gitDiff(repo, [baseCommit, commit], signal)
   if (!diff) throw new Error('A manual completion requires a non-empty diff from the Ticket base.')
-  return { commit, diff, branch, branchTip, worktree, branches }
+  return { commit, diff, branch, branchTip, worktree, worktreeBranch, branches }
 }
 
 export async function openAdoptedCheckout(config, base, name, commit, signal, retained) {
   validate(config)
   requireCommit(commit)
-  const path = await checkoutPath(config, base, name)
+  const path = await checkoutPath(config, base, name, signal)
   if (retained === undefined) {
     await git(base.repo, ['worktree', 'add', '--detach', '--quiet', path, commit], signal)
   } else {
@@ -402,6 +410,7 @@ async function requireDirectRef(repo, ref, signal) {
 }
 
 export async function integrationTip(repo, branch, signal) {
+  await checkRegisteredRoot(repo, signal)
   const ref = integrationRef(branch)
   let tip
   try { tip = (await git(repo, ['rev-parse', '--verify', '--quiet', ref], signal)).trim() } catch (error) {
@@ -414,6 +423,7 @@ export async function integrationTip(repo, branch, signal) {
 
 export async function createIntegration(repo, branch, commit, signal) {
   requireCommit(commit)
+  await checkRegisteredRoot(repo, signal)
   await git(repo, ['update-ref', '--no-deref', integrationRef(branch), commit, '0'.repeat(commit.length)], signal)
 }
 
@@ -427,13 +437,25 @@ export async function isAncestor(repo, before, after, signal) {
   return true
 }
 
+// A read may outlive the checkout. Retain the recorded evidence, but never
+// treat a failed lookup as a missing branch or permission to accept a gap.
+export async function observeBranch(readTip, signal) {
+  try {
+    return { tip: await readTip() }
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return { unavailable: true, reason: 'Cannot check the project branch. Restore the original Git folder and refresh.' }
+  }
+}
+
 // The delivery gate follows the Ticket branch so a commit that landed after
 // review cannot inherit the earlier candidate's verification or verdicts.
 export async function branchTip(repoPath, branch, signal) {
-  if (typeof repoPath !== 'string' || typeof branch !== 'string' || !branch) return undefined
-  const repo = await realpath(repoPath)
+  if (typeof repoPath !== 'string') return undefined
+  await checkRegisteredRoot(repoPath, signal)
+  if (typeof branch !== 'string' || !branch) return undefined
   try {
-    const tip = (await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], signal)).trim()
+    const tip = (await git(repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], signal)).trim()
     return tip || undefined
   } catch (error) {
     if (error.code === 1) return undefined
@@ -447,6 +469,7 @@ export async function advanceIntegration(repo, branch, expected, commit, signal)
   await requireDirectRef(repo, ref, signal)
   const worktrees = await git(repo, ['worktree', 'list', '--porcelain', '-z'], signal)
   if (worktrees.split('\0').includes(`branch ${ref}`)) throw new Error('The integration branch is checked out in a worktree.')
+  await checkRegisteredRoot(repo, signal)
   try { await git(repo, ['update-ref', '--no-deref', ref, commit, expected], signal) } catch (error) {
     if (signal?.aborted || await integrationTip(repo, branch, signal) === expected) throw error
     return false
@@ -454,13 +477,20 @@ export async function advanceIntegration(repo, branch, expected, commit, signal)
   return true
 }
 
-export async function inspectIntegration(config, base, { tip, candidate, signal, checkout }, inspect) {
+async function mergeCandidate(repo, candidate, note, signal) {
+  const title = (await git(repo, ['show', '-s', '--format=%s', candidate], signal)).trim()
+  // Local merge.log settings must not append unfiltered contributor subjects.
+  await git(repo, [...AUTHOR, 'merge', '--no-log', '--no-ff', '--no-edit', '--no-gpg-sign',
+    '-m', mergeMessage(note, title), candidate], signal)
+}
+
+export async function inspectIntegration(config, base, { tip, candidate, signal, checkout, ticketId, redact }, inspect) {
   validate(config)
   requireCommit(tip)
   if (candidate !== undefined) requireCommit(candidate)
   const name = checkout ?? `integration-${randomUUID()}`
   if (!/^integration-[0-9a-f-]{36}$/.test(name)) throw new Error('Invalid integration checkout.')
-  const path = await checkoutPath(config, base, name)
+  const path = await checkoutPath(config, base, name, signal)
   // A hard stop can leave the inspection tree registered. A clean shutdown
   // removes it, in which case recreate the same path for the same task.
   const retained = checkout && await lstat(path).catch(error => {
@@ -469,7 +499,7 @@ export async function inspectIntegration(config, base, { tip, candidate, signal,
   await openAdoptedCheckout(config, base, name, tip, signal, retained ? path : undefined)
   try {
     if (candidate !== undefined) {
-      try { await git(path, [...AUTHOR, 'merge', '--no-ff', '--no-edit', '--no-gpg-sign', candidate], signal) } catch (error) {
+      try { await mergeCandidate(path, candidate, { subject: 'Integrate ticket', id: ticketId, redact }, signal) } catch (error) {
         throw new Error(error.stdout?.trim() || error.message, { cause: error })
       }
     }
@@ -484,6 +514,7 @@ export async function inspectIntegration(config, base, { tip, candidate, signal,
     await verifyCheckout(path, commit, signal)
     return result
   } finally {
+    await checkRegisteredRoot(base.repo)
     await git(base.repo, ['worktree', 'remove', ...(retained ? [] : ['--force']), path])
   }
 }
@@ -499,9 +530,11 @@ export async function removeTicketCheckout(config, base, name, candidate) {
   await git(base.repo, ['worktree', 'remove', path])
 }
 
-export async function mergeDelivered(repoPath, { branch, commit, base, targetBranch }, signal) {
+export async function mergeDelivered(repoPath, { branch, commit, base, targetBranch, subject = 'Merge verified change', id, redact }, signal) {
   requireCommit(commit)
   const repo = await realpath(repoPath)
+  // A registered path can become a link to another clone of the same commit.
+  if (base?.repo) checkSelectedProject(base, repo)
   if (await projectRoot(repo, signal) !== repo) {
     throw new Error('Engineering merge target must be the Git project root.')
   }
@@ -515,12 +548,8 @@ export async function mergeDelivered(repoPath, { branch, commit, base, targetBra
   }
   const status = await git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], signal)
   if (status !== '') throw new Error('Target repository must have a clean working tree before merging.')
-  let currentBranch
-  try {
-    currentBranch = (await git(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'], signal)).trim()
-  } catch {
-    throw new Error('Target repository HEAD must be on a branch before merging.')
-  }
+  const currentBranch = await checkedOutBranch(repo, signal)
+  if (!currentBranch) throw new Error('Target repository HEAD must be on a branch before merging.')
   const expectedBranch = targetBranch ?? base?.branch
   if (expectedBranch === null) throw new Error('Select an explicit target branch for work approved from a detached HEAD.')
   if (expectedBranch !== undefined && currentBranch !== expectedBranch) {
@@ -534,7 +563,7 @@ export async function mergeDelivered(repoPath, { branch, commit, base, targetBra
     return { branch: currentBranch, merged: commit, mergeCommit: head, alreadyMerged: true }
   }
   try {
-    await git(repo, [...AUTHOR, 'merge', '--no-ff', '--no-edit', '--no-gpg-sign', commit], signal)
+    await mergeCandidate(repo, commit, { subject, id, redact }, signal)
   } catch (error) {
     await git(repo, ['merge', '--abort'], signal).catch(() => {})
     throw new Error(error.stdout?.trim() || error.message, { cause: error })
