@@ -4,7 +4,7 @@ import { hostText, t } from './i18n.js'
 
 const shortSha = sha => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '')
 
-function DeliveryRow({ kind, item, owner, actions, run, onReload, readOnly }) {
+function DeliveryRow({ kind, item, repo, owner, actions, run, onReload, readOnly }) {
   const [approved, setApproved] = useState(null)
   const [viewing, setViewing] = useState(null)
   const [record, setDiff] = useState(null)
@@ -28,7 +28,7 @@ function DeliveryRow({ kind, item, owner, actions, run, onReload, readOnly }) {
     setDiffLoading(true)
     setDiffError(null)
     try {
-      const result = await actions.engineeringDiff({ owner, kind, id: item.id })
+      const result = await actions.engineeringDiff({ owner, repo, kind, id: item.id })
       if (result.sha !== sha) {
         await onReload()
         return
@@ -42,7 +42,7 @@ function DeliveryRow({ kind, item, owner, actions, run, onReload, readOnly }) {
   }
   const confirmMerge = async () => {
     const call = kind === 'batch' ? actions.engineeringMergeBatch : actions.engineeringMergeTicket
-    const ok = await run(call({ owner, id: item.id, confirm: true, expectedCommit: sha }).then(() => onReload()))
+    const ok = await run(call({ owner, repo, id: item.id, confirm: true, expectedCommit: sha }).then(() => onReload()))
     if (ok) setApproved(null)
   }
   return h('div', { className: 'bt-eng-item', 'data-key': mergeKey },
@@ -228,8 +228,8 @@ export function EngineeringSection({ owner, roster, actions, run }) {
     tickets.length === 0 && batches.length === 0
       ? h('div', { className: 'bt-note' }, t('No tickets or batches yet.'))
       : h('div', { className: 'bt-eng-list' },
-          batches.map(item => h(DeliveryRow, { key: JSON.stringify([owner, activeRepo, 'batch', item.id, item.attempt, item.commit]), readOnly, kind: 'batch', item, owner, actions, run, onReload: load })),
-          tickets.map(item => h(DeliveryRow, { key: JSON.stringify([owner, activeRepo, 'ticket', item.id, item.attempt, item.candidate]), readOnly, kind: 'ticket', item, owner, actions, run, onReload: load }))))
+          batches.map(item => h(DeliveryRow, { key: JSON.stringify([owner, activeRepo, 'batch', item.id, item.attempt, item.commit]), readOnly, kind: 'batch', item, repo: activeRepo, owner, actions, run, onReload: load })),
+          tickets.map(item => h(DeliveryRow, { key: JSON.stringify([owner, activeRepo, 'ticket', item.id, item.attempt, item.candidate]), readOnly, kind: 'ticket', item, repo: activeRepo, owner, actions, run, onReload: load }))))
 }
 
 export function EngineeringPage({ roster, actions, run, Section }) {

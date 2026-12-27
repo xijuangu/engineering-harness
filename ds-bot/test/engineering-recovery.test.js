@@ -198,7 +198,13 @@ async function harness(t, behavior, { roster = false } = {}) {
     for (const dispose of disposers.reverse()) await dispose()
     await rm(home, { recursive: true, force: true })
   })
-  return { home, repo, targetBranch, base, sessions, prompts, archived, deliveries, warnings, call, spec, state, settle, workerAgent, runtime }
+  const restart = async () => {
+    for (const dispose of disposers.splice(0).reverse()) await dispose()
+    listeners.clear()
+    install(runtime)
+    await runtime.engineering.recover()
+  }
+  return { home, repo, targetBranch, base, restart, sessions, prompts, archived, deliveries, warnings, call, spec, state, settle, workerAgent, runtime }
 }
 
 test('resume continues a failed attempt in its retained worktree and keeps its evidence', async t => {
@@ -571,6 +577,100 @@ test('adopt verifies a manually finished local commit and attaches it to the Tic
   const diff = await testHarness.runtime.engineering.diff({ owner: 'main', kind: 'ticket', id: 'manual-ticket' })
   assert.equal(diff.sha, manual)
   assert.equal(diff.diff, `${git(testHarness.repo, 'diff', `${testHarness.base}...${manual}`)}\n`)
+})
+
+async function secondProject(fixture) {
+  const other = join(fixture.home, 'second')
+  git(fixture.repo, 'clone', '-q', '--no-local', fixture.repo, other)
+  const repo = await realpath(other)
+  await fixture.runtime.engineering.registerProject({ owner: 'main', repo, select: false })
+  return repo
+}
+
+async function untilSettled(read) {
+  const end = Date.now() + 30_000
+  do {
+    const status = await read()
+    if (status.status !== 'running') return status
+    await delay(35)
+  } while (Date.now() < end)
+  throw new Error('Work did not settle.')
+}
+
+test('two projects can independently deliver the same Ticket slug across a restart', async t => {
+  let number = 0
+  const f = await harness(t, async ({ cwd }) => {
+    await writeFile(join(cwd, 'settings.mjs'), `export const setting = ${++number}\n`)
+    return { text: 'Done', commandResults: [{ command: 'node --test', output: 'ok' }] }
+  })
+  const second = await secondProject(f)
+  const start = { action: 'start', id: 'settings', spec: 'Settings', ticket: 'Add settings', review: false }
+  const read = async () => JSON.parse(await f.call({ action: 'status', id: start.id }))
+  const diff = () => f.runtime.engineering.diff({ owner: 'main', kind: 'ticket', id: start.id })
+  const a = JSON.parse(await f.call(start))
+  assert.equal(a.repo, f.repo)
+  f.runtime.workDirOf = () => second
+  const b = JSON.parse(await f.call(start))
+  assert.equal(b.repo, second)
+  assert.notEqual(a.evidence, b.evidence)
+  const doneB = await untilSettled(read)
+  assert.equal(doneB.status, 'delivered', doneB.error)
+  assert.equal((await diff()).sha, doneB.candidate)
+  assert.equal(JSON.parse(await f.call(start)).attempt, 1)
+  await assert.rejects(f.call({ ...start, ticket: 'Different settings' }), /already used/)
+  f.runtime.workDirOf = () => f.repo
+  const doneA = await untilSettled(read)
+  assert.equal(doneA.status, 'delivered', doneA.error)
+  assert.notEqual(doneA.candidate, doneB.candidate)
+  assert.equal((await diff()).sha, doneA.candidate)
+  await f.restart()
+  assert.equal((await read()).candidate, doneA.candidate)
+  f.runtime.workDirOf = () => second
+  assert.equal((await read()).candidate, doneB.candidate)
+  const overview = JSON.parse(await f.call({ action: 'overview' }))
+  assert.deepEqual(overview.tickets.map(t => t.id), ['settings'])
+  await assert.rejects(f.call({ action: 'merge', id: start.id, confirm: true, expectedCommit: doneA.candidate }), /candidate.*SHA/i)
+  await f.call({ action: 'merge', id: start.id, confirm: true, expectedCommit: doneB.candidate })
+  assert.equal(git(second, 'rev-parse', 'HEAD^2'), doneB.candidate)
+  assert.equal(git(f.repo, 'rev-parse', 'HEAD'), f.base)
+})
+
+test('same-name batches keep their members, combined checks and merge in the original project', async t => {
+  let n = 0
+  const f = await harness(t, async ({ cwd, title }) => {
+    if (title.endsWith('Implementer')) await writeFile(join(cwd, 'module.mjs'), `export const n = ${++n}\n`)
+    if (title.endsWith('Reviewer')) return pass
+    return { text: 'Passed', commandResults: [{ command: 'npm test', output: 'ok' }] }
+  })
+  const second = await secondProject(f)
+  const id = 'feature'
+  const args = { action: 'start', id, spec: 'Build module', tickets: [{ id: 'module', ticket: 'Add module' }] }
+  const status = () => f.spec({ action: 'status', id })
+  const diff = () => f.runtime.engineering.diff({ owner: 'main', kind: 'batch', id })
+  const a = await f.spec(args)
+  f.runtime.workDirOf = () => second
+  const b = await f.spec({ ...args, spec: 'Build a different module' })
+  assert.equal(b.repo, second)
+  assert.notEqual(a.evidence, b.evidence)
+  const checkedB = await untilSettled(status)
+  assert.equal(checkedB.status, 'delivered', checkedB.error)
+  assert.equal(checkedB.integration.commit, checkedB.commit)
+  assert.equal((await diff()).sha, checkedB.commit)
+  f.runtime.workDirOf = () => f.repo
+  const checkedA = await untilSettled(status)
+  assert.equal(checkedA.status, 'delivered', checkedA.error)
+  assert.notEqual(checkedA.commit, checkedB.commit)
+  assert.notEqual(checkedA.tickets[0].candidate, checkedB.tickets[0].candidate)
+  await f.restart()
+  assert.equal((await diff()).sha, checkedA.commit)
+  f.runtime.workDirOf = () => second
+  const overview = JSON.parse(await f.call({ action: 'overview' }))
+  assert.deepEqual(overview.batches.map(b => b.id), [id])
+  assert.deepEqual(overview.tickets.map(t => t.id), ['module'])
+  assert.equal((await status()).commit, checkedB.commit)
+  await f.spec({ action: 'merge', id, expectedCommit: checkedB.commit, confirm: true })
+  assert.equal(git(second, 'rev-parse', 'HEAD^2'), checkedB.commit)
+  assert.equal(git(f.repo, 'rev-parse', 'HEAD'), f.base)
 })
 
 test('an approved Ticket can skip review and reports the actual evidence before a confirmed merge', async t => {

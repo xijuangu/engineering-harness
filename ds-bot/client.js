@@ -37004,7 +37004,7 @@ function BotTaskList({ bot, actions }) {
 // src/client/engineering-panel.js
 var import_react52 = require("react");
 var shortSha = (sha) => typeof sha === "string" && sha ? sha.slice(0, 7) : "";
-function DeliveryRow({ kind, item, owner, actions, run: run2, onReload, readOnly }) {
+function DeliveryRow({ kind, item, repo, owner, actions, run: run2, onReload, readOnly }) {
   const [approved, setApproved] = (0, import_react52.useState)(null);
   const [viewing, setViewing] = (0, import_react52.useState)(null);
   const [record, setDiff] = (0, import_react52.useState)(null);
@@ -37027,7 +37027,7 @@ function DeliveryRow({ kind, item, owner, actions, run: run2, onReload, readOnly
     setDiffLoading(true);
     setDiffError(null);
     try {
-      const result = await actions.engineeringDiff({ owner, kind, id: item.id });
+      const result = await actions.engineeringDiff({ owner, repo, kind, id: item.id });
       if (result.sha !== sha) {
         await onReload();
         return;
@@ -37041,7 +37041,7 @@ function DeliveryRow({ kind, item, owner, actions, run: run2, onReload, readOnly
   };
   const confirmMerge = async () => {
     const call2 = kind === "batch" ? actions.engineeringMergeBatch : actions.engineeringMergeTicket;
-    const ok = await run2(call2({ owner, id: item.id, confirm: true, expectedCommit: sha }).then(() => onReload()));
+    const ok = await run2(call2({ owner, repo, id: item.id, confirm: true, expectedCommit: sha }).then(() => onReload()));
     if (ok) setApproved(null);
   };
   return (0, import_react52.createElement)(
@@ -37271,8 +37271,8 @@ function EngineeringSection({ owner, roster, actions, run: run2 }) {
     tickets.length === 0 && batches.length === 0 ? (0, import_react52.createElement)("div", { className: "bt-note" }, t("No tickets or batches yet.")) : (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-list" },
-      batches.map((item) => (0, import_react52.createElement)(DeliveryRow, { key: JSON.stringify([owner, activeRepo, "batch", item.id, item.attempt, item.commit]), readOnly, kind: "batch", item, owner, actions, run: run2, onReload: load })),
-      tickets.map((item) => (0, import_react52.createElement)(DeliveryRow, { key: JSON.stringify([owner, activeRepo, "ticket", item.id, item.attempt, item.candidate]), readOnly, kind: "ticket", item, owner, actions, run: run2, onReload: load }))
+      batches.map((item) => (0, import_react52.createElement)(DeliveryRow, { key: JSON.stringify([owner, activeRepo, "batch", item.id, item.attempt, item.commit]), readOnly, kind: "batch", item, repo: activeRepo, owner, actions, run: run2, onReload: load })),
+      tickets.map((item) => (0, import_react52.createElement)(DeliveryRow, { key: JSON.stringify([owner, activeRepo, "ticket", item.id, item.attempt, item.candidate]), readOnly, kind: "ticket", item, repo: activeRepo, owner, actions, run: run2, onReload: load }))
     )
   );
 }

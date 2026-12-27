@@ -8,7 +8,7 @@ import { branchTip, manualCandidate, mergeDelivered, openAdoptedCheckout, openCh
 import { reviewPair, reviewResult, sessionRunner, verificationRecord } from './engineering-sessions.js'
 import { ensureRoster, ROSTER_ROLES, rosterBot, rosterView } from './engineering-roster.js'
 import { installSpec } from './engineering-spec.js'
-import { atomicWrite, checkMergeApproval, inOrder, promptEvidence, readState, recordedDiff, requiredText, storedIds, textParam, ticketId } from './engineering-state.js'
+import { atomicWrite, checkMergeApproval, checkSelectedProject, inOrder, isRecordKey, projectRecords, promptEvidence, recordedDiff, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
 import { output } from './tools.js'
 
 const MAIN_GUIDANCE = [
@@ -81,7 +81,7 @@ function recordedSessions(root, warn) {
     return sessions
   }
   for (const entry of directories) {
-    if (!entry.isDirectory() || !ticketId.test(entry.name)) continue
+    if (!entry.isDirectory() || !isRecordKey(entry.name)) continue
     try {
       const ticket = JSON.parse(readFileSync(join(root, entry.name, 'state.json'), 'utf8'))
       for (const attempt of ticket.attempts) {
@@ -119,7 +119,8 @@ export function install(rt) {
 
   const projects = createProjectRegistry({ root, configured, rt, checkWrite })
   const resolveProject = async (owner, signal) => (await projects.listState(owner, signal)).active
-  const find = id => readState(join(root, id))
+  const records = projectRecords(root)
+  const find = records.find
 
   // The live project entry a Ticket works in, when the owner still has it selected;
   // else the snapshot the Ticket stored when it started.
@@ -234,13 +235,13 @@ export function install(rt) {
     let unreadable = 0
     for (const id of await storedIds(root)) {
       try {
-        const summary = await inOrder(commands, id, async () => {
+        const summary = await inOrder(commands, id.split('@')[0], async () => {
           const wasActive = active.has(id)
-          const ticket = await find(id)
-          if (ticket?.owner !== owner || ticket.project?.repo !== repo) return
+          const ticket = await records.read(id)
+          if (ticket?.owner !== owner || !await sameProject(ticket, repo)) return
           if (ticket.batch === undefined && !wasActive) await reconcileTicket(ticket)
           const attempt = ticket.attempts.at(-1)
-          return { id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate,
+          return { id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate,
             branch: attempt.branch, batch: ticket.batch,
             ...(attempt.endReason ? { endReason: attempt.endReason } : {}),
             ...(attempt.progress ? { progress: attempt.progress } : {}),
@@ -258,15 +259,15 @@ export function install(rt) {
       ...(tickets.length > 24 ? { remaining: tickets.length - 24 } : {}), ...(unreadable ? { unreadable } : {}) })
   }
 
-  async function diff({ owner, kind, id }, signal) {
+  async function diff({ owner, kind, id, repo }, signal) {
     if (kind !== 'ticket' && kind !== 'batch') throw new Error('Choose a Ticket or batch diff.')
     if (typeof id !== 'string' || !ticketId.test(id)) throw new Error('Use a lowercase slug of at most 40 characters.')
     const project = (await projects.listState(owner, signal)).active
+    checkSelectedProject(project, repo)
     if (!project) throw new Error('Select an engineering project to read a delivery diff.')
     if (kind === 'batch') return specs.diff(owner, id, project)
-    const ticket = await find(id)
-    if (!ticket || ticket.owner !== owner) throw new Error('No engineering Ticket with that id.')
-    if (ticket.project?.repo !== project.repo) throw new Error('This delivery belongs to another engineering project.')
+    const ticket = await find(id, project)
+    if (!ticket || ticket.owner !== owner) throw new Error('No Ticket with that id here. It may belong to another engineering project.')
     if (ticket.batch !== undefined) throw new Error('Use the batch diff for a Ticket in a batch.')
     const attempt = ticket.attempts.at(-1)
     if (attempt?.status !== 'delivered' || typeof attempt.candidate !== 'string') {
@@ -274,13 +275,13 @@ export function install(rt) {
     }
     return {
       kind: 'ticket', id, sha: attempt.candidate,
-      diff: await recordedDiff(join(root, ticket.id, `attempt-${attempt.number}`, 'candidate.diff')),
+      diff: await recordedDiff(join(root, recordKey(ticket), `attempt-${attempt.number}`, 'candidate.diff')),
     }
   }
 
   async function save(ticket) {
     checkWrite()
-    await atomicWrite(join(root, ticket.id, 'state.json'), `${JSON.stringify(ticket, null, 2)}\n`, checkWrite)
+    await atomicWrite(join(root, recordKey(ticket), 'state.json'), `${JSON.stringify(ticket, null, 2)}\n`, checkWrite)
   }
 
   const REVIEW_AXES = ['standards', 'spec']
@@ -364,15 +365,15 @@ export function install(rt) {
       verification: attempt.status === 'running' ? undefined : attempt.verification,
       verificationCommit: attempt.verificationCommit ?? null, verificationFrom: attempt.verificationFrom,
       delivery: await deliveryOf(ticket),
-      attemptEvidence: join(root, ticket.id, `attempt-${attempt.number}`),
+      attemptEvidence: join(root, recordKey(ticket), `attempt-${attempt.number}`),
       history: ticket.attempts.map(entry => ({ number: entry.number, status: entry.status, stage: entry.stage,
         base: (entry.base ?? ticket.base).commit, worktree: entry.worktree, branch: entry.branch, checkout: entry.checkout,
         candidate: entry.candidate, verificationCommit: entry.verificationCommit ?? null, verificationFrom: entry.verificationFrom,
         continuation: entry.continuation?.sourceAttempt, adopt: entry.adopt?.commit,
         bots: entry.bots, config: entry.config, receipt: entry.receipt,
         sessions: entry.sessions, skills: entry.skills ?? [], checks: entry.checks, reviews: entry.reviews,
-        error: entry.error, evidence: join(root, ticket.id, `attempt-${entry.number}`) })),
-      merge: ticket.merge, error: attempt.error, evidence: join(root, ticket.id), retro: ticket.retro === true })
+        error: entry.error, evidence: join(root, recordKey(ticket), `attempt-${entry.number}`) })),
+      merge: ticket.merge, error: attempt.error, evidence: join(root, recordKey(ticket)), retro: ticket.retro === true })
   }
 
   // What each role is doing, read from the Tickets and batches: the same Session ids
@@ -409,11 +410,11 @@ export function install(rt) {
     const tickets = []
     for (const id of await storedIds(root)) {
       try {
-        const ticket = await find(id)
-        if (ticket?.owner !== owner || ticket.project?.repo !== repo) continue
+        const ticket = await records.read(id)
+        if (ticket?.owner !== owner || !await sameProject(ticket, repo)) continue
         const attempt = ticket.attempts.at(-1)
         if (!attempt) continue
-        tickets.push({ id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, batch: ticket.batch,
+        tickets.push({ id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage, batch: ticket.batch,
           adopt: attempt.adopt !== undefined, bots: attempt.bots ?? {}, sessions: attempt.sessions ?? {}, reviews: attempt.reviews ?? {},
           sessionHistory: ticket.attempts.flatMap(entry => Object.entries(entry.sessions ?? {}).map(([role, sessionId]) => ({ attempt: entry.number, role, sessionId }))) })
       } catch (error) {
@@ -467,9 +468,9 @@ export function install(rt) {
     const finished = Promise.resolve().then(() => execute(ticket, attempt, signal)).catch(error => {
       rt.warn('engineering: could not settle %s: %s', ticket.id, error)
     }).finally(() => {
-      if (active.get(ticket.id)?.runId === attempt.runId) active.delete(ticket.id)
+      if (active.get(recordKey(ticket))?.runId === attempt.runId) active.delete(recordKey(ticket))
     })
-    active.set(ticket.id, { runId: attempt.runId, work: attempt.work, controller, finished })
+    active.set(recordKey(ticket), { runId: attempt.runId, work: attempt.work, controller, finished })
     return finished
   }
 
@@ -572,9 +573,9 @@ export function install(rt) {
   const batchWorkId = id => `batch:${id}:merge`
   function openBatchWork(batch, roster) {
     if (roster === undefined || batch.bots?.merger === undefined || typeof rt.openWork !== 'function') return
-    const work = batchWorkId(batch.id)
+    const work = batchWorkId(recordKey(batch))
     if (rt.state?.works?.[work] !== undefined) return
-    const parent = batchParentId(batch.id)
+    const parent = batchParentId(recordKey(batch))
     rt.openWork(parent, { to: batch.owner, name: batch.id })
     rt.openWork(work, { from: batch.owner, to: batch.bots.merger, parent, name: batch.id })
     batch.work = work
@@ -607,7 +608,7 @@ export function install(rt) {
   }
 
   async function execute(ticket, attempt, signal) {
-    const directory = join(root, ticket.id, `attempt-${attempt.number}`)
+    const directory = join(root, recordKey(ticket), `attempt-${attempt.number}`)
     let writing = Promise.resolve()
     const persist = () => {
       const pending = writing.then(() => save(ticket))
@@ -901,7 +902,7 @@ export function install(rt) {
           await settleAttemptWork(ticket, attempt, receipt)
         }
       } finally {
-        if (active.get(ticket.id)?.runId === attempt.runId) active.delete(ticket.id)
+        if (active.get(recordKey(ticket))?.runId === attempt.runId) active.delete(recordKey(ticket))
       }
     })
   }
@@ -927,7 +928,7 @@ export function install(rt) {
   // is closed so the next Chief turn can report the interruption from the Ticket.
   async function reconcileTicket(current) {
     const previous = current?.attempts.at(-1)
-    if (previous === undefined || active.has(current.id)
+    if (previous === undefined || active.has(recordKey(current))
       || closing || rt.readOnly() !== undefined || !rt.ownsHomeLock()) return current
     if (previous.status === 'running') {
       previous.status = 'interrupted'
@@ -952,8 +953,9 @@ export function install(rt) {
     return current
   }
 
-  async function initializeTicket(ticket) {
-    const directory = join(root, ticket.id)
+  async function initializeTicket(input) {
+    const ticket = await records.allocate(input)
+    const directory = join(root, recordKey(ticket))
     await mkdir(directory, { recursive: true, mode: 0o700 })
     await atomicWrite(join(directory, 'spec.md'), `${ticket.spec}\n`)
     await atomicWrite(join(directory, 'ticket.md'), `${ticket.body}\n`)
@@ -980,7 +982,7 @@ export function install(rt) {
         if (task.resume) runSession.checkResume(attempt.bots[role], task, prior.worktree)
       }
       if (ticket.batch !== undefined) {
-        const batchWork = batchWorkId(ticket.batch)
+        const batchWork = ticket.batchWork ?? batchWorkId(ticket.batch)
         if (rt.state?.works?.[batchWork] !== undefined && attempt.bots.merger !== undefined) {
           attempt.workParent = batchWork
           attempt.workFrom = attempt.bots.merger
@@ -995,8 +997,8 @@ export function install(rt) {
 
   function readMember(batch, id, reconcile) {
     const read = async () => {
-      const wasActive = active.has(id)
-      const ticket = await find(id)
+      const ticket = await find(id, batch.project)
+      const wasActive = ticket && active.has(recordKey(ticket))
       if (ticket && (ticket.batch !== batch.id || ticket.owner !== batch.owner)) throw new Error('A batch Ticket id is already in use.')
       if (reconcile && !wasActive) await reconcileTicket(ticket)
       return ticket
@@ -1037,7 +1039,7 @@ export function install(rt) {
     const changed = await retained.changes()
     const evidence = {}
     for (const name of ['implementer.md', 'verification.md', 'verification.json', 'candidate.diff']) {
-      evidence[name] = await exists(join(root, current.id, `attempt-${previous.number}`, name))
+      evidence[name] = await exists(join(root, recordKey(current), `attempt-${previous.number}`, name))
     }
     return {
       base: sourceBase,
@@ -1059,9 +1061,9 @@ export function install(rt) {
   function beginMember(batch, member, base, signal, retry) {
     return inOrder(commands, member.id, async () => {
       let ticket = await readMember(batch, member.id)
-      if (active.has(member.id)) throw new Error('The batch Ticket is already running.')
+      if (ticket && active.has(recordKey(ticket))) throw new Error('The batch Ticket is already running.')
       if (!ticket) {
-        ticket = await initializeTicket({ id: member.id, batch: batch.id, owner: batch.owner,
+        ticket = await initializeTicket({ id: member.id, batch: batch.id, batchWork: batch.work, owner: batch.owner,
           project: { ...batch.project }, base, spec: batch.spec, body: member.ticket, review: member.review })
       }
       if (retry?.resume) {
@@ -1075,9 +1077,11 @@ export function install(rt) {
     })
   }
 
-  async function mergeTicketCore({ owner, id, confirm, expectedCommit, targetBranch, acceptEvidenceFor }, signal) {
-    const wasActive = active.has(id)
-    const current = await find(id)
+  async function mergeTicketCore({ owner, id, repo, confirm, expectedCommit, targetBranch, acceptEvidenceFor }, signal) {
+    const project = await resolveProject(owner, signal)
+    checkSelectedProject(project, repo)
+    const current = await find(id, project)
+    const wasActive = current && active.has(recordKey(current))
     if (!current) throw new Error('No engineering Ticket with that id.')
     if (current.owner !== owner) throw new Error('This Ticket belongs to another Main Bot.')
     if (!wasActive) await reconcileTicket(current)
@@ -1119,18 +1123,19 @@ export function install(rt) {
   async function handle(args, exec, owner) {
     if (args.action === 'merge') return report(await mergeTicketCore({ owner, id: args.id, confirm: args.confirm,
       expectedCommit: args.expectedCommit, targetBranch: args.targetBranch, acceptEvidenceFor: args.acceptEvidenceFor }, exec.signal))
-    const wasActive = active.has(args.id)
-    const current = await find(args.id)
+    const project = await resolveProject(owner, exec.signal)
+    const current = await find(args.id, project)
+    const wasActive = current && active.has(recordKey(current))
     if (current && current.owner !== owner) throw new Error('This Ticket belongs to another Main Bot.')
     if (!wasActive) await reconcileTicket(current)
     const previous = current?.attempts.at(-1)
     if (args.action === 'status') return current ? report(current) : 'No engineering Ticket with that id.'
     if (closing) throw new Error('The engineering Host is stopping.')
     checkWrite()
-    if (current?.batch || (args.action === 'start' && await specs.reserved(args.id))) throw new Error('Use engineering_spec to change this batch Ticket.')
+    if (current?.batch || (args.action === 'start' && await specs.reserved(args.id, project))) throw new Error('Use engineering_spec to change this batch Ticket.')
     if (args.action === 'retro') {
       if (current?.attempts.at(-1).status !== 'delivered') throw new Error('Retro requires a delivered Ticket.')
-      await atomicWrite(join(root, args.id, 'retro.md'), `${requiredText(args.text, 'Retro')}\n`)
+      await atomicWrite(join(root, recordKey(current), 'retro.md'), `${requiredText(args.text, 'Retro')}\n`)
       current.retro = true
       await save(current)
       return report(current)
@@ -1214,7 +1219,6 @@ export function install(rt) {
     const route = routeOf(exec)
     let ticket = current
     if (!ticket) {
-      const project = await resolveProject(owner, exec.signal)
       if (!project) throw new Error('No active engineering project. Register or select a Git repository with engineering_project first.')
       const spec = requiredText(args.spec, 'Spec')
       const body = requiredText(args.ticket, 'Ticket')
@@ -1309,8 +1313,8 @@ export function install(rt) {
     prepareRosters,
     async recover() {
       if (closing || rt.readOnly() !== undefined || !rt.ownsHomeLock()) return
-      await Promise.all((await storedIds(root)).map(id => inOrder(commands, id, async () => {
-        const ticket = await find(id)
+      await Promise.all((await storedIds(root)).map(id => inOrder(commands, id.split('@')[0], async () => {
+        const ticket = await records.read(id)
         if (ticket?.batch === undefined) await reconcileTicket(ticket)
       })))
       await specs.recover()

@@ -110,6 +110,11 @@ test('api/bot engineering endpoints manage projects and require confirmation for
     assert.match(stale.error.message, /candidate.*SHA/i)
     assert.equal(execFileSync('git', ['-C', repoB, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), baseCommit)
   }
+  const staleProject = await call('engineering-ticket-merge', {
+    id: 'ui-t1', repo: repoA, expectedCommit: commit, confirm: true,
+  })
+  assert.equal(staleProject.ok, false, 'the user confirmed a different project')
+  assert.match(staleProject.error.message, /project/i)
   const merged = await call('engineering-ticket-merge', { id: 'ui-t1', confirm: true, expectedCommit: commit })
   assert.equal(merged.ok, true, merged.error?.message)
   assert.equal(merged.value.merge.merged, commit)
@@ -488,7 +493,7 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   const confirmBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Confirm merge', updatedTicketRow)[0]
   assert.ok(confirmBtn, 'Confirm merge button')
   await confirmBtn.props.onClick()
-  assert.deepEqual(calls[2], ['mergeTicket', { owner: 'main-1', id: 'doc-update', confirm: true, expectedCommit: ticketSha }])
+  assert.deepEqual(calls[2], ['mergeTicket', { owner: 'main-1', repo: '/repos/beta', id: 'doc-update', confirm: true, expectedCommit: ticketSha }])
 
   // Two-step merge confirmation on delivered batch
   const batchRow = collect(n => n.props?.['data-key'] === 'batch:spec-batch')[0]
@@ -498,7 +503,7 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   const updatedBatchRow = collect(n => n.props?.['data-key'] === 'batch:spec-batch')[0]
   const batchConfirmBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Confirm merge', updatedBatchRow)[0]
   await batchConfirmBtn.props.onClick()
-  assert.deepEqual(calls[3], ['mergeBatch', { owner: 'main-1', id: 'spec-batch', confirm: true, expectedCommit: batchSha }])
+  assert.deepEqual(calls[3], ['mergeBatch', { owner: 'main-1', repo: '/repos/beta', id: 'spec-batch', confirm: true, expectedCommit: batchSha }])
 
   // Read-only plain-text diffs with explicit commit SHAs for a Ticket and a batch.
   const ticketRowBeforeDiff = collect(n => n.props?.['data-key'] === 'ticket:doc-update')[0]
@@ -508,7 +513,7 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   await new Promise(resolve => setTimeout(resolve, 10))
   rerender()
   const ticketRowWithDiff = collect(n => n.props?.['data-key'] === 'ticket:doc-update')[0]
-  assert.deepEqual(calls[4], ['diff', { owner: 'main-1', kind: 'ticket', id: 'doc-update' }])
+  assert.deepEqual(calls[4], ['diff', { owner: 'main-1', repo: '/repos/beta', kind: 'ticket', id: 'doc-update' }])
   assert.ok(flatten(ticketRowWithDiff).join('').includes(ticketSha), 'full ticket SHA')
   const ticketPatch = collect(n => n.type === 'pre', ticketRowWithDiff)[0]
   assert.ok(ticketPatch, 'ticket diff is plain text')
@@ -521,7 +526,7 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   await new Promise(resolve => setTimeout(resolve, 10))
   rerender()
   const batchRowWithDiff = collect(n => n.props?.['data-key'] === 'batch:spec-batch')[0]
-  assert.deepEqual(calls[5], ['diff', { owner: 'main-1', kind: 'batch', id: 'spec-batch' }])
+  assert.deepEqual(calls[5], ['diff', { owner: 'main-1', repo: '/repos/beta', kind: 'batch', id: 'spec-batch' }])
   assert.ok(flatten(batchRowWithDiff).join('').includes(batchSha), 'full batch SHA')
   const batchPatch = collect(n => n.type === 'pre', batchRowWithDiff)[0]
   assert.match(flatten(batchPatch).join(''), /\+beta/)
