@@ -65,11 +65,11 @@ const BATCH_SIZE = 2048
 
 // Let Git resolve quoting, nested macros and per-directory overrides.
 // Only the text query sees the user file.
-async function attributesByPath(cwd, source, input, file, signal, all = !file) {
+async function attributesByPath(cwd, source, input, file, signal, fields = TEXT_FIELDS) {
   const args = file ? ['-c', 'core.attributesFile=' + file] : []
   args.push('check-attr', '-z', '--stdin')
   if (source) args.push('--source=' + source)
-  args.push(...(all ? ['--all'] : TEXT_FIELDS))
+  args.push(...fields)
   const output = (await git(cwd, args, signal, { maxBuffer: ATTRIBUTE_BUFFER, input })).split('\0')
   const records = new Map()
   for (let i = 0; i + 2 < output.length; i += 3) {
@@ -90,9 +90,19 @@ function attributeField(name, value) {
 
 // A project may define a macro named "text" that also starts a filter.
 // Git evaluates flags right to left, so guard these indirect effects first.
-function textRule(pattern, fields) {
-  const guards = fields.some(field => TEXT_FIELDS.includes(field)) ? RESET_CONVERSIONS : []
+function textRule(pattern, fields, conversions = RESET_CONVERSIONS) {
+  const guards = fields.some(field => TEXT_FIELDS.includes(field)) ? conversions : []
   return [pattern, ...fields, ...guards].join(' ')
+}
+
+async function withAttributes(text, run) {
+  const path = join(tmpdir(), 'engineering-eol-' + randomUUID())
+  await writeFile(path, text, { flag: 'wx', mode: 0o600 })
+  try {
+    return await run(path)
+  } finally {
+    await unlink(path)
+  }
 }
 
 // User macros called by the project can override its defaults. Give Git
@@ -101,32 +111,52 @@ function textRule(pattern, fields) {
 async function macroRules(cwd, file, empty, names, signal) {
   if (!names.size) return []
   const marker = 'probe-' + randomUUID()
-  const probe = join(tmpdir(), marker)
   const raw = (await readFile(file, 'utf8')).split(/\r?\n/).map(line => line ? line + ' ' + marker : '')
-  const paths = []
+  const probes = []
   for (const key of names.keys()) {
-    const path = marker + '-' + paths.length
-    paths.push(path)
+    const path = marker + '-' + probes.length
+    probes.push(path)
     raw.push('/' + path + ' !' + marker + ' !text !crlf !eol', '/' + path + ' ' + key)
   }
-  await writeFile(probe, raw.join('\n') + '\n', { flag: 'wx', mode: 0o600 })
-  try {
-    const found = await attributesByPath(cwd, empty, paths.join('\0') + '\0', probe, signal, true)
+  return withAttributes(raw.join('\n') + '\n', async probe => {
+    const found = await attributesByPath(cwd, empty, probes.join('\0') + '\0', probe, signal, ['--all'])
     const result = []
     let i = 0
-    for (const [key, fields] of names) {
-      const values = found.get(paths[i++])
+    for (const [key, { fields, paths }] of names) {
+      const values = found.get(probes[i++])
       if (values?.get(marker) !== 'set') continue
       // Keep separate macros separate even when they occur on the same
       // path. A macro referring to a project definition needs that path's
       // resolved fields because the empty tree cannot see the definition.
       const own = TEXT_FIELDS.filter(name => values.has(name)).map(name => attributeField(name, values.get(name)))
-      result.push(textRule('[attr]' + key, own.length ? own : fields))
+      result.push({ pattern: '[attr]' + key, fields: own.length ? own : fields, paths })
     }
     return result
-  } finally {
-    await unlink(probe)
-  }
+  })
+}
+
+// The original user macro may contain resets that do not survive text-only
+// projection. Ask Git about the actual projection before using it, so we
+// neither activate a filter nor turn off a project merge driver.
+async function protectMacros(cwd, source, macros, rules, signal) {
+  const trial = macros.map(({ pattern, fields }) => [pattern, ...fields].join(' '))
+  if (!macros.some(({ fields }) => fields.some(field => TEXT_FIELDS.includes(field)))) return trial
+  return withAttributes([...trial, ...rules].join('\n') + '\n', async file => {
+    const result = []
+    for (const { pattern, fields, paths } of macros) {
+      const input = [...paths.keys()].join('\0') + '\0'
+      const actual = await attributesByPath(cwd, source, input, file, signal, ['--all'])
+      const guards = RESET_CONVERSIONS.filter(reset => {
+        const key = reset.slice(1)
+        for (const [path, local] of paths) {
+          if (actual.get(path)?.get(key) !== local.get(key)) return true
+        }
+        return false
+      })
+      result.push(textRule(pattern, fields, guards))
+    }
+    return result
+  })
 }
 
 // Git applies the current project's merge driver, and then the resolved
@@ -138,7 +168,7 @@ async function attributeTree(cwd, { tree, incoming }, signal) {
   if (changed) return incoming
 }
 
-async function checkoutAttributes(cwd, file, context, signal) {
+async function checkoutAttributes(cwd, file, context, signal, marker, baseline) {
   const source = await attributeTree(cwd, context, signal)
   const list = ['ls-files', '-z', '--cached']
   const revision = source ?? context.incoming
@@ -152,28 +182,34 @@ async function checkoutAttributes(cwd, file, context, signal) {
     const batch = paths.slice(start, start + BATCH_SIZE)
     const input = batch.join('\0') + '\0'
     const user = await attributesByPath(cwd, source, input, file, signal)
-    const project = await attributesByPath(cwd, source, input, undefined, signal)
+    const project = await attributesByPath(cwd, source, input, baseline, signal, ['--all'])
     const defaults = await attributesByPath(cwd, empty, input, file, signal)
     for (const path of batch) {
       const text = user.get(path)
       const local = project.get(path)
       const fallback = defaults.get(path)
-      const fromUser = key => text?.get(key) !== local?.get(key)
+      const specified = key => local?.get(key) !== marker
+      const fromUser = key => text?.get(key) !== (specified(key) ? local?.get(key) : undefined)
       if (!fallback && !TEXT_FIELDS.some(fromUser)) continue
       const pattern = JSON.stringify('/' + path.replace(/[\\*?[\]]/g, '\\$&'))
       const fields = TEXT_FIELDS.map(key => attributeField(key, fromUser(key) ? text?.get(key) :
-        (context.rollback || local?.has(key)) ? fallback?.get(key) : undefined))
-      if (TEXT_FIELDS.some(key => local?.has(key) && fromUser(key))) {
+        (context.rollback || specified(key)) ? fallback?.get(key) : undefined))
+      if (local && TEXT_FIELDS.some(key => specified(key) && fromUser(key))) {
         const overrides = TEXT_FIELDS.filter(fromUser).map(name => attributeField(name, text?.get(name)))
         for (const [key, value] of local) {
-          if (value === 'set') names.set(key, overrides)
+          if (value !== 'set') continue
+          const entry = names.get(key) ?? { fields: overrides, paths: new Map() }
+          entry.paths.set(path, local)
+          names.set(key, entry)
         }
       }
       rules.push(textRule(pattern, fields))
     }
   }
   if (!rules.length) return
-  return [...await macroRules(cwd, file, empty, names, signal), ...rules].join('\n') + '\n'
+  const macros = await macroRules(cwd, file, empty, names, signal)
+  const definitions = await protectMacros(cwd, source, macros, rules, signal)
+  return [...definitions, ...rules].join('\n') + '\n'
 }
 
 export async function checkoutGit(cwd, args, signal, context = {}) {
@@ -182,13 +218,15 @@ export async function checkoutGit(cwd, args, signal, context = {}) {
   const info = file && await stat(file).catch(error => {
     if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
   })
-  const attributes = info?.isFile() && info.size && await checkoutAttributes(worktree, file, context, signal)
-  if (!attributes) return git(cwd, [...options, ...args], signal)
-  const path = join(tmpdir(), 'engineering-eol-' + randomUUID())
-  await writeFile(path, attributes, { flag: 'wx', mode: 0o600 })
-  try {
-    return await git(cwd, [...options, '-c', 'core.attributesFile=' + path, ...args], signal)
-  } finally {
-    await unlink(path)
-  }
+  const run = (extra = []) => git(cwd, [...options, ...extra, ...args], signal)
+  if (!info?.isFile() || !info.size) return run()
+
+  // A private default distinguishes an absent project rule from an explicit
+  // !text reset, even if a merge driver later discards that reset.
+  const marker = 'default-' + randomUUID()
+  const defaults = '* ' + TEXT_FIELDS.map(key => key + '=' + marker).join(' ') + '\n'
+  const attributes = await withAttributes(defaults, path =>
+    checkoutAttributes(worktree, file, context, signal, marker, path))
+  if (!attributes) return run()
+  return withAttributes(attributes, path => run(['-c', 'core.attributesFile=' + path]))
 }

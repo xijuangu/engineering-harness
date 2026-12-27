@@ -422,10 +422,10 @@ for (const [name, userRules, before, after, expected, withFilter] of [
   })
 }
 
-for (const prefix of ['', '* text=auto\n']) {
-  test('a user attribute enabling text cannot invoke a project filter through text' + (prefix ? ' over a project default' : ''), async t => {
+for (const [prefix, setting] of [['', 'text'], ['* text=auto\n', 'text'], ['* text=auto\n', 'text !filter']]) {
+  test('a user attribute enabling text cannot invoke a project filter through text' + (prefix ? ' over a project default using ' + setting : ''), async t => {
     const config = await lineEndingClone(t, {
-      attributes: { content: '[attr]platform text\n' },
+      attributes: { content: '[attr]platform ' + setting + '\n' },
       files: { '.gitattributes': prefix + '[attr]text filter=external\n*.txt platform\n', 'raw.txt': 'original\n' },
     })
     const base = await projectBase(config)
@@ -531,9 +531,46 @@ async function assertSettledCheckout(repo, path) {
   await assert.rejects(realpath(join(repo, '.git', 'MERGE_HEAD')), { code: 'ENOENT' })
 }
 
-for (const [name, user, prefix, kept] of [
+for (const rule of ['-merge', 'merge=union']) {
+  test('a user attribute macro preserves an explicit project ' + rule + ' and ident', async t => {
+    const config = await lineEndingClone(t, {
+      global: '[core]\n  autocrlf = false\n',
+      attributes: { content: '[attr]platform text eol=lf\n' },
+      files: {
+        '.gitattributes': '* text=auto\n*.txt ' + rule + ' ident\n*.txt platform\n',
+        'raw.txt': 'one\ntwo\nthree\nfour\nfive\n',
+        'id.txt': '$Id$\n',
+      },
+    })
+    const base = await projectBase(config)
+    const checkout = await openCheckout(config, base, 'driver')
+    const id = await checkout.read('id.txt')
+    await checkout.write('raw.txt', 'candidate\ntwo\nthree\nfour\nfive\n')
+    const { commit } = await checkout.commit()
+    const file = join(base.repo, 'raw.txt')
+    const target = rule === '-merge' ? 'one\ntwo\nthree\nfour\ntarget\n' : 'target\ntwo\nthree\nfour\nfive\n'
+    await writeFile(file, target)
+    commitTracked(base.repo, 'Change the target file')
+    const head = git(base.repo, 'rev-parse', 'HEAD')
+    const merge = mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+    if (rule === '-merge') {
+      await assert.rejects(merge, /conflict/i)
+      assert.equal(git(base.repo, 'rev-parse', 'HEAD'), head)
+      assert.equal(await readFile(file, 'utf8'), target)
+    } else {
+      await merge
+      assert.equal(git(base.repo, 'show', '-s', '--format=%P', 'HEAD'), head + ' ' + commit)
+      assert.equal(await readFile(file, 'utf8'), 'target\ncandidate\ntwo\nthree\nfour\nfive\n')
+    }
+    assert.match(id, /^\$Id: [a-f0-9]+ \$/m)
+    await assertSettledCheckout(base.repo, file)
+  })
+}
+
+for (const [name, user, prefix, kept, change = 'raw.txt text eol=crlf\n'] of [
   ['a target override', 'note.md -text\n', '', 'raw.txt -text\r\n'],
   ['a user default', 'raw.txt -text\n', '', '# keep defaults\r\n'],
+  ['a user default and reset', 'raw.txt -text\n', '', '# keep defaults\r\n', 'raw.txt !text\n'],
   ['a macro on another path', '[attr]myraw -text\n', 'note.md text=auto\nnote.md myraw\n', 'raw.txt -text\n'],
 ]) {
   test('user attributes follow the project resolution of a conflict with ' + name, async t => {
@@ -547,7 +584,7 @@ for (const [name, user, prefix, kept] of [
     await writeFile(join(info, 'attributes'), '.gitattributes merge=keep\n')
     git(base.repo, 'config', 'merge.keep.driver', 'echo keep >> .git/driver-calls')
     const checkout = await openCheckout(config, base, 'attr-driver')
-    await checkout.write('.gitattributes', prefix + 'raw.txt text eol=crlf\n')
+    await checkout.write('.gitattributes', prefix + change)
     await checkout.write('raw.txt', 'candidate\n')
     const { commit } = await checkout.commit()
     await writeFile(join(base.repo, '.gitattributes'), prefix + kept)
