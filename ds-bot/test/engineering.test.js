@@ -283,9 +283,11 @@ test('engineering tools mount for Main Bot without static config and stay scoped
   assert.match(guidance, /nextOffset/)
   assert.match(guidance, /fresh checkout/)
   assert.match(guidance, /decisions .*superseded/i)
-  assert.match(guidance, /ask .*product behavior/i)
+  assert.match(guidance, /ask .*use the result/i)
   assert.match(guidance, /grilling.*before installing/i)
+  assert.match(guidance, /one .*decision.*defaults/i)
   assert.match(guidance, /delegated.*choose/i)
+  assert.match(guidance, /publication.*out of .*content/i)
   assert.match(guidance, /diagnosing-bugs.*reproduce/i)
 })
 
