@@ -229,14 +229,18 @@ for (const [source, path, setting] of [
   })
 }
 
+function requireExternalFilter(repo) {
+  git(repo, 'config', 'filter.external.required', 'true')
+  git(repo, 'config', 'filter.external.clean', 'false')
+  git(repo, 'config', 'filter.external.smudge', 'false')
+}
+
 test('user attributes cannot activate a filter command or expand identifiers alongside EOL rules', async t => {
   const config = await lineEndingClone(t, {
     attributes: { path: 'settings/git/attributes', content: '*.txt text eol=lf filter=external ident\n' },
   })
   const base = await projectBase(config)
-  git(base.repo, 'config', 'filter.external.required', 'true')
-  git(base.repo, 'config', 'filter.external.clean', 'false')
-  git(base.repo, 'config', 'filter.external.smudge', 'false')
+  requireExternalFilter(base.repo)
   const checkout = await openCheckout(config, base, 'only-eol')
   await checkout.write('note.txt', '$Id$\n')
   const { commit } = await checkout.commit()
@@ -253,6 +257,47 @@ test('user attribute macros preserve raw bytes without activating other attribut
   const checkout = await openCheckout(config, base, 'raw')
   assert.equal(await checkout.read('raw.dat'), '$Id$\n')
   assert.equal(await checkout.read('raw.bin'), 'data\n')
+})
+
+test('user attributes can refer to a project macro and the project can unset binary', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { path: 'settings/git/attributes', content: 'raw.txt exact\nother.txt binary\n' },
+    files: { '.gitattributes': '[attr]exact -text\nother.txt !binary\n', 'raw.txt': 'old\n', 'other.txt': 'other\n' },
+  })
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'macro')
+  assert.equal(await checkout.read('raw.txt'), 'old\n')
+  assert.equal(await checkout.read('other.txt'), 'other\r\n')
+  await checkout.write('raw.txt', 'new\n')
+  const { commit } = await checkout.commit()
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal(await readFile(join(base.repo, 'raw.txt'), 'utf8'), 'new\n')
+  assert.equal(git(base.repo, 'status', '--porcelain'), '')
+})
+
+test('user attributes invoking a redefined macro cannot start a repository filter', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { path: 'settings/git/attributes', content: '[attr]exact -text\n*.txt exact\n' },
+    files: { '.gitattributes': '[attr]exact -text filter=external\n' },
+  })
+  const base = await projectBase(config)
+  requireExternalFilter(base.repo)
+  const checkout = await openCheckout(config, base, 'redefined')
+  await checkout.write('note.txt', 'user input\n')
+  const { commit } = await checkout.commit()
+  assert.equal(git(base.repo, 'show', commit + ':note.txt'), 'user input')
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal(await readFile(join(base.repo, 'note.txt'), 'utf8'), 'user input\n')
+})
+
+test('a user attribute macro named ident preserves line endings without expanding identifiers', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { path: 'settings/git/attributes', content: '[attr]ident -text\n*.dat ident\n' },
+    files: { 'original.dat': '$Id$\n' },
+  })
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'reserved')
+  assert.equal(await checkout.read('original.dat'), '$Id$\n')
 })
 
 for (const [change, file, content, stage] of [

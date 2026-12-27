@@ -56,27 +56,30 @@ async function checkoutRules(cwd, signal) {
   return { options, file: xdg && join(xdg, 'git', 'attributes') }
 }
 
-// Keep patterns verbatim for Git to match. A user rule can set EOL and
-// activate an unrelated repository filter on the very same line.
+// A bare attribute can be a macro defined in the project's .gitattributes.
+// Preserve its name and let Git apply definitions, overrides and !binary.
+// Mask non-EOL effects when Git expands a project macro from a user rule.
+const BLOCKED_ATTRIBUTES = ['filter', 'ident', 'working-tree-encoding', 'diff', 'merge', 'whitespace', 'conflict-marker-size']
+
 function lineEndingAttributes(text) {
-  const macros = new Set()
   const rules = []
+  const prefix = 'eol-' + randomUUID() + '-'
+  // A macro named "ident" must not also expand $Id$ in the user's files.
+  const macroName = name => BLOCKED_ATTRIBUTES.includes(name) ? prefix + name : name
   for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
     const match = /^[ \t]*("(?:\\.|[^"\\])*"|[^" \t#][^ \t]*)[ \t]+(.+)$/.exec(line)
     if (!match) continue
-    const [, pattern, assignments] = match
-    const macro = /^\[attr\]([\w.][\w.-]*)$/.exec(pattern)
-    if (macro) macros.add(macro[1])
-    rules.push({ pattern, assignments })
+    const pattern = match[1].replace(/^\[attr\]([\w.][\w.-]*)$/, (_, name) => '[attr]' + macroName(name))
+    const fields = []
+    for (const field of match[2].split(/[ \t]+/)) {
+      if (/^(?:text|crlf|eol)=/.test(field)) fields.push(field)
+      else if (/^[-!]?[\w.][\w.-]*$/.test(field)) fields.push(field.replace(/[\w.][\w.-]*$/, macroName))
+    }
+    if (fields.length) rules.push([pattern, ...fields].join(' '))
   }
-  // Git expands macros even if a definition comes after the first use.
-  const selected = []
-  for (const { pattern, assignments } of rules) {
-    const fields = assignments.split(/[ \t]+/).map(field => field === 'binary' ? '-text' : field)
-      .filter(field => /^[-!]?(?:text|crlf|eol)(?:=.*)?$/.test(field) || macros.has(field.replace(/^[-!]/, '')))
-    if (fields.length) selected.push([pattern, ...fields].join(' '))
-  }
-  return selected.join('\n')
+  if (!rules.length) return ''
+  rules.push('* !' + BLOCKED_ATTRIBUTES.join(' !'))
+  return rules.join('\n')
 }
 
 export async function checkoutGit(cwd, args, signal, worktree = cwd) {

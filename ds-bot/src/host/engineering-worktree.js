@@ -154,10 +154,16 @@ async function checkoutPath(config, base, name, signal) {
   return join(physicalRoot, name)
 }
 
+async function isWorktreeClean(path, signal) {
+  const status = await checkoutGit(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], signal)
+  return status === ''
+}
+
 async function verifyCheckout(path, commit, signal) {
   const head = (await git(path, ['rev-parse', 'HEAD'], signal)).trim()
-  const status = await checkoutGit(path, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], signal)
-  if (head !== commit || status !== '') throw new Error('Verification requires a clean candidate at its pinned commit.')
+  if (head !== commit || !await isWorktreeClean(path, signal)) {
+    throw new Error('Verification requires a clean candidate at its pinned commit.')
+  }
 }
 
 async function verifyRegularCommitEntries(repo, baseCommit, targetCommit, signal) {
@@ -558,8 +564,7 @@ export async function mergeDelivered(repoPath, { branch, commit, base, targetBra
       throw new Error(`Delivery branch ${branch} no longer points at ${commit}.`)
     }
   }
-  const status = await checkoutGit(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], signal)
-  if (status !== '') throw new Error('Target repository must have a clean working tree before merging.')
+  if (!await isWorktreeClean(repo, signal)) throw new Error('Target repository must have a clean working tree before merging.')
   const currentBranch = await checkedOutBranch(repo, signal)
   if (!currentBranch) throw new Error('Target repository HEAD must be on a branch before merging.')
   const expectedBranch = targetBranch ?? base?.branch
