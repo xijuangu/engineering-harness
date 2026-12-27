@@ -1,21 +1,23 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { readFile, stat, unlink, writeFile } from 'node:fs/promises'
+import { stat, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 
 const execute = promisify(execFile)
 const GIT_GUARDS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
 
-export async function git(cwd, args, signal, maxBuffer = 512 * 1024) {
-  const { stdout } = await execute('git', [...GIT_GUARDS, ...args], {
+export async function git(cwd, args, signal, maxBuffer = 512 * 1024, input) {
+  const command = execute('git', [...GIT_GUARDS, ...args], {
     cwd, signal, timeout: 20_000, maxBuffer,
     env: {
       PATH: process.env.PATH, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
       GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', GIT_NO_LAZY_FETCH: '1',
     },
   })
+  const [{ stdout }] = await Promise.all([command, input && pipeline([input], command.child.stdin)])
   return stdout
 }
 
@@ -56,38 +58,50 @@ async function checkoutRules(cwd, signal) {
   return { options, file: xdg && join(xdg, 'git', 'attributes') }
 }
 
-// A bare attribute can be a macro defined in the project's .gitattributes.
-// Preserve its name and let Git apply definitions, overrides and !binary.
-// Mask non-EOL effects when Git expands a project macro from a user rule.
-const BLOCKED_ATTRIBUTES = ['filter', 'ident', 'working-tree-encoding', 'diff', 'merge', 'whitespace', 'conflict-marker-size']
+// Ask Git to expand macros and apply per-file precedence. Only the three
+// resulting text attributes cross into the checkout, never a filter or driver.
+const ATTRIBUTE_BUFFER = 64 * 1024 * 1024
 
-function lineEndingAttributes(text) {
-  const rules = []
-  const prefix = 'eol-' + randomUUID() + '-'
-  // A macro named "ident" must not also expand $Id$ in the user's files.
-  const macroName = name => BLOCKED_ATTRIBUTES.includes(name) ? prefix + name : name
-  for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
-    const match = /^[ \t]*("(?:\\.|[^"\\])*"|[^" \t#][^ \t]*)[ \t]+(.+)$/.exec(line)
-    if (!match) continue
-    const pattern = match[1].replace(/^\[attr\]([\w.][\w.-]*)$/, (_, name) => '[attr]' + macroName(name))
-    const fields = []
-    for (const field of match[2].split(/[ \t]+/)) {
-      if (/^(?:text|crlf|eol)=/.test(field)) fields.push(field)
-      else if (/^[-!]?[\w.][\w.-]*$/.test(field)) fields.push(field.replace(/[\w.][\w.-]*$/, macroName))
-    }
-    if (fields.length) rules.push([pattern, ...fields].join(' '))
+function attributePattern(path) {
+  // A file name must not become a glob or match another directory's copy.
+  return JSON.stringify('/' + path.replace(/[\\*?[\]]/g, '\\$&'))
+}
+
+async function lineEndingAttributes(cwd, file, { tree, paths }, signal) {
+  const list = ['ls-files', '-z', '--cached']
+  const query = ['-c', 'core.attributesFile=' + file, 'check-attr', '-z', '--stdin', 'text', 'eol', 'crlf']
+  if (tree) {
+    // A fresh worktree has no index yet, and a merge can bring in new files.
+    list.push('--with-tree=' + tree)
+    query.push('--source=' + tree)
   }
-  if (!rules.length) return ''
-  rules.push('* !' + BLOCKED_ATTRIBUTES.join(' !'))
+  const files = paths ?? (await git(cwd, list, signal, ATTRIBUTE_BUFFER)).split('\0').filter(Boolean)
+  const rules = []
+  for (let start = 0; start < files.length; start += 4096) {
+    const input = files.slice(start, start + 4096).join('\0') + '\0'
+    const records = (await git(cwd, query, signal, ATTRIBUTE_BUFFER, input)).split('\0')
+    const byPath = new Map()
+    for (let i = 0; i + 2 < records.length; i += 3) {
+      const [path, name, value] = records.slice(i, i + 3)
+      if (value === 'unspecified') continue
+      if (!byPath.has(path)) byPath.set(path, [])
+      const field = value === 'set' ? name : value === 'unset' ? '-' + name : name + '=' + value
+      byPath.get(path).push(field)
+    }
+    for (const [path, fields] of byPath) {
+      rules.push([attributePattern(path), ...fields, '!filter !ident !working-tree-encoding !diff !merge'].join(' '))
+    }
+  }
   return rules.join('\n')
 }
 
-export async function checkoutGit(cwd, args, signal, worktree = cwd) {
+export async function checkoutGit(cwd, args, signal, context = {}) {
+  const worktree = context.worktree ?? cwd
   const { options, file } = await checkoutRules(worktree, signal)
   const info = file && await stat(file).catch(error => {
     if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
   })
-  const attributes = info?.isFile() && lineEndingAttributes(await readFile(file, { encoding: 'utf8', signal }))
+  const attributes = info?.isFile() && await lineEndingAttributes(worktree, file, context, signal)
   if (!attributes) return git(cwd, [...options, ...args], signal)
   const path = join(tmpdir(), 'engineering-eol-' + randomUUID())
   await writeFile(path, attributes + '\n', { flag: 'wx', mode: 0o600 })

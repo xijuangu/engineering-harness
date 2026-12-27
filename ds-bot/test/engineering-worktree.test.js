@@ -300,6 +300,59 @@ test('a user attribute macro named ident preserves line endings without expandin
   assert.equal(await checkout.read('original.dat'), '$Id$\n')
 })
 
+test('user attribute macros referenced from the project cannot activate nested filters', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { path: 'settings/git/attributes', content: '[attr]exact internal\n' },
+    files: { '.gitattributes': '[attr]internal -text filter=external\n*.txt exact\n', 'raw.txt': 'original\n' },
+  })
+  const base = await projectBase(config)
+  requireExternalFilter(base.repo)
+  const checkout = await openCheckout(config, base, 'nested')
+  assert.equal(await checkout.read('raw.txt'), 'original\n')
+  await checkout.write('raw.txt', 'new\n')
+  const { commit } = await checkout.commit()
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal(await readFile(join(base.repo, 'raw.txt'), 'utf8'), 'new\n')
+})
+
+for (const [name, rules, projectRules, eol] of [
+  ['project ident macro', '*.txt ident\n', '[attr]ident -text\n', '\n'],
+  ['valued binary override', '*.txt binary\n*.txt binary=disabled\n', '', '\r\n'],
+]) {
+  test('user attributes respect the ' + name + ' on checkout and merge', async t => {
+    const config = await lineEndingClone(t, {
+      attributes: { path: 'settings/git/attributes', content: rules },
+      files: { '.gitattributes': projectRules, 'raw.txt': 'old\n' },
+    })
+    const base = await projectBase(config)
+    const checkout = await openCheckout(config, base, 'override')
+    assert.equal(await checkout.read('raw.txt'), 'old' + eol)
+    await checkout.write('raw.txt', 'new\n')
+    const { commit } = await checkout.commit()
+    const target = join(base.repo, 'raw.txt')
+    const earlier = new Date('2020-01-01')
+    await utimes(target, earlier, earlier)
+    await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+    assert.equal(await readFile(target, 'utf8'), 'new' + eol)
+    assert.equal(git(base.repo, 'status', '--porcelain'), '')
+  })
+}
+
+test('user attributes distinguish a literal bracket in a new path from a wildcard', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { path: 'settings/git/attributes', content: '"docs/a \\\\[1\\\\].txt" -text\n' },
+  })
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'literal')
+  await checkout.write('docs/a [1].txt', 'literal\n')
+  await checkout.write('docs/a 1.txt', 'ordinary\n')
+  const { commit } = await checkout.commit()
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal(await readFile(join(base.repo, 'docs/a [1].txt'), 'utf8'), 'literal\n')
+  assert.equal(await readFile(join(base.repo, 'docs/a 1.txt'), 'utf8'), 'ordinary\r\n')
+  assert.equal(git(base.repo, 'status', '--porcelain'), '')
+})
+
 for (const [change, file, content, stage] of [
   ['an edit', 'value.txt', 'edited\r\n'],
   ['a staged change', 'value.txt', 'staged\r\n', true],

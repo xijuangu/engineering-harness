@@ -20,7 +20,7 @@ async function addWorktree(repo, path, commit, branch, signal) {
   await git(repo, ['worktree', 'add', '--quiet', '--no-checkout', ...ref, path, commit], signal)
   try {
     if (await projectRoot(path, signal) !== path) throw new Error('The new engineering worktree was relocated.')
-    await checkoutGit(path, ['read-tree', '-m', '-u', '--no-recurse-submodules', commit], signal)
+    await checkoutGit(path, ['read-tree', '-m', '-u', '--no-recurse-submodules', commit], signal, { tree: commit })
   } catch (error) {
     // A checkout without an index looks dirty. Roll back only an empty registration.
     const entries = await readdir(path).catch(() => [])
@@ -35,7 +35,7 @@ async function addWorktree(repo, path, commit, branch, signal) {
 
 async function removeWorktree(repo, path, force = false) {
   if (force) return git(repo, ['worktree', 'remove', '--force', path])
-  await checkoutGit(repo, ['worktree', 'remove', path], undefined, path)
+  await checkoutGit(repo, ['worktree', 'remove', path], undefined, { worktree: path })
 }
 
 const gitDiff = (repo, revisions, signal) =>
@@ -240,7 +240,7 @@ function checkoutHandle(path, branch, name, base, signal, expectedMarker) {
   async function commit(message = 'Implement the project change') {
     const changed = await changes()
     if (changed.length > 0) {
-      await checkoutGit(path, ['add', '-A', '--', ...changed], signal)
+      await checkoutGit(path, ['add', '-A', '--', ...changed], signal, { paths: changed })
       await checkoutGit(path, ['diff', '--cached', '--check'], signal)
       await checkoutGit(path, [...AUTHOR, 'commit', '--quiet', '--no-gpg-sign', '-m', message], signal)
     }
@@ -499,7 +499,7 @@ async function mergeCandidate(repo, candidate, note, signal) {
   const title = (await git(repo, ['show', '-s', '--format=%s', candidate], signal)).trim()
   // Local merge.log settings must not append unfiltered contributor subjects.
   await checkoutGit(repo, [...AUTHOR, 'merge', '--no-log', '--no-ff', '--no-edit', '--no-gpg-sign',
-    '-m', mergeMessage(note, title), candidate], signal)
+    '-m', mergeMessage(note, title), candidate], signal, { tree: candidate })
 }
 
 export async function inspectIntegration(config, base, { tip, candidate, signal, checkout, ticketId, redact }, inspect) {
@@ -582,7 +582,7 @@ export async function mergeDelivered(repoPath, { branch, commit, base, targetBra
   try {
     await mergeCandidate(repo, commit, { subject, id, redact }, signal)
   } catch (error) {
-    await checkoutGit(repo, ['merge', '--abort'], signal).catch(() => {})
+    await checkoutGit(repo, ['merge', '--abort'], signal, { tree: 'HEAD' }).catch(() => {})
     throw new Error(error.stdout?.trim() || error.message, { cause: error })
   }
   const mergeCommit = (await git(repo, ['rev-parse', 'HEAD'], signal)).trim()
