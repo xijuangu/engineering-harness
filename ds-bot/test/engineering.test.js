@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { dialogue } from '../dev/engineering-fixture.mjs'
 import { engineeringReply } from '../dev/engineering-mock.mjs'
 import { initialEngineeringProject, install } from '../src/host/engineering.js'
 import { reviewPair, reviewResult, sessionRunner } from '../src/host/engineering-sessions.js'
@@ -140,6 +141,13 @@ test('a Host restart records the interrupted Ticket for the next Chief turn', as
   assert.deepEqual(works, {})
   assert.equal(JSON.parse(await call('status')).status, 'interrupted')
   assert.deepEqual(deliveries, [])
+})
+
+test('the scripted model sends only the SHA attached to the merge request', () => {
+  const expectedCommit = 'a'.repeat(40)
+  const content = [`Context ${'b'.repeat(40)}`, `${dialogue.merge} ${expectedCommit}`, 'Current project'].join('\n')
+  const [reply] = engineeringReply([{ role: 'user', content }], new Set(), '')
+  assert.equal(reply.input.expectedCommit, expectedCommit)
 })
 
 test('the scripted model reads an engineering receipt followed by DSH session context', () => {

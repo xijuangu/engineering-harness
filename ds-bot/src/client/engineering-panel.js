@@ -1,4 +1,4 @@
-import { createElement as h, useEffect, useState } from 'react'
+import { createElement as h, useEffect, useRef, useState } from 'react'
 import { taskStatus, taskTitle } from './task-feed.js'
 import { hostText, t } from './i18n.js'
 
@@ -166,14 +166,18 @@ function RoleRow({ item, owner, actions }) {
 }
 
 export function EngineeringSection({ owner, roster, actions, run }) {
-  const [data, setData] = useState(null)
+  const [snapshot, setSnapshot] = useState(null)
+  const data = snapshot?.owner === owner ? snapshot?.data : null
+  const latest = useRef(0)
   const [draft, setDraft] = useState('')
   const [page, setPage] = useState(null)
   const readOnly = roster?.readOnly === true
-  const load = () => Promise.resolve(actions?.engineeringState?.(owner)).then(next => {
-    if (next) setData(next)
-    return next
-  }).catch(() => undefined)
+  const load = async () => {
+    // A refresh may finish after selection or a newer roster revision.
+    const request = ++latest.current
+    const next = await Promise.resolve(actions?.engineeringState?.(owner)).catch(() => undefined)
+    if (next && request === latest.current) setSnapshot({ owner, data: next })
+  }
 
   useEffect(() => {
     if (actions?.engineeringState) void load()

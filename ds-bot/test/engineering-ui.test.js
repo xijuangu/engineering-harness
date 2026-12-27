@@ -460,6 +460,13 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   assert.match(flatten(axisRows[3]).join(' '), /doc-review/)
   assert.ok(collect(n => n.props?.['data-session'] === 'session-spec', axisRows[3])[0], 'Spec keeps its Session')
 
+  // A refresh that started before the switch can arrive after the new project.
+  const stale = Promise.withResolvers()
+  const alpha = currentState
+  const state = actions.engineeringState
+  actions.engineeringState = () => stale.promise
+  refresh.props.onClick()
+  actions.engineeringState = state
   // Switch project via select
   const select = collect(n => n.type === 'select')[0]
   assert.ok(select, 'project selector')
@@ -467,6 +474,8 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   assert.deepEqual(calls[0], ['select', { owner: 'main-1', repo: '/repos/beta' }])
   await new Promise(resolve => setTimeout(resolve, 10))
   rerender()
+  stale.resolve(alpha)
+  await new Promise(resolve => setImmediate(resolve))
   const projectLabel = collect(n => typeof n.props?.className === 'string' && n.props.className.includes('bt-eng-role-project'))[0]
   assert.ok(projectLabel, 'role project label')
   assert.equal(flatten(projectLabel).join(''), 'beta')

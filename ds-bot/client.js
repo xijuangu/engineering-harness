@@ -37209,14 +37209,17 @@ function RoleRow({ item, owner, actions }) {
   );
 }
 function EngineeringSection({ owner, roster, actions, run: run2 }) {
-  const [data, setData] = (0, import_react52.useState)(null);
+  const [snapshot, setSnapshot] = (0, import_react52.useState)(null);
+  const data = snapshot?.owner === owner ? snapshot?.data : null;
+  const latest = (0, import_react52.useRef)(0);
   const [draft, setDraft] = (0, import_react52.useState)("");
   const [page, setPage] = (0, import_react52.useState)(null);
   const readOnly = roster?.readOnly === true;
-  const load = () => Promise.resolve(actions?.engineeringState?.(owner)).then((next) => {
-    if (next) setData(next);
-    return next;
-  }).catch(() => void 0);
+  const load = async () => {
+    const request = ++latest.current;
+    const next = await Promise.resolve(actions?.engineeringState?.(owner)).catch(() => void 0);
+    if (next && request === latest.current) setSnapshot({ owner, data: next });
+  };
   (0, import_react52.useEffect)(() => {
     if (actions?.engineeringState) void load();
   }, [owner, roster?.revision]);
