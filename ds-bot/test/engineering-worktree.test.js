@@ -39,9 +39,11 @@ async function project(t, files) {
   return { config, base, home }
 }
 
-async function lineEndingClone(t, { global = '[core]\n  autocrlf = true\n', system = '', files } = {}) {
+async function lineEndingClone(t, { global = '[core]\n  autocrlf = true\n', system = '', files, attributes } = {}) {
   const home = await fixtureHome(t)
   const settings = {
+    HOME: home,
+    XDG_CONFIG_HOME: join(home, 'settings'),
     GIT_CONFIG_GLOBAL: join(home, 'user.gitconfig'),
     GIT_CONFIG_SYSTEM: join(home, 'system.gitconfig'),
     GIT_CONFIG_NOSYSTEM: '0',
@@ -57,6 +59,11 @@ async function lineEndingClone(t, { global = '[core]\n  autocrlf = true\n', syst
   const config = await seedProject(home, files)
   await writeFile(settings.GIT_CONFIG_SYSTEM, system)
   await writeFile(settings.GIT_CONFIG_GLOBAL, global)
+  if (attributes) {
+    const target = join(home, attributes.path)
+    await mkdir(join(target, '..'), { recursive: true })
+    await writeFile(target, attributes.content)
+  }
   const repo = join(home, 'clone')
   git(config.repo, 'clone', '-q', '--no-local', config.repo, repo)
   return { repo, worktrees: config.worktrees }
@@ -194,6 +201,60 @@ test('reading line endings does not install a global Git filter in task worktree
   assert.equal(await readFile(join(base.repo, 'new.txt'), 'utf8'), 'one\r\ntwo\r\n')
 })
 
+for (const [source, path, setting] of [
+  ['core.attributesFile', 'my rules', '  attributesFile = ~/my rules\n'],
+  ['XDG', 'settings/git/attributes', ''],
+]) {
+  test(`user attributes from ${source} protect raw files and defer to project rules`, async t => {
+    const config = await lineEndingClone(t, {
+      global: '[core]\n  autocrlf = true\n' + setting,
+      attributes: { path, content: 'raw.txt -text\n"two words.txt" text eol=lf\nkeep.txt text eol=lf\n' },
+      files: { 'raw.txt': 'old\n', 'keep.txt': 'keep\n', 'two words.txt': 'words\n', '.gitattributes': 'keep.txt text eol=crlf\n' },
+    })
+    const base = await projectBase(config)
+    const checkout = await openCheckout(config, base, 'user-rules')
+    assert.equal(await checkout.read('raw.txt'), 'old\n')
+    assert.equal(await checkout.read('two words.txt'), 'words\n')
+    assert.equal(await checkout.read('keep.txt'), 'keep\r\n')
+    await checkout.write('raw.txt', 'new\n')
+    const { commit } = await checkout.commit()
+    const target = join(base.repo, 'raw.txt')
+    await writeFile(target, 'old\r\n')
+    await assert.rejects(mergeDelivered(base.repo, { base, branch: checkout.branch, commit }), /clean working tree/)
+    assert.equal(await readFile(target, 'utf8'), 'old\r\n')
+    await writeFile(target, 'old\n')
+    await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+    assert.equal(await readFile(target, 'utf8'), 'new\n')
+    assert.equal(git(base.repo, 'status', '--porcelain'), '')
+  })
+}
+
+test('user attributes cannot activate a filter command or expand identifiers alongside EOL rules', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { path: 'settings/git/attributes', content: '*.txt text eol=lf filter=external ident\n' },
+  })
+  const base = await projectBase(config)
+  git(base.repo, 'config', 'filter.external.required', 'true')
+  git(base.repo, 'config', 'filter.external.clean', 'false')
+  git(base.repo, 'config', 'filter.external.smudge', 'false')
+  const checkout = await openCheckout(config, base, 'only-eol')
+  await checkout.write('note.txt', '$Id$\n')
+  const { commit } = await checkout.commit()
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal(await readFile(join(base.repo, 'note.txt'), 'utf8'), '$Id$\n')
+})
+
+test('user attribute macros preserve raw bytes without activating other attributes', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { path: 'settings/git/attributes', content: '[attr]exact -text ident\n*.dat exact\n*.bin binary\n' },
+    files: { 'raw.dat': '$Id$\n', 'raw.bin': 'data\n' },
+  })
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'raw')
+  assert.equal(await checkout.read('raw.dat'), '$Id$\n')
+  assert.equal(await checkout.read('raw.bin'), 'data\n')
+})
+
 for (const [change, file, content, stage] of [
   ['an edit', 'value.txt', 'edited\r\n'],
   ['a staged change', 'value.txt', 'staged\r\n', true],
@@ -221,7 +282,7 @@ for (const [change, file, content, stage] of [
 }
 
 test('a ticket creates a new Git candidate for any regular files including new docs and deletes without an allowlist', async t => {
-  const { config, base } = await project(t, { ...defaultFiles, '.gitattributes': 'index.mjs text eol=lf\n' })
+  const { config, base } = await project(t, { ...defaultFiles, '.gitattributes': '* text eol=lf\n' })
   const checkout = await openCheckout(config, base, 'demo-1')
   assert.equal(await checkout.read('index.mjs'), 'export const value = 1\n')
   assert.match(base.standards, /Use const for fixed values/)
@@ -481,7 +542,7 @@ test('ongoing integration and merge approval do not follow a redirected Git root
 })
 
 test('mergeDelivered performs a --no-ff merge on clean matching target and aborts safely on dirty or conflicted trees', async t => {
-  const { config, base } = await project(t, { ...defaultFiles, '.gitattributes': 'docs/*.md text eol=lf\n' })
+  const { config, base } = await project(t, { ...defaultFiles, '.gitattributes': '* text eol=lf\n' })
   const targetBranch = git(config.repo, 'symbolic-ref', '--short', 'HEAD')
   const checkout = await openCheckout(config, base, 'deliver-1')
   await checkout.write('index.mjs', 'export const value = 42\n')

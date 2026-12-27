@@ -1,53 +1,17 @@
-import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import { promisify } from 'node:util'
+import { checkoutGit, git } from './engineering-git.js'
 import { mergeMessage } from './engineering-messages.js'
 import { within } from './folders.js'
 import { checkRegisteredRoot, checkSelectedProject } from './engineering-root.js'
 
-const execute = promisify(execFile)
 const MAX_FILE = 64_000
 const GIT_EVIDENCE_BUFFER = 16 * 1024 * 1024
 const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const CHECKOUT_NAME = /^[a-z0-9][a-z0-9-]{0,90}$/
 const AUTHOR = ['-c', 'user.name=Engineering Harness', '-c', 'user.email=engineering-harness@local.invalid']
 const STANDARDS_CANDIDATES = ['CODING_STANDARDS.md', 'CONTRIBUTING.md', 'AGENTS.md', 'CLAUDE.md']
-const GIT_GUARDS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
-
-async function git(cwd, args, signal, maxBuffer = 512 * 1024) {
-  const { stdout } = await execute('git', [...GIT_GUARDS, ...args], {
-    cwd, signal, timeout: 20_000, maxBuffer,
-    env: {
-      PATH: process.env.PATH, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', GIT_NO_LAZY_FETCH: '1',
-    },
-  })
-  return stdout
-}
-
-// A clone may rely on Git's system or user settings for CRLF conversion. Ask
-// Git for just those rules, in precedence order, without enabling global filters.
-async function lineEndingOptions(cwd, signal) {
-  const env = { PATH: process.env.PATH, LC_ALL: 'C' }
-  for (const key of ['HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'PROGRAMDATA', 'XDG_CONFIG_HOME',
-    'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM']) {
-    if (process.env[key] !== undefined) env[key] = process.env[key]
-  }
-  const query = ['config', '--null', '--includes', '--get-regexp', '^core\\.(autocrlf|eol|safecrlf)$']
-  const { stdout } = await execute('git', [...GIT_GUARDS, ...query], { cwd, env, signal, timeout: 20_000 })
-    .catch(error => {
-      if (error.code !== 1 || error.stderr) throw error
-      return { stdout: '' } // No matching settings.
-    })
-  return stdout.split('\0').filter(Boolean).flatMap(entry => ['-c', entry.replace('\n', '=')])
-}
-
-async function checkoutGit(cwd, args, signal) {
-  const options = await lineEndingOptions(cwd, signal)
-  return git(cwd, [...options, ...args], signal)
-}
 
 // An onbranch or gitdir include can change the rules in the new worktree.
 // Let Git register it before resolving those rules and writing any files.
@@ -70,8 +34,8 @@ async function addWorktree(repo, path, commit, branch, signal) {
 }
 
 async function removeWorktree(repo, path, force = false) {
-  const options = force ? [] : await lineEndingOptions(path)
-  await git(repo, [...options, 'worktree', 'remove', ...(force ? ['--force'] : []), path])
+  if (force) return git(repo, ['worktree', 'remove', '--force', path])
+  await checkoutGit(repo, ['worktree', 'remove', path], undefined, path)
 }
 
 const gitDiff = (repo, revisions, signal) =>

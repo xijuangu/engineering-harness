@@ -708,7 +708,7 @@ async function docsMergeRepo(home) {
   const repoRaw = join(home, 'repo')
   await mkdir(repoRaw)
   await writeFile(join(repoRaw, 'app.mjs'), 'export const v = 1\n')
-  await writeFile(join(repoRaw, '.gitattributes'), 'docs/*.md text eol=lf\n')
+  await writeFile(join(repoRaw, '.gitattributes'), '* text eol=lf\n')
   execFileSync('git', ['-C', repoRaw, 'init', '-q'])
   execFileSync('git', ['-C', repoRaw, 'add', '.'])
   execFileSync('git', ['-C', repoRaw, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'init'])
