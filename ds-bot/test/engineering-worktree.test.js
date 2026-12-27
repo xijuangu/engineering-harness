@@ -247,7 +247,7 @@ test('an integration conflict leaves the original branch and worktrees intact', 
   assert.equal(git(base.repo, 'status', '--porcelain'), '')
 })
 
-test('merge approval does not follow a redirected Git root into an identical clone', async t => {
+test('ongoing integration and merge approval do not follow a redirected Git root into an identical clone', async t => {
   const { home, config, base } = await project(t)
   const checkout = await openCheckout(config, base, 'approved')
   await checkout.write('index.mjs', 'export const value = 42\n')
@@ -259,6 +259,15 @@ test('merge approval does not follow a redirected Git root into an identical clo
   await rename(base.repo, original)
   await symlink(clone, base.repo, 'junction')
 
+  const integration = 'engineering/spec-in-progress'
+  git(clone, 'branch', integration, base.commit)
+  const refs = git(clone, 'show-ref')
+  await assert.rejects(worktree.createIntegration(base.repo, 'engineering/spec-new', base.commit), /project changed/i)
+  await assert.rejects(worktree.advanceIntegration(base.repo, integration, base.commit, commit), /project changed/i)
+  await assert.rejects(worktree.integrationTip(base.repo, integration), /project changed/i)
+  await assert.rejects(worktree.branchTip(base.repo, checkout.branch), /project changed/i)
+  await assert.rejects(projectBase({ ...config, repo: base.repo }, undefined, base.commit), /project changed/i)
+  assert.equal(git(clone, 'show-ref'), refs)
   for (const branch of [undefined, checkout.branch]) {
     await assert.rejects(mergeDelivered(base.repo, { branch, base, commit }), /project changed/i)
     assert.equal(git(clone, 'rev-parse', 'HEAD'), base.commit)

@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { within } from './folders.js'
-import { checkSelectedProject } from './engineering-state.js'
+import { checkRegisteredRoot, checkSelectedProject } from './engineering-state.js'
 
 const execute = promisify(execFile)
 const MAX_FILE = 64_000
@@ -119,6 +119,7 @@ export async function projectBase(config, signal, pinned) {
   validate(config)
   if (pinned !== undefined && !SHA.test(pinned)) throw new Error('An engineering base must be a full commit SHA.')
   const repo = await realpath(config.repo)
+  if (pinned !== undefined) checkSelectedProject(config, repo)
   if (await projectRoot(repo, signal) !== repo) throw new Error('Engineering repo must be the Git project root.')
   const commit = (await git(repo, ['rev-parse', `${pinned ?? 'HEAD'}^{commit}`], signal)).trim()
   if (pinned !== undefined && pinned !== commit) throw new Error('The engineering base must name a commit.')
@@ -407,6 +408,7 @@ async function requireDirectRef(repo, ref, signal) {
 }
 
 export async function integrationTip(repo, branch, signal) {
+  await checkRegisteredRoot(repo)
   const ref = integrationRef(branch)
   let tip
   try { tip = (await git(repo, ['rev-parse', '--verify', '--quiet', ref], signal)).trim() } catch (error) {
@@ -419,6 +421,7 @@ export async function integrationTip(repo, branch, signal) {
 
 export async function createIntegration(repo, branch, commit, signal) {
   requireCommit(commit)
+  await checkRegisteredRoot(repo)
   await git(repo, ['update-ref', '--no-deref', integrationRef(branch), commit, '0'.repeat(commit.length)], signal)
 }
 
@@ -436,9 +439,9 @@ export async function isAncestor(repo, before, after, signal) {
 // review cannot inherit the earlier candidate's verification or verdicts.
 export async function branchTip(repoPath, branch, signal) {
   if (typeof repoPath !== 'string' || typeof branch !== 'string' || !branch) return undefined
-  const repo = await realpath(repoPath)
+  await checkRegisteredRoot(repoPath)
   try {
-    const tip = (await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], signal)).trim()
+    const tip = (await git(repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], signal)).trim()
     return tip || undefined
   } catch (error) {
     if (error.code === 1) return undefined
@@ -452,6 +455,7 @@ export async function advanceIntegration(repo, branch, expected, commit, signal)
   await requireDirectRef(repo, ref, signal)
   const worktrees = await git(repo, ['worktree', 'list', '--porcelain', '-z'], signal)
   if (worktrees.split('\0').includes(`branch ${ref}`)) throw new Error('The integration branch is checked out in a worktree.')
+  await checkRegisteredRoot(repo)
   try { await git(repo, ['update-ref', '--no-deref', ref, commit, expected], signal) } catch (error) {
     if (signal?.aborted || await integrationTip(repo, branch, signal) === expected) throw error
     return false

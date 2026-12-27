@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -660,6 +660,42 @@ for (const batch of [false, true]) {
     f.runtime.workDirOf = () => f.repo
     const original = await read()
     assert.equal((batch ? original.tickets[0] : original).attempt, 1)
+  })
+}
+
+for (const sameBranch of [false, true]) {
+  test('redirecting a registered root cannot dispatch work into a clone ' + (sameBranch ? 'with' : 'without') + ' the batch branch', async t => {
+    const f = await harness(t, async () => { throw new Error('connection lost') })
+    const id = 'batch'
+    const { repo } = f
+    const read = () => f.spec({ action: 'status', id })
+    const start = { action: 'start', id: 'single', spec: 'Update', ticket: 'Update' }
+    await f.call(start)
+    assert.equal((await f.settle('single', 1)).status, 'failed')
+    await f.spec({ action: 'start', id, spec: 'Update module', tickets: [{ id: 'module', ticket: 'Update' }] })
+    const before = await untilSettled(read)
+    assert.equal(before.status, 'blocked')
+    const clone = join(f.home, 'other')
+    git(repo, 'clone', '-q', '--single-branch', '--no-local', repo, clone)
+    if (sameBranch) git(clone, 'branch', before.branch, f.base)
+    const moved = join(f.home, 'original')
+    await rename(repo, moved)
+    await symlink(clone, repo, 'junction')
+    const refs = () => git(clone, 'show-ref')
+    const checkouts = () => git(clone, 'worktree', 'list', '--porcelain')
+    const prior = { refs: refs(), checkouts: checkouts(), prompts: f.prompts.size }
+    const rework = { action: 'rework', id, repo, ticketId: 'module', attempt: 1 }
+    const result = await f.spec(rework).catch(error => error)
+    if (result.status === 'running') await untilSettled(read)
+    assert.deepEqual({ refs: refs(), checkouts: checkouts(), prompts: f.prompts.size }, prior)
+    assert.match(result.message ?? '', /project changed/i)
+    await assert.rejects(f.spec({ action: 'resume', repo, id }), /project changed/i)
+    await assert.rejects(f.call({ ...start, id: 'new-work' }), /project changed/i)
+    await assert.rejects(f.call({ action: 'resume', id: start.id, attempt: 1, confirm: true, repo }), /project changed/i)
+    await assert.rejects(f.call({ action: 'rework', id: start.id, attempt: 1, repo }), /project changed/i)
+    assert.equal((await f.state(start.id)).attempts.length, 1)
+    assert.equal(git(moved, 'rev-parse', 'HEAD'), f.base)
+    assert.deepEqual({ refs: refs(), checkouts: checkouts(), prompts: f.prompts.size }, prior)
   })
 }
 

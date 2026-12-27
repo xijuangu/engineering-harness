@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { replaceFile } from './files.js'
 import { headOf } from './text.js'
@@ -11,6 +11,12 @@ export const textParam = description => ({ type: 'string', description })
 export function checkSelectedProject(project, repo) {
   if (!repo) throw new Error('Confirm the project from the delivery receipt before merging.')
   if (repo !== project?.repo) throw new Error('The selected engineering project changed. Refresh and try again.')
+}
+
+// A registered Git root is already canonical. A later redirect to a clone
+// must not transfer the user's choice to that clone, even with the same HEAD.
+export async function checkRegisteredRoot(repo) {
+  checkSelectedProject({ repo }, await realpath(repo))
 }
 
 export function checkMergeApproval(expectedCommit, candidate) {
@@ -92,8 +98,10 @@ export function projectRecords(root) {
   }
 
   async function checkActionProject({ action, id, repo }, project) {
-    if (repo !== undefined) return checkSelectedProject(project, repo)
-    if (action === 'start' || action === 'status') return
+    if (repo !== undefined) checkSelectedProject(project, repo)
+    if (action === 'status') return
+    if (project?.repo) await checkRegisteredRoot(project.repo)
+    if (repo !== undefined || action === 'start') return
     // Older callers can identify work by slug alone while it is unambiguous.
     // With two copies even their attempt numbers and commit IDs can match.
     const keys = await storedIds(root)
