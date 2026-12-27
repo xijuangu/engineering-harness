@@ -115,7 +115,8 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     if (batch.status === 'running' || batch.status === 'interrupted') return { state: 'pending', reviewRequested }
     const moved = tip !== undefined && candidate !== tip
     const state = !moved && batch.status === 'delivered' ? 'ready' : 'blocked'
-    return { state, final: tip ?? candidate, moved, reviewRequested, ...batchEvidence(batch, candidate, moved) }
+    return { state, final: tip ?? candidate, moved, reviewRequested, ...batchEvidence(batch, candidate, moved),
+      ...(moved ? { reason: 'The integrated branch moved. Preserve both commits. Agree on the intended change and start a new approved batch with fresh checks if needed.' } : {}) }
   }
 
   async function details(owner, activeProject, panel, signal) {

@@ -245,7 +245,7 @@ export function install(rt) {
           const integrated = member?.attempt === attempt.number && member?.candidate === attempt.candidate
             ? member?.commit : undefined
           return { id: ticket.id, integrated, attempt: attempt.number, status: attempt.status, stage: attempt.stage, candidate: attempt.candidate,
-            branch: attempt.branch, targetBranch: ticket.merge?.branch ?? (attempt.base ?? ticket.base)?.branch, batch: ticket.batch,
+            branch: deliveryBranch(ticket), targetBranch: ticket.merge?.branch ?? (attempt.base ?? ticket.base)?.branch, batch: ticket.batch,
             ...(ticket.batch === undefined && attempt.candidate ? { delivery: await deliveryOf(ticket, signal) } : {}),
             ...(attempt.endReason ? { endReason: attempt.endReason } : {}),
             ...(attempt.progress ? { progress: attempt.progress } : {}),
@@ -328,6 +328,15 @@ export function install(rt) {
       : `The Ticket branch moved from the ${reviewRequested ? 'reviewed' : 'recorded'} candidate ${reviewed} to ${final}. The final SHA ${final} has no ${listed}; the recorded evidence applies only to ${reviewed}. Adopt the final SHA before merging.`
   }
 
+  // Verifier works on a detached checkout. Keep following the original Ticket
+  // branch across adoptions, without tracking unrelated manual source branches.
+  function deliveryBranch(ticket) {
+    const attempt = ticket.attempts.at(-1)
+    const source = attempt.adopt?.branch
+    if (source && ticket.attempts.some(run => run.status === 'delivered' && run.branch === source)) return source
+    return attempt.branch
+  }
+
   // A stored merge is the delivery record: a branch that moves later cannot
   // rewrite it. Only an unmerged Ticket follows its active branch tip.
   async function deliveryOf(ticket, signal) {
@@ -353,7 +362,7 @@ export function install(rt) {
     }
     const reviewed = typeof attempt.candidate === 'string' ? attempt.candidate : undefined
     if (!['delivered', 'rework'].includes(attempt.status) || reviewed === undefined) return { state: 'pending', reviewRequested }
-    const tip = await branchTip(ticket.project?.repo, attempt.branch, signal)
+    const tip = await branchTip(ticket.project?.repo, deliveryBranch(ticket), signal)
     const final = tip ?? reviewed
     const moved = tip !== undefined && tip !== reviewed
     const activeMissing = moved ? ['verification', ...REVIEW_AXES] : missing
@@ -374,7 +383,7 @@ export function install(rt) {
     return JSON.stringify({ id: ticket.id, attempt: attempt.number, status: attempt.status, stage: attempt.stage,
       endReason: attempt.endReason, progress: attempt.progress,
       targetBranch: ticket.merge?.branch ?? (attempt.base ?? ticket.base).branch,
-      repo: ticket.project?.repo, base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: attempt.branch,
+      repo: ticket.project?.repo, base: (attempt.base ?? ticket.base).commit, worktree: attempt.worktree, branch: deliveryBranch(ticket),
       checkout: attempt.checkout, continuation: attempt.continuation, adopt: attempt.adopt,
       candidate: attempt.candidate, batch: ticket.batch, checks: attempt.checks, sessions: attempt.sessions,
       bots: attempt.bots, config: attempt.config, receipt: attempt.receipt,
@@ -1112,7 +1121,7 @@ export function install(rt) {
     // The delivered attempt may have started from a newer base than the Ticket's
     // original base; merge, clean up, and report from that same attempt base.
     const base = last.base ?? current.base
-    const result = await mergeDelivered(current.project.repo, { branch: last.branch, commit: last.candidate, base, targetBranch, subject: `Merge ticket ${current.id}` }, signal)
+    const result = await mergeDelivered(current.project.repo, { branch: deliveryBranch(current), commit: last.candidate, base, targetBranch, subject: `Merge ticket ${current.id}` }, signal)
     await removeTicketCheckout(current.project, base, last.checkout ?? `${current.id}-${last.runId}`, last.candidate)
       .catch(error => rt.warn('engineering: could not clean merged Ticket %s: %s', current.id, error))
     current.merge = { ...result, ...(base?.commit ? { base: base.commit } : {}), mergedAt: Date.now() }
@@ -1193,7 +1202,7 @@ export function install(rt) {
       // A delivered but unmerged Ticket can take its full final branch tip back
       // through adopt when a commit landed after delivery. The new attempt
       // verifies the new tip and follows the Ticket's review choice.
-      let drifted = false
+      let movedBranch
       if (previous?.status === 'delivered') {
         const delivery = await deliveryOf(current, exec.signal)
         if (current.merge?.mergeCommit || delivery.moved !== true) {
@@ -1202,22 +1211,23 @@ export function install(rt) {
         if (commit !== delivery.final) {
           throw new Error('Adopt must name the current final branch tip of this Ticket after a post-review commit.')
         }
-        if (args.sourceBranch !== undefined && args.sourceBranch !== previous.branch) {
+        movedBranch = deliveryBranch(current)
+        if (args.sourceBranch !== undefined && args.sourceBranch !== movedBranch) {
           throw new Error('The adopt source branch must be the Ticket branch that moved after review.')
         }
-        drifted = true
       }
-      const source = await manualCandidate(current.project.repo, current.base.commit, commit,
-        { branch: args.sourceBranch || (drifted ? previous.branch : undefined),
+      const base = movedBranch ? previous.base ?? current.base : current.base
+      const source = await manualCandidate(current.project.repo, base.commit, commit,
+        { branch: args.sourceBranch || movedBranch,
           worktree: args.sourceWorktree || undefined }, exec.signal)
-      if (drifted && source.branchTip !== commit) {
+      if (movedBranch && source.branchTip !== commit) {
         throw new Error('Adopt the full final branch tip after a post-review commit; an earlier commit would leave the final SHA unreviewed.')
       }
       await begin(current, routeOf(exec), exec.signal, {
-        base: current.base,
+        base,
         stage: 'verification',
         checkout: `adopt-${randomUUID()}`,
-        adopt: { commit, base: current.base.commit, branch: source.branch, branchTip: source.branchTip,
+        adopt: { commit, base: base.commit, branch: source.branch, branchTip: source.branchTip,
           worktree: source.worktree, branches: source.branches },
       })
       return report(current)

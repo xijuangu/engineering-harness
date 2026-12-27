@@ -728,6 +728,7 @@ test('same-name batches keep their members, combined checks and merge in the ori
   const changed = JSON.parse(await f.call({ action: 'overview' }))
   assert.equal(changed.batches[0].delivery.state, 'blocked')
   assert.equal(changed.batches[0].delivery.final, f.base)
+  assert.match(changed.batches[0].delivery.reason, /new .*batch/i)
   assert.deepEqual(panel.batches[0].delivery, changed.batches[0].delivery)
   assert.deepEqual((await status()).delivery, changed.batches[0].delivery)
   git(second, 'update-ref', 'refs/heads/' + checkedB.branch, checkedB.commit)
@@ -878,6 +879,44 @@ test('large changes and base standards stay readable without injecting the whole
   assert.equal(diff.sha, attempt.candidate)
   assert.equal(diff.diff, await readFile(diffPath, 'utf8'))
   assert.match(diff.diff, /Last changed line\./)
+})
+
+test('a Ticket keeps tracking its own delivery branch after adopting a later tip', async t => {
+  const host = await harness(t, async ({ title, cwd }) => {
+    if (title.endsWith('Implementer')) await writeFile(join(cwd, 'value.mjs'), 'export const n = 1\n')
+    if (title.endsWith('Reviewer')) return pass
+    return { text: 'Verified', commandResults: [{ command: 'node --test', output: 'ok' }] }
+  })
+  const id = 'follow-tip'
+  const call = async args => JSON.parse(await host.call({ id, ...args }))
+  await call({ action: 'start', spec: 'Change', ticket: 'Update value' })
+  const first = await host.settle(id, 1)
+  let previous = first
+  for (const number of [2, 3]) {
+    await writeFile(join(first.worktree, 'value.mjs'), `export const n = ${number}\n`)
+    git(first.worktree, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qam', 'Update value')
+    const commit = git(first.worktree, 'rev-parse', 'HEAD')
+    const current = await call({ action: 'status' })
+    assert.equal(current.delivery.state, 'blocked')
+    assert.equal(current.delivery.final, commit)
+    const overview = JSON.parse(await host.call({ action: 'overview' }))
+    assert.deepEqual(overview.tickets[0].delivery, current.delivery)
+    assert.equal(overview.tickets[0].branch, first.branch)
+    await assert.rejects(call({ action: 'merge', repo: host.repo, confirm: true, expectedCommit: previous.candidate,
+      acceptEvidenceFor: previous.candidate }), /branch moved/)
+    assert.equal(git(host.repo, 'rev-parse', 'HEAD'), host.base)
+    await call({ action: 'adopt', commit, confirm: true })
+    const next = await host.settle(id, number)
+    assert.equal(next.status, 'delivered', next.error)
+    assert.equal(next.adopt.branch, first.branch)
+    assert.equal(next.verificationCommit, commit)
+    assert.notEqual(previous.sessions.standards, next.sessions.standards)
+    assert.notEqual(previous.sessions.spec, next.sessions.spec)
+    previous = next
+  }
+  const merged = await call({ action: 'merge', repo: host.repo, confirm: true, expectedCommit: previous.candidate })
+  assert.equal(merged.merge.merged, previous.candidate)
+  assert.equal(merged.history.length, 3)
 })
 
 test('a delivered Ticket takes a post-review tip through a failed adoption, resumed verification, fresh dual axes, and merge', async t => {
