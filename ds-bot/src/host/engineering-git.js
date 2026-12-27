@@ -65,7 +65,7 @@ const ATTRIBUTE_BUFFER = 64 * 1024 * 1024
 const BATCH_SIZE = 2048
 
 // Let Git resolve quoting, nested macros and per-directory overrides.
-// Only the text query sees the user file.
+// Only check-attr sees the original user file. Checkout gets filtered rules.
 async function attributesByPath(cwd, source, input, file, signal, fields = TEXT_FIELDS) {
   const args = file ? ['-c', 'core.attributesFile=' + file] : []
   args.push('check-attr', '-z', '--stdin')
@@ -80,6 +80,10 @@ async function attributesByPath(cwd, source, input, file, signal, fields = TEXT_
     records.get(path).set(name, value)
   }
   return records
+}
+
+function pathPattern(path) {
+  return JSON.stringify('/' + path.replace(/[\\*?[\]]/g, '\\function attributeField(name, value) {'))
 }
 
 function attributeField(name, value) {
@@ -116,7 +120,7 @@ function* pathBatches(paths) {
 // Let Git identify the active definition, including quoted names and
 // redefinitions. Keep calls to nested macros as calls: a project can
 // cancel a nested name on just one of the files using the outer name.
-async function macroRules(cwd, file, empty, names, signal) {
+async function macroRules(cwd, file, empty, names, signal, rules) {
   if (!names.size) return []
   const marker = 'probe-' + randomUUID()
   const lines = (await readFile(file, 'utf8')).split(/\r?\n/)
@@ -145,28 +149,40 @@ async function macroRules(cwd, file, empty, names, signal) {
     return tokens.flatMap(token => {
       if (TEXT_FIELDS.includes(token.replace(/^[-!]/, '').split('=')[0])) return [token]
       if (!names.has(token)) return []
-      if (RESET_CONVERSIONS.includes('!' + token)) return textFieldsOf(token, new Set([...stack, name]))
+      if (RESET_CONVERSIONS.includes('!' + token)) {
+        const nested = textFieldsOf(token, new Set([...stack, name]))
+        if (!nested.some(field => /^[-!]?text(?:=|$)/.test(field))) return nested
+        // With text unspecified, Git reads crlf as its equivalent. Use
+        // this per-file slot so !ident can cancel the inner rule without
+        // enabling identifier expansion in any file.
+        for (const [path, attrs] of names.get(name)) {
+          const value = attrs?.get('text') ?? attrs?.get('crlf')
+          rules.push(textRule(pathPattern(path), [attributeField('crlf', value)]))
+        }
+        return nested.map(field => /^[-!]?text(?:=|$)/.test(field) ? '!text' : field)
+      }
       return [token]
     })
   }
   const definitions = []
   for (const name of fieldsByName.keys()) {
     const fields = textFieldsOf(name)
-    if (fields.length) definitions.push({ pattern: '[attr]' + name, fields, paths: names.get(name) })
+    if (fields.length) definitions.push({ pattern: '[attr]' + name, fields, paths: names.get(name).keys() })
   }
   return definitions
 }
 
 async function conversionGuards(cwd, sources, paths, file, signal) {
   const guards = new Set()
-  let projectFilter = false
   for (const { batch, input } of pathBatches([...paths])) {
     for (const source of sources) {
       const local = await attributesByPath(cwd, source, input, undefined, signal, ['--all'])
       const projected = await attributesByPath(cwd, source, input, file, signal, ['--all'])
       for (const path of batch) {
         const original = local.get(path)
-        projectFilter ||= original?.has('filter')
+        // A definition and its first caller may arrive on opposite
+        // sides. A filter used by one file is not authority for another.
+        if (!original?.has('filter')) guards.add('!filter')
         for (const reset of RESET_CONVERSIONS) {
           const key = reset.slice(1)
           if (projected.get(path)?.get(key) !== original?.get(key)) guards.add(reset)
@@ -174,8 +190,6 @@ async function conversionGuards(cwd, sources, paths, file, signal) {
       }
     }
   }
-  // A definition and its first caller may arrive from opposite sides.
-  if (!projectFilter) guards.add('!filter')
   return guards
 }
 
@@ -204,6 +218,29 @@ async function attributeTree(cwd, { tree, incoming }, signal) {
   if (changed) return incoming
 }
 
+// Keep both views until the merge is resolved. A user macro may first
+// be called on the target for a path that exists only on the incoming side.
+function collectAttributeRules(state, path, resolved, local, fallback) {
+  const { marker, rules, names, overrides, rollback } = state
+  const specified = key => local?.get(key) !== marker
+  const fromUser = key => resolved?.get(key) !== (specified(key) ? local?.get(key) : undefined)
+  const override = TEXT_FIELDS.some(key => specified(key) && fromUser(key))
+  for (const attrs of [local, resolved]) {
+    if (!attrs) continue
+    for (const [key, value] of attrs) {
+      if (value !== 'set') continue
+      if (override) overrides.add(key)
+      if (!names.has(key)) names.set(key, new Map())
+      const callers = names.get(key)
+      if (!callers.has(path)) callers.set(path, resolved)
+    }
+  }
+  if (rules.has(path) || (!fallback && !TEXT_FIELDS.some(fromUser))) return
+  const fields = TEXT_FIELDS.map(key => attributeField(key, fromUser(key) ? resolved?.get(key) :
+    (rollback || specified(key)) ? fallback?.get(key) : undefined))
+  rules.set(path, textRule(pathPattern(path), fields))
+}
+
 async function checkoutAttributes(cwd, file, context, signal, marker, baseline) {
   const source = await attributeTree(cwd, context, signal)
   const list = ['ls-files', '-z', '--cached']
@@ -212,41 +249,24 @@ async function checkoutAttributes(cwd, file, context, signal, marker, baseline) 
   const tracked = (await git(cwd, list, signal, { maxBuffer: ATTRIBUTE_BUFFER })).split('\0').filter(Boolean)
   const paths = [...new Set([...tracked, ...(context.paths ?? [])])]
   const empty = (await git(cwd, ['hash-object', '-t', 'tree', '--stdin'], signal, { input: Buffer.alloc(0) })).trim()
-  const rules = []
+  const rules = new Map()
   const names = new Map()
-  const overrides = new Set()
+  const state = { marker, rules, names, overrides: new Set(), rollback: context.rollback }
+  const sources = context.incoming && source ? [source, undefined] : [source]
   for (const { batch, input } of pathBatches(paths)) {
-    const user = await attributesByPath(cwd, source, input, file, signal, ['--all'])
-    const project = await attributesByPath(cwd, source, input, baseline, signal, ['--all'])
     const defaults = await attributesByPath(cwd, empty, input, file, signal)
-    for (const path of batch) {
-      const text = user.get(path)
-      const local = project.get(path)
-      const fallback = defaults.get(path)
-      const specified = key => local?.get(key) !== marker
-      const fromUser = key => text?.get(key) !== (specified(key) ? local?.get(key) : undefined)
-      if (local) {
-        const override = TEXT_FIELDS.some(key => specified(key) && fromUser(key))
-        for (const [key, value] of new Map([...local, ...(text ?? [])])) {
-          if (value !== 'set') continue
-          if (override) overrides.add(key)
-          if (!names.has(key)) names.set(key, new Set())
-          names.get(key).add(path)
-        }
-      }
-      if (!fallback && !TEXT_FIELDS.some(fromUser)) continue
-      const pattern = JSON.stringify('/' + path.replace(/[\\*?[\]]/g, '\\$&'))
-      const fields = TEXT_FIELDS.map(key => attributeField(key, fromUser(key) ? text?.get(key) :
-        (context.rollback || specified(key)) ? fallback?.get(key) : undefined))
-      rules.push(textRule(pattern, fields))
+    for (const view of sources) {
+      const user = await attributesByPath(cwd, view, input, file, signal, ['--all'])
+      const project = await attributesByPath(cwd, view, input, baseline, signal, ['--all'])
+      for (const path of batch) collectAttributeRules(state, path, user.get(path), project.get(path), defaults.get(path))
     }
   }
-  if (!rules.length) return
-  for (const key of names.keys()) if (!overrides.has(key)) names.delete(key)
-  const macros = await macroRules(cwd, file, empty, names, signal)
-  const sources = context.incoming && source ? [source, undefined] : [source]
-  const definitions = await protectMacros(cwd, sources, macros, rules, signal)
-  return [...definitions, ...rules].join('\n') + '\n'
+  if (!rules.size) return
+  for (const key of names.keys()) if (!state.overrides.has(key)) names.delete(key)
+  const attributes = [...rules.values()]
+  const macros = await macroRules(cwd, file, empty, names, signal, attributes)
+  const definitions = await protectMacros(cwd, sources, macros, attributes, signal)
+  return [...definitions, ...attributes].join('\n') + '\n'
 }
 
 export async function checkoutGit(cwd, args, signal, context = {}) {

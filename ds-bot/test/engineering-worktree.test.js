@@ -397,6 +397,48 @@ test('a user attribute macro cannot enable a parallel target filter when a candi
   await assertSettledCheckout(base.repo, join(base.repo, 'new.txt'))
 })
 
+test('a user attribute macro respects cancellation of a nested ident macro for one path', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { content: '[attr]ident text\n[attr]outer ident\n' },
+    files: { '.gitattributes': '* -text\n*.txt outer\nraw.txt !ident\n', 'raw.txt': 'old\n', 'other.txt': 'other\n' },
+  })
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'cancel-ident')
+  assert.equal(await checkout.read('other.txt'), 'other\r\n')
+  assert.equal(await checkout.read('raw.txt'), 'old\n')
+  await mergeRawText(base, checkout)
+  await assertSettledCheckout(base.repo, join(base.repo, 'raw.txt'))
+})
+
+for (const [change, user, existing, added, expected, split] of [
+  ['uses a new text rule', '-text', '', '*.txt platform\n', 'new\n'],
+  ['introduces a nested filter', 'text !filter', 'existing.txt platform filter=project\n',
+    '[attr]text filter=external\nnew.txt platform\n', 'new\r\n'],
+  ['defines the filter macro', 'text !filter', 'existing.txt platform filter=project\n',
+    '[attr]text filter=external\n', 'new\r\n', true],
+]) {
+  test('a user attribute applies to new files when only the target ' + change, async t => {
+    const initial = '* text=auto\n' + existing
+    const config = await lineEndingClone(t, {
+      attributes: { content: '[attr]platform ' + user + '\n' },
+      files: { '.gitattributes': initial, 'existing.txt': 'old\n' },
+    })
+    const base = await projectBase(config)
+    const checkout = await openCheckout(config, base, 'new-caller')
+    await checkout.write('sub/.gitattributes', split ? 'new.txt platform\n' : '*.foo -text\n')
+    const candidatePath = split ? 'sub/new.txt' : 'new.txt'
+    await checkout.write(candidatePath, 'new\n')
+    const { commit } = await checkout.commit()
+    await writeFile(join(base.repo, '.gitattributes'), initial + added)
+    commitTracked(base.repo, 'Add a rule on the target')
+    git(base.repo, 'config', 'filter.external.smudge', 'echo smudge-%f >> .git/calls && cat')
+    await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+    await assert.rejects(readFile(join(base.repo, '.git', 'calls')), { code: 'ENOENT' })
+    assert.equal(await readFile(join(base.repo, candidatePath), 'utf8'), expected)
+    await assertSettledCheckout(base.repo, join(base.repo, candidatePath))
+  })
+}
+
 test('a user attribute macro can combine a project macro with its own line ending', async t => {
   const config = await lineEndingClone(t, {
     global: '[core]\n  autocrlf = false\n',
