@@ -1,3 +1,4 @@
+<!-- Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md. -->
 # gh 和 GitHub 的坑
 
 分诊时踩过的，动手前读一遍。
@@ -9,7 +10,7 @@
 
 ## 关闭
 
-- `Fixes #N` 只在 PR 合进**默认分支 `main`** 时生效。合进 `dev` 的修复不会关 Issue，这是故意的：Issue 开着表示「`dev` 已修，等发版」。发版的 PR 要在正文里列出这一批所有的 `Fixes #N`。
+- 本仓库的默认分支是 `main`。核对合入提交是否已经包含在相应的发行标签中，再向报告人说明可用版本。
 - 关闭原因只有两种：`completed`（修好了、答复了）和 `not planned`（重复、上游、不做、缺信息到期）。`gh issue close` 的 `--reason` 要加引号：`--reason "not planned"`。
 
 ## 转讨论

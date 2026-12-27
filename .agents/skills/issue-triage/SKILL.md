@@ -1,15 +1,16 @@
 ---
 name: issue-triage
-description: 给 DS Bot 仓库的 Issue 和 PR 分诊：打类型、优先级、领域标签，判断该关闭、追问、转讨论还是留着做，并把结论写回 GitHub。触发词：分诊、整理 Issue、打标签、打优先级、这个该不该关、追问报告人、needs-info 到期。
+description: 给 Engineering Harness 仓库的 Issue 和 PR 分诊：打类型、优先级、领域标签，判断该关闭、追问、转讨论还是留着做，并把结论写回 GitHub。触发词：分诊、整理 Issue、打标签、打优先级、这个该不该关、追问报告人、needs-info 到期。
 ---
 
+<!-- Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md. -->
 # Issue 分诊
 
-目标：每个 Open Issue 都有**一个类型、一个优先级**，需要时有一个领域；每个关闭的 Issue 都有**证据**。
+先确认仓库是 `xijuangu/engineering-harness`，核对现有的标签。下文沿用上游的分诊分类，仅在本仓库采用相应标签时使用。每个关闭的 Issue 都要有**证据**。
 
-标签的含义和流程以 [CONTRIBUTING.zh.md](../../../CONTRIBUTING.zh.md#协作方式) 为准，本文只写怎么做。
+日常开发和本地计划以 [CONTRIBUTING.zh.md](../../../CONTRIBUTING.zh.md#协作方式) 为准，本文只写怎么做。
 
-**边界**：只动 Issue、PR 的标签、评论和关闭状态。不改代码，不改 Issue 正文，不合并 PR。带 `maintainer` 的条目只分诊、不下结论。
+**边界**：获得写入授权后只动 Issue、PR 的标签、评论和关闭状态。不改代码，不改 Issue 正文，不合并 PR。带 `maintainer` 的条目只分诊、不下结论。
 
 ## 1. 取快照
 
@@ -19,7 +20,7 @@ description: 给 DS Bot 仓库的 Issue 和 PR 分诊：打类型、优先级、
 node .agents/skills/issue-triage/scripts/snapshot.mjs --out /tmp/triage
 ```
 
-先读 `digest.md` 再判断，不要只看标题。digest 把每个 Issue 列成：标签、天数、评论数、正文和别人评论的摘要、`dev`/`main` 上引用它的提交、引用它的 Open PR。最上面是**待处理**：
+先读 `digest.md` 再判断，不要只看标题。digest 把每个 Issue 列成：标签、天数、评论数、正文和别人评论的摘要、`main` 上引用它的提交、引用它的 Open PR。最上面是**待处理**：
 
 - 没有类型或没有优先级的
 - 有两个优先级的
@@ -49,8 +50,8 @@ node .agents/skills/issue-triage/scripts/snapshot.mjs --out /tmp/triage
 
 | 组 | 判据 | 动作 |
 |---|---|---|
-| 已修，未发版 | `dev` 上有提交或已合并的 PR 修了它 | 不关。评论写明 PR 号，等发版时 Release PR 的 `Fixes #N` 自动关 |
-| 已修，已发版 | `main` 上有修复，CHANGELOG 有记录，或能指出守住它的测试 | `completed` 关，评论写具体的 PR、提交或测试名 |
+| 已修，未发版 | `main` 有修复，已发版本尚未包含 | 写明修复提交和验证结果，区分已合入与已发布 |
+| 已修，已发版 | 已发版本包含修复，能指出发布版本和对应测试 | `completed` 关，评论写具体的 PR、提交或测试名 |
 | 重复 | 和另一个 Issue 是同一个原因 | 加 `duplicate`，链接那一个，`not planned` 关 |
 | 上游 | 原因在 DSH 或别的插件 | 加 `upstream`，链接该去的地方。我们这边无事可做时 `not planned` 关 |
 | 提问 | 怎么装、怎么用 | 在网页上 **Convert to discussion**，转到 Q&A（CLI 做不了，见 gotchas） |
@@ -71,7 +72,7 @@ node .agents/skills/issue-triage/scripts/snapshot.mjs --out /tmp/triage
 
 ```text
 感谢反馈。为了找到原因，请补充：
-1. DS Bot 和 DSH 的版本。
+1. Engineering Harness 和 DSH 的版本，以及使用 Web 还是桌面端。
 2. ……（具体缺的东西）
 3. ……
 
