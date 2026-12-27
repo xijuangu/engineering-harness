@@ -12,9 +12,13 @@ const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encodi
 
 const defaultFiles = { 'index.mjs': 'export const value = 1\n', 'CODING_STANDARDS.md': 'Use const for fixed values.\n' }
 
-async function project(t, files = defaultFiles) {
+async function fixtureHome(t) {
   const home = await mkdtemp(join(tmpdir(), 'ds-bot-ticket-git-'))
   t.after(() => rm(home, { recursive: true, force: true }))
+  return home
+}
+
+async function seedProject(home, files = defaultFiles) {
   const repo = join(home, 'project')
   await mkdir(repo)
   for (const [name, content] of Object.entries(files)) {
@@ -25,13 +29,18 @@ async function project(t, files = defaultFiles) {
   git(repo, 'init', '-q')
   git(repo, 'add', '.')
   git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Initial fixture')
-  const config = { repo, worktrees: join(home, 'worktrees') }
+  return { repo, worktrees: join(home, 'worktrees') }
+}
+
+async function project(t, files) {
+  const home = await fixtureHome(t)
+  const config = await seedProject(home, files)
   const base = await projectBase(config)
   return { config, base, home }
 }
 
 async function lineEndingClone(t, { global = '[core]\n  autocrlf = true\n', system = '', files } = {}) {
-  const { config, home } = await project(t, files)
+  const home = await fixtureHome(t)
   const settings = {
     GIT_CONFIG_GLOBAL: join(home, 'user.gitconfig'),
     GIT_CONFIG_SYSTEM: join(home, 'system.gitconfig'),
@@ -45,6 +54,7 @@ async function lineEndingClone(t, { global = '[core]\n  autocrlf = true\n', syst
     })
     process.env[key] = value
   }
+  const config = await seedProject(home, files)
   await writeFile(settings.GIT_CONFIG_SYSTEM, system)
   await writeFile(settings.GIT_CONFIG_GLOBAL, global)
   const repo = join(home, 'clone')
@@ -100,6 +110,61 @@ test('a worktree follows system CRLF, explicit file attributes and a repository 
   await second.write('guide.txt', 'one\r\nthree\r\n')
   const { commit } = await second.commit()
   assert.equal(git(base.repo, 'show', `${commit}:guide.txt`), 'one\nthree')
+})
+
+async function branchRules(repo, branch, autocrlf) {
+  await writeFile(join(repo, '.git', 'branch.inc'), `[core]\n  autocrlf = ${autocrlf}\n`)
+  git(repo, 'config', '--local', `includeIf.onbranch:${branch}.path`, './branch.inc')
+}
+
+test('branch-specific LF checkout keeps unchanged files out of the candidate and the merge', async t => {
+  const config = await lineEndingClone(t)
+  const base = await projectBase(config)
+  await branchRules(base.repo, 'engineering/**', false)
+  const checkout = await openCheckout(config, base, 'lf')
+  assert.deepEqual(await checkout.changes(), [])
+  assert.equal(await checkout.read('index.mjs'), defaultFiles['index.mjs'])
+  await checkout.write('note.txt', 'note\n')
+  const { commit } = await checkout.commit()
+  assert.equal(git(base.repo, 'diff', '--name-only', base.commit, commit), 'note.txt')
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal(await readFile(join(base.repo, 'note.txt'), 'utf8'), 'note\r\n')
+  assert.equal(git(base.repo, 'status', '--porcelain'), '')
+})
+
+test('a detached checkout uses its own rules even when the source branch enables CRLF', async t => {
+  const config = await lineEndingClone(t, { global: '[core]\n  autocrlf = false\n' })
+  const base = await projectBase(config)
+  await branchRules(base.repo, base.branch, true)
+  const checkout = await worktree.openAdoptedCheckout(config, base, 'detached', base.commit)
+  await checkout.verifyUnchanged()
+  assert.equal(await readFile(join(checkout.path, 'index.mjs'), 'utf8'), defaultFiles['index.mjs'])
+})
+
+test('removing a clean Ticket worktree honors branch-specific CRLF conversion', async t => {
+  const config = await lineEndingClone(t, { global: '[core]\n  autocrlf = false\n' })
+  const base = await projectBase(config)
+  await branchRules(base.repo, 'engineering/**', true)
+  const path = join(config.worktrees, 'crlf')
+  git(base.repo, 'worktree', 'add', '-q', '-b', 'engineering/crlf', path, base.commit)
+  assert.equal(await readFile(join(path, 'index.mjs'), 'utf8'), 'export const value = 1\r\n')
+  await worktree.removeTicketCheckout(config, base, 'crlf', base.commit)
+  await assert.rejects(realpath(path), { code: 'ENOENT' })
+})
+
+test('an invalid branch-specific rule does not leave an empty worktree or remove existing files', async t => {
+  const config = await lineEndingClone(t)
+  const base = await projectBase(config)
+  const before = git(base.repo, 'worktree', 'list', '--porcelain')
+  const existing = join(config.worktrees, 'existing')
+  await mkdir(existing, { recursive: true })
+  await writeFile(join(existing, 'note.txt'), 'mine\n')
+  await branchRules(base.repo, 'engineering/**', 'invalid')
+  await assert.rejects(openCheckout(config, base, 'existing'), /already exists/)
+  assert.equal(await readFile(join(existing, 'note.txt'), 'utf8'), 'mine\n')
+  await assert.rejects(openCheckout(config, base, 'invalid'), /autocrlf/i)
+  assert.equal(git(base.repo, 'worktree', 'list', '--porcelain'), before)
+  await assert.rejects(realpath(join(config.worktrees, 'invalid')), { code: 'ENOENT' })
 })
 
 test('the user text policy overrides system defaults and refuses irreversible conversions', async t => {

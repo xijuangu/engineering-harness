@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { mergeMessage } from './engineering-messages.js'
@@ -29,7 +29,7 @@ async function git(cwd, args, signal, maxBuffer = 512 * 1024) {
 
 // A clone may rely on Git's system or user settings for CRLF conversion. Ask
 // Git for just those rules, in precedence order, without enabling global filters.
-async function checkoutGit(cwd, args, signal) {
+async function lineEndingOptions(cwd, signal) {
   const env = { PATH: process.env.PATH, LC_ALL: 'C' }
   for (const key of ['HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'PROGRAMDATA', 'XDG_CONFIG_HOME',
     'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM']) {
@@ -41,8 +41,37 @@ async function checkoutGit(cwd, args, signal) {
       if (error.code !== 1 || error.stderr) throw error
       return { stdout: '' } // No matching settings.
     })
-  const options = stdout.split('\0').filter(Boolean).flatMap(entry => ['-c', entry.replace('\n', '=')])
+  return stdout.split('\0').filter(Boolean).flatMap(entry => ['-c', entry.replace('\n', '=')])
+}
+
+async function checkoutGit(cwd, args, signal) {
+  const options = await lineEndingOptions(cwd, signal)
   return git(cwd, [...options, ...args], signal)
+}
+
+// An onbranch or gitdir include can change the rules in the new worktree.
+// Let Git register it before resolving those rules and writing any files.
+async function addWorktree(repo, path, commit, branch, signal) {
+  const ref = branch ? ['-b', branch] : ['--detach']
+  await git(repo, ['worktree', 'add', '--quiet', '--no-checkout', ...ref, path, commit], signal)
+  try {
+    if (await projectRoot(path, signal) !== path) throw new Error('The new engineering worktree was relocated.')
+    await checkoutGit(path, ['read-tree', '-m', '-u', '--no-recurse-submodules', commit], signal)
+  } catch (error) {
+    // A checkout without an index looks dirty. Roll back only an empty registration.
+    const entries = await readdir(path).catch(() => [])
+    if (entries.length === 1 && entries[0] === '.git' && await realpath(path) === path) {
+      await checkRegisteredRoot(repo)
+      await regularMarker(path)
+      await removeWorktree(repo, path, true)
+    }
+    throw error
+  }
+}
+
+async function removeWorktree(repo, path, force = false) {
+  const options = force ? [] : await lineEndingOptions(path)
+  await git(repo, [...options, 'worktree', 'remove', ...(force ? ['--force'] : []), path])
 }
 
 const gitDiff = (repo, revisions, signal) =>
@@ -265,7 +294,7 @@ export async function openCheckout(config, base, name, signal) {
   validate(config)
   const path = await checkoutPath(config, base, name, signal)
   const branch = `engineering/${name}`
-  await checkoutGit(base.repo, ['worktree', 'add', '--quiet', '-b', branch, path, base.commit], signal)
+  await addWorktree(base.repo, path, base.commit, branch, signal)
   return checkoutHandle(path, branch, name, base, signal, await readFile(join(path, '.git'), 'utf8'))
 }
 
@@ -382,7 +411,7 @@ export async function openAdoptedCheckout(config, base, name, commit, signal, re
   requireCommit(commit)
   const path = await checkoutPath(config, base, name, signal)
   if (retained === undefined) {
-    await checkoutGit(base.repo, ['worktree', 'add', '--detach', '--quiet', path, commit], signal)
+    await addWorktree(base.repo, path, commit, undefined, signal)
   } else {
     const saved = await retainedWorktree(config, base, retained, signal)
     if (saved.path !== path || saved.currentBranch) throw new Error('The Verifier needs its original detached worktree.')
@@ -534,7 +563,7 @@ export async function inspectIntegration(config, base, { tip, candidate, signal,
     return result
   } finally {
     await checkRegisteredRoot(base.repo)
-    await checkoutGit(base.repo, ['worktree', 'remove', ...(retained ? [] : ['--force']), path])
+    await removeWorktree(base.repo, path, !retained)
   }
 }
 
@@ -546,7 +575,7 @@ export async function removeTicketCheckout(config, base, name, candidate) {
   if (!entry) return
   if (!entry.isDirectory() || await realpath(path) !== path) throw new Error('Cannot clean a relocated Ticket worktree.')
   await verifyCheckout(path, candidate)
-  await checkoutGit(base.repo, ['worktree', 'remove', path])
+  await removeWorktree(base.repo, path)
 }
 
 export async function mergeDelivered(repoPath, { branch, commit, base, targetBranch, subject = 'Merge verified change', id, redact }, signal) {
