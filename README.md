@@ -13,7 +13,7 @@ Chief uses your confirmed decisions and ticket status to explain where the proje
 
 ## Prerequisites
 
-The commands below use macOS or Linux with Git, Node.js 24.9 or later, and npm. `engineering-harness-ds-bot@0.1.1` includes Matt's engineering Skills. DSH makes them available automatically. The verified Web host is **DSH 0.2.2-rc.1**. [Plugin installation and compatibility](ds-bot/README.md#install)
+The commands below use macOS or Linux with Git, Node.js 24.9 or later, and npm. `engineering-harness-ds-bot@0.1.2` includes Matt's engineering Skills. DSH makes them available automatically. The verified Web host is **DSH 0.2.2-rc.1**. [Plugin installation and compatibility](ds-bot/README.md#install)
 
 ## Web (recommended)
 
@@ -41,7 +41,7 @@ Download the `.tgz` from [Engineering Harness Releases](https://github.com/xijua
 npm install -g @deepseek-ai/dsh@0.2.2-rc.1
 export DSH_HOME="$HOME/.engineering-harness"
 export DSH_AGENTS_HOME="$DSH_HOME/agents"
-dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.1.tgz
+dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.2.tgz
 dsh --profile web --host 127.0.0.1 --port 3080
 ```
 

@@ -13,7 +13,7 @@ Chief 根据你确认过的决策和实际工单状态，说明项目走到哪�
 
 ## 启动前准备
 
-下面的终端示例使用 macOS 或 Linux，需要 Git、Node.js 24.9 或以上版本和 npm。`engineering-harness-ds-bot@0.1.1` 已内置 Matt 的工程 Skills，由 DSH 自动提供。Web 已验证的宿主版本是 **DSH 0.2.2-rc.1**。 [插件安装与兼容性](ds-bot/README.md#install)
+下面的终端示例使用 macOS 或 Linux，需要 Git、Node.js 24.9 或以上版本和 npm。`engineering-harness-ds-bot@0.1.2` 已内置 Matt 的工程 Skills，由 DSH 自动提供。Web 已验证的宿主版本是 **DSH 0.2.2-rc.1**。 [插件安装与兼容性](ds-bot/README.md#install)
 
 ## Web 启动（推荐）
 
@@ -41,7 +41,7 @@ npm run harness --prefix ds-bot
 npm install -g @deepseek-ai/dsh@0.2.2-rc.1
 export DSH_HOME="$HOME/.engineering-harness"
 export DSH_AGENTS_HOME="$DSH_HOME/agents"
-dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.1.tgz
+dsh plugin --profile web add /absolute/path/engineering-harness-ds-bot-0.1.2.tgz
 dsh --profile web --host 127.0.0.1 --port 3080
 ```
 
