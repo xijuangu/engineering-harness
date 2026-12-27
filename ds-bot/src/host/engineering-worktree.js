@@ -27,13 +27,13 @@ async function addWorktree(repo, path, commit, branch, signal) {
     if (entries.length === 1 && entries[0] === '.git' && await realpath(path) === path) {
       await checkRegisteredRoot(repo)
       await regularMarker(path)
-      await removeWorktree(repo, path, true)
+      await removeWorktree(repo, path, { force: true })
     }
     throw error
   }
 }
 
-async function removeWorktree(repo, path, force = false) {
+async function removeWorktree(repo, path, { force = false } = {}) {
   if (force) return git(repo, ['worktree', 'remove', '--force', path])
   await checkoutGit(repo, ['worktree', 'remove', path], undefined, { worktree: path })
 }
@@ -240,7 +240,7 @@ function checkoutHandle(path, branch, name, base, signal, expectedMarker) {
   async function commit(message = 'Implement the project change') {
     const changed = await changes()
     if (changed.length > 0) {
-      await checkoutGit(path, ['add', '-A', '--', ...changed], signal)
+      await checkoutGit(path, ['add', '-A', '--', ...changed], signal, { paths: changed })
       await checkoutGit(path, ['diff', '--cached', '--check'], signal)
       await checkoutGit(path, [...AUTHOR, 'commit', '--quiet', '--no-gpg-sign', '-m', message], signal)
     }
@@ -499,7 +499,7 @@ async function mergeCandidate(repo, candidate, note, signal) {
   const title = (await git(repo, ['show', '-s', '--format=%s', candidate], signal)).trim()
   // Local merge.log settings must not append unfiltered contributor subjects.
   await checkoutGit(repo, [...AUTHOR, 'merge', '--no-log', '--no-ff', '--no-edit', '--no-gpg-sign',
-    '-m', mergeMessage(note, title), candidate], signal)
+    '-m', mergeMessage(note, title), candidate], signal, { incoming: candidate })
 }
 
 export async function inspectIntegration(config, base, { tip, candidate, signal, checkout, ticketId, redact }, inspect) {
@@ -533,7 +533,7 @@ export async function inspectIntegration(config, base, { tip, candidate, signal,
     return result
   } finally {
     await checkRegisteredRoot(base.repo)
-    await removeWorktree(base.repo, path, !retained)
+    await removeWorktree(base.repo, path, { force: !retained })
   }
 }
 

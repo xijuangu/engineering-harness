@@ -320,6 +320,14 @@ test('user attribute macros referenced from the project cannot activate nested f
   await mergeRawText(base, checkout)
 })
 
+async function checkTextRoundTrip(config, eol = '\n') {
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'override')
+  assert.equal(await checkout.read('raw.txt'), 'old' + eol)
+  await mergeRawText(base, checkout, eol)
+  assert.equal(git(base.repo, 'status', '--porcelain'), '')
+}
+
 for (const [name, rules, projectRules, eol] of [
   ['existing project macro beside a user macro', '[attr]platform eol=crlf\n',
     '[attr]ident -text\n* text=auto\n*.txt ident\n*.txt platform\n', '\n'],
@@ -343,11 +351,7 @@ for (const [name, rules, projectRules, eol] of [
       attributes: { path: 'settings/git/attributes', content: rules },
       files: { '.gitattributes': projectRules, 'raw.txt': 'old\n' },
     })
-    const base = await projectBase(config)
-    const checkout = await openCheckout(config, base, 'override')
-    assert.equal(await checkout.read('raw.txt'), 'old' + eol)
-    await mergeRawText(base, checkout, eol)
-    assert.equal(git(base.repo, 'status', '--porcelain'), '')
+    await checkTextRoundTrip(config, eol)
   })
 }
 
@@ -363,11 +367,7 @@ for (const [name, extra, project] of [
         'raw.txt': 'old\n', 'other.txt': 'other\n',
       },
     })
-    const base = await projectBase(config)
-    const checkout = await openCheckout(config, base, 'shared')
-    assert.equal(await checkout.read('raw.txt'), 'old\n')
-    await mergeRawText(base, checkout)
-    assert.equal(git(base.repo, 'status', '--porcelain'), '')
+    await checkTextRoundTrip(config)
   })
 }
 
@@ -406,6 +406,56 @@ test('a user attribute enabling text cannot invoke a project filter through text
   const checkout = await openCheckout(config, base, 'filtered')
   assert.equal(await checkout.read('raw.txt'), 'original\r\n')
 })
+
+test('a project can unset a user attribute macro with a built-in name', async t => {
+  const config = await lineEndingClone(t, {
+    global: '[core]\n  autocrlf = false\n',
+    attributes: { path: 'settings/git/attributes', content: '[attr]ident text eol=crlf\n*.txt ident\n' },
+    files: { '.gitattributes': '*.txt !ident\n', 'raw.txt': 'old\n' },
+  })
+  await checkTextRoundTrip(config)
+})
+
+test('a user attribute for binary line endings leaves project merge drivers alone', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { path: 'settings/git/attributes', content: '*.txt binary\n' },
+    files: { 'raw.txt': 'a\nb\nc\nd\ne\n' },
+  })
+  const base = await projectBase(config)
+  const checkout = await openCheckout(config, base, 'parallel-text')
+  await checkout.write('raw.txt', 'first\nb\nc\nd\ne\n')
+  const { commit } = await checkout.commit()
+  await writeFile(join(base.repo, 'raw.txt'), 'a\nb\nc\nd\nlast\n')
+  git(base.repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qam', 'Change another line')
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  assert.equal(await readFile(join(base.repo, 'raw.txt'), 'utf8'), 'first\nb\nc\nd\nlast\n')
+  assert.equal(git(base.repo, 'status', '--porcelain'), '')
+})
+
+for (const [macro, initial, user] of [
+  ['text', '# default\n', '*.new text\n'],
+  ['exact', '[attr]exact -text\n', '*.new exact\n'],
+  ['inner', '[attr]inner -text\n*.new platform\n', '[attr]platform inner\n'],
+]) {
+  test('user attributes cannot run a filter added to ' + macro + ' by the candidate', async t => {
+    const config = await lineEndingClone(t, {
+      attributes: { path: 'settings/git/attributes', content: user },
+      files: { '.gitattributes': initial, 'seed.md': 'original\n' },
+    })
+    const base = await projectBase(config)
+    requireExternalFilter(base.repo)
+    const checkout = await openCheckout(config, base, 'changed-macro')
+    await checkout.write('.gitattributes', '[attr]' + macro + ' -text filter=external\n*.new platform\n')
+    await checkout.write('foo.new', 'candidate\n')
+    const { commit } = await checkout.commit()
+    // The clone uses the user's text policy without the local failure sentinel.
+    const reference = join(config.worktrees, 'reference')
+    git(base.repo, 'clone', '-q', '--no-local', '-b', checkout.branch, base.repo, reference)
+    const expected = await readFile(join(reference, 'foo.new'))
+    await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+    assert.deepEqual(await readFile(join(base.repo, 'foo.new')), expected)
+  })
+}
 
 test('user attributes distinguish a literal bracket in a new path from a wildcard', async t => {
   const config = await lineEndingClone(t, {

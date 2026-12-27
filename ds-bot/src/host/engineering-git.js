@@ -3,19 +3,21 @@ import { randomUUID } from 'node:crypto'
 import { lstat, readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 
 const execute = promisify(execFile)
 const GIT_GUARDS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
 
-export async function git(cwd, args, signal, maxBuffer = 512 * 1024) {
-  const { stdout } = await execute('git', [...GIT_GUARDS, ...args], {
+export async function git(cwd, args, signal, maxBuffer = 512 * 1024, input) {
+  const command = execute('git', [...GIT_GUARDS, ...args], {
     cwd, signal, timeout: 20_000, maxBuffer,
     env: {
       PATH: process.env.PATH, LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
       GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', GIT_NO_LAZY_FETCH: '1',
     },
   })
+  const [{ stdout }] = await Promise.all([command, input && pipeline([input], command.child.stdin)])
   return stdout
 }
 
@@ -102,26 +104,62 @@ async function projectMacros(cwd, tree, signal) {
 function extraEffects(fields, project) {
   const effects = new Set()
   const seen = new Set()
-  const pending = fields.filter(field => project.has(field))
+  const pending = [...fields]
   while (pending.length) {
     const name = pending.pop()
     if (seen.has(name)) continue
     seen.add(name)
-    for (const field of project.get(name)) {
+    if (name === 'binary') {
+      effects.add('!merge')
+      effects.add('!diff')
+    }
+    for (const field of project.get(name) ?? []) {
       const match = FIELD.exec(field)
       if (match && !match[1] && NON_TEXT.has(match[2])) effects.add('!' + match[2])
-      if (project.has(field)) pending.push(field)
+      if (project.has(field) || field === 'binary') pending.push(field)
     }
   }
   return effects
 }
 
-async function lineEndingAttributes(cwd, file, tree, signal) {
+const ATTRIBUTE_BUFFER = 64 * 1024 * 1024
+
+// A conversion name such as ident must not act as a driver, but a project
+// can still cancel it with !ident. Ask Git about only these colliding names.
+async function cancelledAliases(cwd, file, { tree, incoming, paths }, aliases, signal) {
+  if (!aliases.size) return []
+  const revision = tree ?? incoming
+  const list = ['ls-files', '-z', '--cached']
+  if (revision) list.push('--with-tree=' + revision)
+  const input = paths ? paths.join('\0') + '\0' : await git(cwd, list, signal, ATTRIBUTE_BUFFER)
+  if (!input) return []
+  const query = ['-c', 'core.attributesFile=' + file, 'check-attr', '-z', '--stdin', ...aliases.keys()]
+  if (tree) query.push('--source=' + tree)
+  const records = (await git(cwd, query, signal, ATTRIBUTE_BUFFER, input)).split('\0')
+  const rules = []
+  for (let i = 0; i + 2 < records.length; i += 3) {
+    const [path, name, value] = records.slice(i, i + 3)
+    if (value === 'set') continue
+    const pattern = JSON.stringify('/' + path.replace(/[\\*?[\]]/g, '\\$&'))
+    rules.push(pattern + ' !' + aliases.get(name))
+  }
+  return rules
+}
+
+async function lineEndingAttributes(cwd, file, context, signal) {
   const user = attributeRules(await readFile(file, { encoding: 'utf8', signal }))
   if (!user.length) return ''
-  const local = await projectMacros(cwd, tree, signal)
-  const project = new Map(local.map(rule => [rule.macro, rule.fields]))
-  const definitions = new Map([...user.filter(rule => rule.macro), ...local].map(rule => [rule.macro, rule.fields]))
+  const local = await projectMacros(cwd, context.tree, signal)
+  // Either side can supply a macro at merge time. Only collect possible
+  // effects here. Never copy one side's file patterns over the other.
+  const incoming = context.incoming ? await projectMacros(cwd, context.incoming, signal) : []
+  const project = new Map()
+  for (const { macro, fields } of [...local, ...incoming]) {
+    if (!project.has(macro)) project.set(macro, [])
+    project.get(macro).push(...fields)
+  }
+  const definitions = new Map([...user.filter(rule => rule.macro), ...incoming, ...local].map(rule => [rule.macro, rule.fields]))
+  const aliases = new Map()
   const prefix = 'eol-' + randomUUID() + '-'
   const rules = []
 
@@ -134,7 +172,10 @@ async function lineEndingAttributes(cwd, file, tree, signal) {
       if (!match) continue
       const [, state, name, value] = match
       if (NON_TEXT.has(name)) {
-        if (definitions.has(name)) safe.push(state + prefix + name + (value ?? ''))
+        if (definitions.has(name)) {
+          aliases.set(name, prefix + name)
+          safe.push(state + prefix + name + (value ?? ''))
+        }
       } else if (TEXT_FIELD.test(name) || name === 'binary' || definitions.has(name)) safe.push(field)
     }
     return [...safe, ...extraEffects(safe, project)]
@@ -146,13 +187,14 @@ async function lineEndingAttributes(cwd, file, tree, signal) {
     const safe = textFields(fields)
     if (safe.length || macro) rules.push([pattern, ...safe].join(' '))
   }
-  return rules.join('\n')
+  return rules.concat(await cancelledAliases(cwd, file, context, aliases, signal)).join('\n')
 }
 
-export async function checkoutGit(cwd, args, signal, { worktree = cwd, tree } = {}) {
+export async function checkoutGit(cwd, args, signal, context = {}) {
+  const worktree = context.worktree ?? cwd
   const { options, file } = await checkoutRules(worktree, signal)
   const info = file && await fileInfo(file, stat)
-  const attributes = info?.isFile() && await lineEndingAttributes(worktree, file, tree, signal)
+  const attributes = info?.isFile() && await lineEndingAttributes(worktree, file, context, signal)
   if (!attributes) return git(cwd, [...options, ...args], signal)
   const path = join(tmpdir(), 'engineering-eol-' + randomUUID())
   await writeFile(path, attributes + '\n', { flag: 'wx', mode: 0o600 })
