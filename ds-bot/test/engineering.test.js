@@ -284,6 +284,9 @@ test('engineering tools mount for Main Bot without static config and stay scoped
   assert.match(guidance, /fresh checkout/)
   assert.match(guidance, /decisions .*superseded/i)
   assert.match(guidance, /ask .*product behavior/i)
+  assert.match(guidance, /grilling.*before installing/i)
+  assert.match(guidance, /delegated.*choose/i)
+  assert.match(guidance, /diagnosing-bugs.*reproduce/i)
 })
 
 test('engineering roles follow the formal Ticket stage and keep Main identity', async t => {
