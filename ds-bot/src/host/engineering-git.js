@@ -241,7 +241,10 @@ function collectAttributeRules(state, path, resolved, local, fallback) {
     // A cancelled macro can leave the target on autocrlf while the incoming
     // file becomes raw. Git may re-read the CRLF checkout during merge.
     // Auto with LF output accepts that input and writes the new blob as-is.
-    if (incoming.raw && textValue(resolved) !== 'unset') incoming.fields = ['text=auto', '!crlf', 'eol=lf']
+    if (incoming.raw && textValue(resolved) !== 'unset') {
+      if (!incoming.projectCrlf) incoming.fields = ['text=auto', '!crlf', 'eol=lf']
+      else if (incoming.ident && !resolved?.has('ident')) state.cancelledIdent.add(path)
+    }
     return
   }
   if (!fallback && !TEXT_FIELDS.some(fromUser)) return
@@ -249,7 +252,25 @@ function collectAttributeRules(state, path, resolved, local, fallback) {
   const raw = textValue(resolved) === 'unset' && fromUser(resolved.has('text') ? 'text' : 'crlf')
   const fields = TEXT_FIELDS.map(key => attributeField(key, fromUser(key) ? resolved?.get(key) :
     (rollback || specified(key)) ? fallback?.get(key) : undefined))
-  rules.set(path, { raw, fields })
+  rules.set(path, { raw, fields, projectCrlf: local?.get('eol') === 'crlf', ident: resolved?.get('ident') === 'set' })
+}
+
+// A retained project eol=crlf overrides a user eol=lf. Let Git honour the
+// project's !ident until it switches trees, using only the macro's text
+// setting. Never activate identifier expansion on an actual $Id marker.
+async function restoreCancelledIdent(cwd, source, state, signal) {
+  for (const path of state.cancelledIdent) {
+    const marker = await git(cwd, ['grep', '--no-textconv', '-q', '-F', '-e', '$Id', 'HEAD', source,
+      '--', ':(literal)' + path], signal).then(() => true, error => {
+      if (error.code === 1) return false
+      throw error
+    })
+    if (marker) continue
+    state.overrides.add('ident')
+    const rule = state.rules.get(path)
+    rule.fields = ['ident']
+    rule.guards = RESET_CONVERSIONS.filter(field => field !== '!ident')
+  }
 }
 
 async function checkoutAttributes(cwd, file, context, signal, marker, baseline) {
@@ -262,7 +283,7 @@ async function checkoutAttributes(cwd, file, context, signal, marker, baseline) 
   const empty = (await git(cwd, ['hash-object', '-t', 'tree', '--stdin'], signal, { input: Buffer.alloc(0) })).trim()
   const rules = new Map()
   const names = new Map()
-  const state = { marker, rules, names, overrides: new Set(), rollback: context.rollback }
+  const state = { marker, rules, names, overrides: new Set(), cancelledIdent: new Set(), rollback: context.rollback }
   const sources = context.incoming && source ? [source, undefined] : [source]
   for (const { batch, input } of pathBatches(paths)) {
     const defaults = await attributesByPath(cwd, empty, input, file, signal)
@@ -273,8 +294,9 @@ async function checkoutAttributes(cwd, file, context, signal, marker, baseline) 
     }
   }
   if (!rules.size) return
+  await restoreCancelledIdent(cwd, source, state, signal)
   for (const key of names.keys()) if (!state.overrides.has(key)) names.delete(key)
-  const attributes = [...rules].map(([path, { fields }]) => textRule(pathPattern(path), fields))
+  const attributes = [...rules].map(([path, { fields, guards }]) => textRule(pathPattern(path), fields, guards))
   const macros = await macroRules(cwd, file, empty, names, signal, attributes)
   const definitions = await protectMacros(cwd, sources, macros, attributes, signal)
   return [...definitions, ...attributes].join('\n') + '\n'

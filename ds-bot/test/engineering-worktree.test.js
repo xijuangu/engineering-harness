@@ -631,11 +631,14 @@ for (const [side, rule, explicitEol] of [
   ['candidate', '-crlf'],
   ['candidate', '-text', 'project'],
   ['candidate', '-text', 'user'],
+  ['candidate', '-text', 'retained'],
+  ['candidate', '-crlf', 'retained'],
   ['target', '-text'],
 ]) {
   const label = rule + (explicitEol ? ' and ' + explicitEol + ' eol' : '')
   test('a user attribute collision follows a changed ' + side + ' rule in a divergent merge with ' + label, async t => {
-    const cancelled = '*.txt !ident' + (explicitEol === 'project' ? ' eol=crlf' : '') + '\n'
+    const retained = explicitEol === 'retained'
+    const cancelled = '*.txt !ident' + (explicitEol === 'project' || retained ? ' eol=crlf' : '') + '\n'
     const initial = side === 'candidate' ? cancelled : '# use default\n'
     const expected = side === 'candidate' ? '\n' : '\r\n'
     const config = await lineEndingClone(t, {
@@ -644,10 +647,14 @@ for (const [side, rule, explicitEol] of [
     })
     const base = await projectBase(config)
     const checkout = await openCheckout(config, base, 'change-macro')
-    if (side === 'candidate') await checkout.write('.gitattributes', 'mixed.txt whitespace=cr-at-eol\n')
+    if (side === 'candidate') {
+      const project = retained ? '*.txt eol=crlf\n' : ''
+      await checkout.write('.gitattributes', project + 'mixed.txt whitespace=cr-at-eol\n')
+    }
     await checkout.write('raw.txt', 'edited\n')
     await checkout.write('new.txt', 'new\n')
     if (side === 'candidate') await checkout.write('mixed.txt', 'one\r\ntwo\n')
+    if (retained) await checkout.write('literal.txt', '$Id$\n')
     const { commit } = await checkout.commit()
     if (side === 'target') await writeFile(join(base.repo, '.gitattributes'), cancelled)
     await writeFile(join(base.repo, 'seed.md'), 'parallel\n')
@@ -658,6 +665,8 @@ for (const [side, rule, explicitEol] of [
     assert.equal(git(base.repo, 'status', '--porcelain'), '')
     await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
     if (side === 'candidate') assert.equal(await readFile(join(base.repo, 'mixed.txt'), 'utf8'), 'one\r\ntwo\n')
+    if (retained) assert.equal(await readFile(join(base.repo, 'literal.txt'), 'utf8'), '$Id$\n')
+    await ageFile(join(base.repo, 'new.txt'))
     assert.equal(await readFile(join(base.repo, 'new.txt'), 'utf8'), 'new' + expected)
     await ageFile(join(base.repo, 'raw.txt'))
     assert.equal(await readFile(join(base.repo, 'raw.txt'), 'utf8'), 'edited' + expected)
