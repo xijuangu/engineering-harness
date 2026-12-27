@@ -235,10 +235,20 @@ function collectAttributeRules(state, path, resolved, local, fallback) {
       if (!callers.has(path)) callers.set(path, resolved)
     }
   }
-  if (rules.has(path) || (!fallback && !TEXT_FIELDS.some(fromUser))) return
+  const incoming = rules.get(path)
+  if (incoming) {
+    // A cancelled macro can leave the target on autocrlf while the incoming
+    // file becomes raw. Git may re-read the CRLF checkout during merge.
+    // Auto with LF output accepts that input and writes the new blob as-is.
+    if (incoming[0] === '-text' && !TEXT_FIELDS.some(key => resolved?.has(key))) {
+      rules.set(path, ['text=auto', '!crlf', 'eol=lf'])
+    }
+    return
+  }
+  if (!fallback && !TEXT_FIELDS.some(fromUser)) return
   const fields = TEXT_FIELDS.map(key => attributeField(key, fromUser(key) ? resolved?.get(key) :
     (rollback || specified(key)) ? fallback?.get(key) : undefined))
-  rules.set(path, textRule(pathPattern(path), fields))
+  rules.set(path, fields)
 }
 
 async function checkoutAttributes(cwd, file, context, signal, marker, baseline) {
@@ -263,7 +273,7 @@ async function checkoutAttributes(cwd, file, context, signal, marker, baseline) 
   }
   if (!rules.size) return
   for (const key of names.keys()) if (!state.overrides.has(key)) names.delete(key)
-  const attributes = [...rules.values()]
+  const attributes = [...rules].map(([path, fields]) => textRule(pathPattern(path), fields))
   const macros = await macroRules(cwd, file, empty, names, signal, attributes)
   const definitions = await protectMacros(cwd, sources, macros, attributes, signal)
   return [...definitions, ...attributes].join('\n') + '\n'

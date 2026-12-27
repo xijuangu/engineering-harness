@@ -349,7 +349,8 @@ for (const [macro, defaults, eol] of [
 ]) {
   test('a user attribute macro keeps the reset in ' + macro, async t => {
     const config = await lineEndingClone(t, {
-      global: '[core]\n  autocrlf = false\n',
+      // Resetting eol falls back to core.eol, which defaults to CRLF on Windows.
+      global: '[core]\n  autocrlf = false\n  eol = lf\n',
       attributes: { content: '[attr]platform ' + macro + '\n' },
       files: { '.gitattributes': '* ' + defaults + '\n*.txt platform\n', 'raw.txt': 'old\n' },
     })
@@ -611,7 +612,7 @@ for (const [macro, initial, user] of [
 }
 
 for (const [side, initial, updated, expected] of [
-  ['candidate', '*.txt !ident\n', '# use default\n', '\n'],
+  ['candidate', '*.txt !ident\n', 'mixed.txt whitespace=cr-at-eol\n', '\n'],
   ['target', '# use default\n', '*.txt !ident\n', '\r\n'],
 ]) {
   test('a user attribute collision follows a changed ' + side + ' rule in a divergent merge', async t => {
@@ -624,11 +625,17 @@ for (const [side, initial, updated, expected] of [
     if (side === 'candidate') await checkout.write('.gitattributes', updated)
     await checkout.write('raw.txt', 'edited\n')
     await checkout.write('new.txt', 'new\n')
+    if (side === 'candidate') await checkout.write('mixed.txt', 'one\r\ntwo\n')
     const { commit } = await checkout.commit()
     if (side === 'target') await writeFile(join(base.repo, '.gitattributes'), updated)
     await writeFile(join(base.repo, 'seed.md'), 'parallel\n')
     commitTracked(base.repo, 'Parallel change')
+    // Force Git to recheck the bytes even on filesystems with sub-second mtimes.
+    const later = new Date(Date.now() + 60_000)
+    await utimes(join(base.repo, 'raw.txt'), later, later)
+    assert.equal(git(base.repo, 'status', '--porcelain'), '')
     await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+    if (side === 'candidate') assert.equal(await readFile(join(base.repo, 'mixed.txt'), 'utf8'), 'one\r\ntwo\n')
     assert.equal(await readFile(join(base.repo, 'new.txt'), 'utf8'), 'new' + expected)
     await ageFile(join(base.repo, 'raw.txt'))
     assert.equal(await readFile(join(base.repo, 'raw.txt'), 'utf8'), 'edited' + expected)
