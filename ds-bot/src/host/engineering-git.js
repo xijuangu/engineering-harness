@@ -83,7 +83,7 @@ async function attributesByPath(cwd, source, input, file, signal, fields = TEXT_
 }
 
 function pathPattern(path) {
-  return JSON.stringify('/' + path.replace(/[\\*?[\]]/g, '\\function attributeField(name, value) {'))
+  return JSON.stringify('/' + path.replace(/[\\*?[\]]/g, character => '\\' + character))
 }
 
 function attributeField(name, value) {
