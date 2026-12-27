@@ -20,6 +20,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { openTurnAt } from './btw.js'
 import { HANDOFF_ACK, HISTORY_PAGE, HISTORY_TIMEOUT_MS, REPLY_KIND, SOURCE_KIND } from './constants.js'
 import { assembleLlmStream } from './models.js'
+import { partPermission } from './permissions.js'
 import { parseReplies, relayRange, stackReplies } from '../shared/group-replies.js'
 import { CHECKPOINT_PROMPT, STEWARD_SYSTEM, checkpointCount, checkpointTail, checkpointTailNote, checkpointText, linesFor, parseDecision, stewardRequest } from './steward.js'
 import { RESUME_DELAY_MS } from './resume.js'
@@ -1093,7 +1094,7 @@ export function install(rt) {
     for (const message of [...messages].reverse()) {
       const exchangeId = message.source?.exchangeId
       const pending = [...agent.inbox.nextStep, ...agent.inbox.nextTurn]
-      if (pending.some(queued => queued.id === message.id || (exchangeId !== undefined && queued.source?.exchangeId === exchangeId))) continue
+      if (pending.some(queued => (message.id !== undefined && queued.id === message.id) || (exchangeId !== undefined && queued.source?.exchangeId === exchangeId))) continue
       agent.inbox.prepend(inboxTargetOf(message), message)
     }
   }
@@ -1196,16 +1197,24 @@ export function install(rt) {
           }))
           if (job.resumeOrigin !== undefined) job.originSent = true
         }
-        await forward(job, back, threadTargetOf(agent.id, job)).then(() => {
+        const target = threadTargetOf(agent.id, job)
+        try {
+          if (target === agent.id) {
+            // Queue the interrupted request ahead of later input. A live driver
+            // could claim a followup before flush fails and then run it twice.
+            restore(agent, back)
+            await ctx.sessions.flush(agent.session)
+            wake(agent)
+          } else await forward(job, back, target)
           delete state.switching[agent.id]
-        }).catch((error) => {
+        } catch (error) {
           job.kept = true
-          try { restore(agent, back) } catch {}
+          if (target !== agent.id) try { restore(agent, back) } catch {}
           if (unloaded(error)) return noteInfo('ds-bot: plugin unloaded during the switch of %s; input kept in part %s', agent.id, agent.id)
           rt.warn('ds-bot: input for %s was not handed on: %s', agent.id, error)
           // The input is back where it was; the turn that owns it goes on at once.
           try { wake(agent) } catch {}
-        })
+        }
         if (!job.originSent) rt.dropImOrigin?.(job.resumeOrigin)
         await rt.save()
       })
@@ -1297,6 +1306,67 @@ export function install(rt) {
     engineWakes.clear()
   }, 'ds-bot: wake parts that wait for their run mode')
 
+  async function publishPart(job, bot, room, segment, freshId) {
+    const oldId = segment.sessionId
+    const cards = []
+    let undo
+    if (bot === undefined) {
+      const prior = room.sessionId
+      ;(room.parts ??= []).push(segment)
+      room.sessionId = freshId
+      undo = () => {
+        if (room.sessionId !== freshId) return
+        room.sessionId = prior
+        room.parts.pop()
+      }
+    } else if (room !== undefined) {
+      room.segments ??= {}
+      ;(room.segments[bot.id] ??= []).push(segment)
+      room.sessions[bot.id] = freshId
+      undo = () => {
+        if (room.sessions[bot.id] !== freshId) return
+        room.sessions[bot.id] = oldId
+        room.segments[bot.id].pop()
+      }
+    } else {
+      pushThreadPart(bot, oldId, freshId, segment)
+      // A part opened while the note was written can make this a background thread.
+      // The restart pass must find that thread, not the new foreground chat.
+      const successor = successorOfMovedPart(bot, freshId)
+      if (successor !== undefined && state.switching[oldId]) state.switching[oldId].next = successor
+      // A pending card follows the thread, but closing it must still reach the
+      // original call. Do not reopen one the user closed during a failed save.
+      for (const table of [state.questions, state.views]) {
+        const pending = table?.[oldId]
+        if (pending === undefined) continue
+        const moved = pending.callId && !pending.callSessionId ? { ...pending, callSessionId: oldId } : pending
+        table[freshId] = moved
+        delete table[oldId]
+        cards.push({ table, pending, moved })
+      }
+      undo = () => {
+        const thread = threadOf(bot, freshId)
+        if (thread === undefined) return
+        const current = thread.thread === 'current' ? bot : bot.openParts[thread.index]
+        current.sessionId = oldId
+        current.segments.pop()
+        if (state.switching[oldId]?.next === freshId) delete state.switching[oldId].next
+        for (const { table, pending, moved } of cards) {
+          if (table[freshId] !== moved) continue
+          table[oldId] = pending
+          delete table[freshId]
+        }
+      }
+    }
+    try {
+      await rt.save({ required: true })
+    } catch (error) {
+      undo()
+      throw error
+    }
+    if (state.switching[oldId]?.next === freshId) job.next = freshId
+  }
+
   async function moveOn(agent, job, signal) {
     job.started = true
     const bot = job.botId === undefined ? undefined : rt.botOf(job.botId)
@@ -1359,8 +1429,6 @@ export function install(rt) {
     if (bot === undefined) await rt.selectRoomSession(freshId)
     const picked = bot === undefined ? undefined : await freshRoute(bot, session)
     if (picked !== undefined && !await selectRoute({ name }, freshId, picked) && job.engine) engineRetry.set(freshId, Date.now() + FOLDER_RETRY_MS)
-    if (bot !== undefined) await rt.applyPermission(bot, freshId, room)
-      .catch(error => rt.warn('ds-bot: permission for the fresh part of %s not applied: %s', name, error))
     const segment = { sessionId: agent.id, endedAt: Date.now(), ...(tokens !== undefined ? { tokens } : {}), ...noted }
     const resume = job.resume || job.overflow
     const discard = () => ctx.workspaceRegistry.archiveSession(freshId, { stopActivity: true })
@@ -1378,8 +1446,19 @@ export function install(rt) {
     // first input durable before then, without waking an agent that has no owner yet.
     try {
       fresh.inbox.prepend('next-turn', handoff)
-      if (await ctx.sessions.flush(fresh.session) === false) throw new Error('No Session storage accepted the handoff')
-      if (signal.aborted) throw signal.reason
+      // A pre-step has already taken these messages out of the old inbox.
+      // A restart only has that inbox to forward, not the in-memory switch job.
+      if (job.carry.length) {
+        restore(agent, job.carry)
+        job.carry.length = 0
+        if (await ctx.sessions.flush(agent.session) === false) throw new Error('No Session storage accepted the pending input')
+      }
+      const syncPermission = partPermission(ctx, fresh.session, bot, room)
+      syncPermission()
+      do {
+        if (await ctx.sessions.flush(fresh.session) === false) throw new Error('No Session storage accepted the handoff')
+        if (signal.aborted) throw signal.reason
+      } while (syncPermission())
     } catch (error) {
       await discard()
       throw error
@@ -1395,40 +1474,18 @@ export function install(rt) {
       await discard()
       return
     }
-    if (job.resumeOrigin !== undefined) job.originSent = true
     freshParts.set(freshId, estimateTokens(text))
-    if (bot === undefined) {
-      ;(room.parts ??= []).push(segment)
-      room.sessionId = freshId
-      if (job.resumeOrigin !== undefined) rt.peekImOrigin?.(freshId, job.resumeOrigin)
-    } else if (room !== undefined) {
-      room.segments ??= {}
-      ;(room.segments[bot.id] ??= []).push(segment)
-      room.sessions[bot.id] = freshId
-    } else {
-      pushThreadPart(bot, agent.id, freshId, segment)
-      // Read the thread again: a part the user opened meanwhile turned this one into a
-      // background thread, whose successor must be recorded for its own thread.
-      const successor = successorOfMovedPart(bot, freshId)
-      if (successor !== undefined) {
-        job.next = successor
-        // A restart pass must find this thread's new part, not the foreground chat.
-        if (state.switching[agent.id] !== undefined) state.switching[agent.id].next = successor
-      }
-      // The card's call stays in the old part: the fresh part raises it in the
-      // composer dock while pending, and closing it records at the part that asked it.
-      if (state.questions[agent.id] !== undefined) {
-        const pending = state.questions[agent.id]
-        state.questions[freshId] = pending.callId && !pending.callSessionId ? { ...pending, callSessionId: agent.id } : pending
-        delete state.questions[agent.id]
-      }
-      if (state.views?.[agent.id] !== undefined) {
-        const pending = state.views[agent.id]
-        state.views[freshId] = pending.callId && !pending.callSessionId ? { ...pending, callSessionId: agent.id } : pending
-        delete state.views[agent.id]
-      }
+    try {
+      await publishPart(job, bot, room, segment, freshId)
+    } catch (error) {
+      freshParts.delete(freshId)
+      await discard()
+      throw error
     }
-    await rt.save()
+    if (job.resumeOrigin !== undefined) {
+      job.originSent = true
+      if (bot === undefined) rt.peekImOrigin?.(freshId, job.resumeOrigin)
+    }
     // A model the user picked until now went to the earlier part, which was still the
     // Bot's; from here on a change goes to the fresh one.
     const now = bot === undefined ? undefined : await freshRoute(bot, session)
