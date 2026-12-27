@@ -1,5 +1,7 @@
 # Test a handoff
 
+[Timer results](timer.md) · [计时器十轮交接结果](timer.zh.md)
+
 Use a disposable Git project, a separate Web team and an intentionally limited local scope. Use a real model only with permission. Keep prompts, transcripts, local paths, credentials and usage logs outside the public tree.
 
 ## Same team

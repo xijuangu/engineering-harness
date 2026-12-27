@@ -92,7 +92,7 @@ Windows 可在源码根目录用 PowerShell 执行 `.\start.ps1`。启动器默�
 
 ## 开发与反馈
 
-[项目方向](docs/vision.zh.md) · [架构](docs/architecture.md) · [开发约定](CONTRIBUTING.zh.md) · [交接评测](docs/evaluation/README.md)
+[项目方向](docs/vision.zh.md) · [架构](docs/architecture.md) · [开发约定](CONTRIBUTING.zh.md) · [计时器十轮交接实测](docs/evaluation/timer.zh.md)
 
 在源码根目录运行，先完成上面的 Web 依赖安装。
 

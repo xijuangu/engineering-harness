@@ -1,7 +1,7 @@
 <!-- Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md. -->
 # Engineering Harness
 
-[中文](vision.zh.md) · [Architecture](architecture.md) · [Evaluation](evaluation/README.md)
+[中文](vision.zh.md) · [Architecture](architecture.md) · [Evaluation](evaluation/README.md) · [Timer trial](evaluation/timer.md)
 
 Someone should be able to describe an outcome in everyday language, change their mind next month, and hand the repository to a person or a new AI without first reconstructing the chat.
 

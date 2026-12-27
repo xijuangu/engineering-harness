@@ -1,7 +1,7 @@
 <!-- Modified from DS Bot for Engineering Harness. See FORK_CHANGES.md. -->
 # Engineering Harness 的目标
 
-[English](vision.md) · [架构](architecture.md) · [验收](evaluation/README.md)
+[English](vision.md) · [架构](architecture.md) · [计时器十轮交接实测](evaluation/timer.zh.md)
 
 用户用日常语言说出愿望，下个月可以改变主意，接手的人或新 AI 拿到仓库就能继续开发。
 
