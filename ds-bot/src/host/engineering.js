@@ -16,21 +16,33 @@ import { MAIN_GUIDANCE } from './engineering-guidance.js'
 const COMMIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const wantsReview = ticket => ticket.review ?? (ticket.batch === undefined)
 
-// The private report can quote prompts, logs and proposed messages. Accept one
-// explicit, final paragraph and fall back to the public Ticket ID on ambiguity.
-function candidateMessage(id, text, redact) {
-  const fallback = `Implement ${id.replaceAll('-', ' ')}\n\nTicket: ${id}`
-  if (typeof text !== 'string') return fallback
-  const parts = text.trimEnd().replaceAll('\r\n', '\n').split(/\n\n+/)
-  const draft = parts.pop()
-  const fields = /^Git subject: ([^\n]{1,100})\nGit reason: ([^\n]{1,320})$/.exec(draft)
-  if (!fields || /Git (?:subject|reason):|`{3}|~{3}/i.test(parts.join('\n'))) return fallback
-  const [, subject, reason] = fields
-  for (const line of [subject, reason]) {
-    if (!line.trim() || /\p{Cc}|\[(?:stdout|stderr|exit code|status)\b|(?:^|\s)(?:~?\/|[a-z]:\\)/iu.test(line)) return fallback
-    if (looksSecret(line) || (redact && redact(line) !== line)) return fallback
+// A report can quote arbitrary user text. Only the Implementer for this attempt
+// can offer a public message, independently of its private report or tool logs.
+function commitNote(id, redact) {
+  const fallback = 'Implement ' + id.replaceAll('-', ' ')
+  let note
+  function publicLine(line, max) {
+    if (typeof line !== 'string' || !line.trim() || line.length > max) return false
+    if (/[\p{Cc}\p{Zl}\p{Zp}]|\[(?:stdout|stderr|exit code|status)\b|(?:^|[\s"'(\x60=:])(?:~?\/|[a-z]:[\\/]|\\\\)/iu.test(line)) return false
+    return !looksSecret(line) && (!redact || redact(line) === line)
   }
-  return `${subject.trim()}\n\n${reason.trim()}\n\nTicket: ${id}`
+  const tool = defineTool({
+    name: 'engineering_commit_message',
+    description: 'Suggest the public Git message for this attempt if the Host creates a commit. No Git action. Omit private details, local paths, prompts and logs.',
+    parameters: {
+      subject: { type: 'string', required: true, description: 'Brief imperative change, one line up to 100 characters' },
+      reason: { type: 'string', required: true, description: 'Why this change matters, one line up to 320 characters' },
+    }, output,
+    async execute({ subject, reason }) {
+      if (!publicLine(subject, 100) || !publicLine(reason, 320)) {
+        note = undefined
+        return 'Not saved. The Ticket name will be used unless you provide two short public lines.'
+      }
+      note = subject.trim() + '\n\n' + reason.trim()
+      return 'Saved for this attempt. No commit was made.'
+    },
+  })
+  return { tool, message: () => (note ?? fallback) + '\n\nTicket: ' + id }
 }
 
 // New receipts can change priority while Chief reads the next page. Progress
@@ -807,7 +819,9 @@ export function install(rt) {
             : 'Re-run the project verification commands for this attempt before finishing.',
         ].join('\n')
         const implementerBot = requireBot('implementer', 'Implementer')
+        const note = commitNote(ticket.id, rt.redactSecrets)
         const implResult = await runSession({
+          tools: [note.tool],
           title: `${ticket.id} Implementer`, cwd: checkout.path, route: attempt.route, role: 'implement',
           record: recordSession('implementer'), signal,
           ...(implementerBot === undefined ? {} : { bot: implementerBot, task: taskOf('implementer') }),
@@ -823,7 +837,7 @@ export function install(rt) {
             'Engineering Implementer. Work only on this Ticket inside your isolated Git worktree.',
             'Use the implement Skill for the assigned scope. Select supporting Skills such as tdd when the change warrants them. Use the standard file, search, and sandboxed bash tools to change project files and run project checks.',
             'Leave changes in the worktree or commit on this branch. The Host checks the worktree and creates a commit if needed.',
-            'If leaving changes for the Host, end your report with a separate two-line paragraph for the public Git log after a blank line: "Git subject: <short imperative change>" and "Git reason: <why it matters>". Follow project conventions. Omit personal data, paths, raw prompts and logs.',
+            'For a Host-created commit, suggest a short public subject and reason with engineering_commit_message. Follow project conventions. Omit personal data, local paths, raw prompts and logs.',
             ...(implementerBot === undefined ? [] : [`You work as ${implementerBot.name}.`]),
             retainedText,
             standardsText,
@@ -840,7 +854,7 @@ export function install(rt) {
           throw new Error(`The Implementer ended with ${unfinished.length} verification command(s) still running or stopped; the Ticket cannot be delivered from partial evidence.`)
         }
 
-        candidate = await checkout.commit(candidateMessage(ticket.id, implResult?.text, rt.redactSecrets))
+        candidate = await checkout.commit(note.message())
         verifyCandidate = () => checkout.verifyCandidate(candidate.commit)
       }
 

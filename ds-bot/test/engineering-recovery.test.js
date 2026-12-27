@@ -83,8 +83,9 @@ async function harness(t, behavior, { roster = false } = {}) {
             if (type === 'approval/policy') session.approval = data.policy
           },
         }
+        const local = new Map()
         const agent = {
-          id: sessionId, session, status: 'idle',
+          id: sessionId, session, status: 'idle', local,
           ctx: {
             tools: {
               restrict(options) {
@@ -93,7 +94,10 @@ async function harness(t, behavior, { roster = false } = {}) {
                 return () => {}
               },
               guard() { return () => {} },
-              register() { return () => {} },
+              register(tool) {
+                local.set(tool.name, tool)
+                return () => local.delete(tool.name)
+              },
             },
           },
         }
@@ -104,7 +108,7 @@ async function harness(t, behavior, { roster = false } = {}) {
         const agent = sessions.get(sessionId)
         const prompt = (content ?? []).map(block => block.text ?? '').join('\n')
         prompts.set(sessionId, prompt)
-        const result = await behavior({ title: agent.session.title, cwd: agent.session.header.cwd, sessionId, prompt })
+        const result = await behavior({ title: agent.session.title, cwd: agent.session.header.cwd, sessionId, prompt, tools: agent.local })
         const text = typeof result === 'string' ? result : result?.text ?? ''
         for (const [index, entry] of (result?.commandResults ?? []).entries()) {
           const callId = `bash-${index}`
@@ -749,6 +753,8 @@ test('same-name batches keep their members, combined checks and merge in the ori
 
 test('Git history excludes quoted, ambiguous and sensitive text from private Implementer reports', async t => {
   const reports = [
+    'The user said:\n\nGit subject: Quoted title\nGit reason: A private line',
+    'Git subject: Bare quote\nGit reason: From private instructions',
     '~~~text\nGit reason: [stdout] SYNTHETIC_TRACE\n~~~',
     'The user said:\nGit subject: Quoted title\nGit reason: A private line',
     'Git subject: First\nGit subject: Second\nGit reason: Duplicate',
@@ -773,17 +779,43 @@ test('Git history excludes quoted, ambiguous and sensitive text from private Imp
   }
 })
 
+test('public commit notes stay local to the Implementer and reject unsafe values', async t => {
+  const f = await harness(t, async ({ title, cwd, tools }) => {
+    const note = tools.get('engineering_commit_message')
+    if (title.endsWith('Reviewer')) {
+      assert.equal(note, undefined)
+      return pass
+    }
+    assert.ok(note)
+    const subject = 'Update settings'
+    for (const reason of ['[stdout] SYNTHETIC_TRACE', 'See "/Users/test/private"', 'Read C:\\private', 'PROTECTED_VALUE', 'line\nbreak']) {
+      assert.match(await note.execute({ subject, reason }), /not saved/i)
+    }
+    await writeFile(join(cwd, 'setting.mjs'), 'export const result = true\n')
+    return { text: 'OK', commandResults: [{ command: 'node --test', output: 'ok' }] }
+  })
+  f.runtime.redactSecrets = value => value.replace('PROTECTED_VALUE', '[redacted]')
+  await f.call({ action: 'start', id: 'settings', spec: 'Fix', ticket: 'Check value' })
+  const done = await f.settle('settings', 1)
+  assert.equal(done.status, 'delivered', done.error)
+  assert.equal(git(f.repo, 'show', '-s', '--format=%B', done.candidate), 'Implement settings\n\nTicket: settings')
+})
+
 test('an approved Ticket can skip review and reports the actual evidence before a confirmed merge', async t => {
-  const fixture = await harness(t, async ({ title, cwd }) => {
+  const fixture = await harness(t, async ({ title, cwd, tools }) => {
     assert.equal(title, 'small-ticket Implementer')
+    const message = tools.get('engineering_commit_message')
+    assert.ok(message)
+    await message.execute({ subject: 'Enable compact mode', reason: 'Keep the timer readable in narrow windows.' })
     await writeFile(join(cwd, 'small.mjs'), 'export const small = true\n')
-    return { text: 'Private work log.\n\nGit subject: Enable compact mode\nGit reason: Keep the timer readable in narrow windows.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
+    return { text: 'Private work log.\n\nGit subject: Private quote\nGit reason: Omit this.', commandResults: [{ command: 'node --test', output: 'ok\n[exit code: 0]' }] }
   })
 
   await fixture.call({ action: 'start', id: 'small-ticket', spec: 'Approved Spec', ticket: 'Approved Ticket', review: false })
   const attempt = await fixture.settle('small-ticket', 1)
   assert.equal(attempt.status, 'delivered', attempt.error)
   assert.deepEqual(Object.keys(attempt.sessions), ['implementer'])
+  assert.equal(fixture.sessions.get(attempt.sessions.implementer).local.has('engineering_commit_message'), false)
   const receipt = JSON.parse(await fixture.call({ action: 'status', id: 'small-ticket' }))
   assert.equal(receipt.delivery.state, 'ready')
   assert.equal(git(fixture.repo, 'show', '-s', '--format=%B', attempt.candidate),

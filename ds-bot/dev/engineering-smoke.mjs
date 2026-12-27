@@ -360,6 +360,8 @@ test('supports valid issue numbers', () => {
   assert.notEqual(second.worktree, first.worktree)
   assert.equal(git(repo, 'rev-parse', 'HEAD'), base)
   assert.equal(git(repo, 'rev-parse', `${second.candidate}^`), base)
+  assert.equal(git(repo, 'show', '-s', '--format=%B', second.candidate),
+    'Normalize issue codes\n\nKeep project codes consistent across mixed-case inputs.\n\nTicket: issue-code')
   assert.equal(`${git(repo, 'show', `${second.candidate}:${example.source}`)}\n`, fixedSource)
   assert.equal(`${git(repo, 'show', `${second.candidate}:${example.docFile}`)}\n`, example.docContent)
   assert.equal(await readFile(join(repo, example.source), 'utf8'), beforeSource)

@@ -195,6 +195,10 @@ export function engineeringReply(messages, tools, system) {
       if (/\[status: running/.test(response)) return use('job_output', { job_id: previousTool.input.job_id, wait: true })
       return say('The background verification settled. The Host can verify the candidate.')
     }
+    if (!budgetFixture && previousTool.name === 'bash' && request.includes(example.ticket)) {
+      if (!tools.has('engineering_commit_message')) return say('The public message tool is missing.')
+      return use('engineering_commit_message', { subject: 'Normalize issue codes', reason: 'Keep project codes consistent across mixed-case inputs.' })
+    }
     return say('The public tests are green. The Host can verify the candidate.')
   }
 
