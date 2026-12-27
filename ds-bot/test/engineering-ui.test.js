@@ -491,7 +491,8 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   input.props.onChange({ target: { value: '/repos/gamma' } })
   const addBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Add project')[0]
   assert.ok(addBtn, 'Add project button')
-  await addBtn.props.onClick()
+  addBtn.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(calls[1], ['register', { owner: 'main-1', repo: '/repos/gamma' }])
 
   // Two-step merge confirmation on delivered ticket
@@ -597,6 +598,22 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   assert.ok(!flatten(concrete).includes('archived-29'))
   button('Load more').props.onClick()
   assert.ok(flatten(concrete).includes('archived-29'))
+
+  const pending = collect(n => n.props?.['data-key'] === 'ticket:good')[0]
+  button('Merge…', pending).props.onClick()
+  assert.ok(button('Confirm merge'))
+  actions.engineeringState = async () => { throw new Error('offline') }
+  collect(n => n.type === 'select')[0].props.onChange({ target: { value: '/repos/alpha' } })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(Boolean(button('Confirm merge')), false)
+  assert.equal(collect(n => n.props?.['data-key'] === 'ticket:good').length, 0)
+  assert.match(flatten(concrete).join(' '), /Could not load the project/)
+  actions.engineeringState = state
+  currentState = { ...currentState, tickets: [], batches: [] }
+  button('Refresh').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(collect(n => n.type === 'select')[0].props.value, '/repos/alpha')
+  assert.doesNotMatch(flatten(concrete).join(' '), /Could not load the project/)
 
   // Chinese panel: role names and the Ticket/Batch labels in a work title come through
   // the locale instead of the raw role or work ids.

@@ -202,8 +202,18 @@ export function EngineeringSection({ owner, roster, actions, run }) {
   const load = async () => {
     // A refresh may finish after selection or a newer roster revision.
     const request = ++latest.current
-    const next = await Promise.resolve(actions?.engineeringState?.(owner)).catch(() => undefined)
-    if (next && request === latest.current) setSnapshot({ owner, data: next })
+    try {
+      const next = await actions.engineeringState(owner)
+      if (request === latest.current) setSnapshot({ owner, data: next })
+    } catch {
+      if (request === latest.current) setSnapshot({ owner, data: null })
+    }
+  }
+  const reloadProject = () => {
+    // Selection is already committed even if the next state request fails.
+    setSnapshot(null)
+    setPage(null)
+    return load()
   }
 
   useEffect(() => {
@@ -224,25 +234,29 @@ export function EngineeringSection({ owner, roster, actions, run }) {
 
   const selectProject = (repo) => {
     if (!repo || repo === activeRepo) return
-    void run(actions.engineeringSelect({ owner, repo }).then(load))
+    void run(actions.engineeringSelect({ owner, repo }).then(reloadProject))
   }
   const addProject = () => {
     const repo = draft.trim()
     if (!repo) return
     return run(actions.engineeringRegister({ owner, repo }).then(async () => {
       setDraft('')
-      await load()
+      await reloadProject()
     }))
   }
   const removeActive = () => {
     if (!activeRepo) return
-    void run(actions.engineeringRemove({ owner, repo: activeRepo }).then(load))
+    void run(actions.engineeringRemove({ owner, repo: activeRepo }).then(reloadProject))
   }
 
-  return h('div', { className: 'bt-eng' },
-    h('div', { className: 'bt-eng-head' },
-      h('div', { className: 'bt-section-title' }, t('Engineering project')),
-      h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => { void load() } }, t('Refresh'))),
+  const header = h('div', { className: 'bt-eng-head' },
+    h('div', { className: 'bt-section-title' }, t('Engineering project')),
+    h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => { void load() } }, t('Refresh')))
+  if (!data) return h('div', { className: 'bt-eng' }, header,
+    snapshot?.owner === owner
+      ? h('div', { className: 'bt-eng-err', role: 'alert' }, t('Could not load the project. Refresh to try again.'))
+      : h('div', { className: 'bt-note' }, t('Loading…')))
+  return h('div', { className: 'bt-eng' }, header,
     projects.length > 0
       ? h('div', { className: 'bt-eng-row' },
           h('select', {

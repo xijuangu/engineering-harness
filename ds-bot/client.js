@@ -1869,6 +1869,12 @@ var JA = {
   "Needs attention": "要確認",
   "Branch changed. Check the new commit before merging.": "ブランチが更新されました。マージ前に新しいコミットを確認してください。",
   "Ask Chief about the missing checks or review findings.": "不足しているチェックやレビュー結果を Chief に確認してください。",
+  "Could not load the project. Refresh to try again.": "プロジェクトを読み込めませんでした。更新して再試行してください。",
+  "The selected engineering project changed. Refresh and try again.": "選択したプロジェクトが変わりました。更新して再試行してください。",
+  "Confirm the project from the delivery receipt before merging.": "マージする前に、納品レポートに記載されたプロジェクトを確認してください。",
+  "Confirm the current candidate by its full SHA. Refresh the delivery and review it again.": "納品情報を更新し、現在の候補の完全な SHA をもう一度確認してください。",
+  "No Ticket with that id here. It may belong to another engineering project.": "このプロジェクトには該当するチケットがありません。他のプロジェクトを確認してください。",
+  "No Spec with that id here. It may belong to another engineering project.": "このプロジェクトには該当する仕様がありません。他のプロジェクトを確認してください。",
   "No recorded diff for this delivery.": "この納品には Diff が記録されていません。",
   "Leads this project in this chat.": "このチャットでこのプロジェクトを率います。",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "これらはサイドバーにいる実際の Bot です。Bot を開いてモデル・役割の説明・履歴を設定できます。各チケットはその Bot 自身のタスクセッションで実行されます。",
@@ -4384,6 +4390,12 @@ var KO = {
   "Needs attention": "확인 필요",
   "Branch changed. Check the new commit before merging.": "브랜치가 변경되었습니다. 병합 전에 새 커밋을 확인하세요.",
   "Ask Chief about the missing checks or review findings.": "누락된 검사나 검토 결과를 Chief에게 문의하세요.",
+  "Could not load the project. Refresh to try again.": "프로젝트를 불러오지 못했습니다. 새로 고침 후 다시 시도하세요.",
+  "The selected engineering project changed. Refresh and try again.": "선택한 프로젝트가 변경되었습니다. 새로 고침 후 다시 시도하세요.",
+  "Confirm the project from the delivery receipt before merging.": "병합하기 전에 전달 내역의 프로젝트를 확인하세요.",
+  "Confirm the current candidate by its full SHA. Refresh the delivery and review it again.": "전달 내역을 새로 고치고 현재 후보의 전체 SHA를 다시 확인하세요.",
+  "No Ticket with that id here. It may belong to another engineering project.": "현재 프로젝트에 해당 작업이 없습니다. 다른 프로젝트를 확인하세요.",
+  "No Spec with that id here. It may belong to another engineering project.": "현재 프로젝트에 해당 명세가 없습니다. 다른 프로젝트를 확인하세요.",
   "No recorded diff for this delivery.": "이 배포에는 기록된 Diff가 없습니다.",
   "Leads this project in this chat.": "이 채팅에서 이 프로젝트를 이끕니다.",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "사이드바에 있는 실제 Bot입니다. Bot을 열어 모델, 역할 설명, 기록을 설정하세요. 각 티켓은 해당 Bot 자신의 작업 세션에서 실행됩니다.",
@@ -6900,6 +6912,12 @@ var ES = {
   "Needs attention": "Requiere atención",
   "Branch changed. Check the new commit before merging.": "La rama cambió. Revisa el nuevo commit antes de fusionar.",
   "Ask Chief about the missing checks or review findings.": "Pregunta a Chief por las verificaciones pendientes o los resultados de la revisión.",
+  "Could not load the project. Refresh to try again.": "No se pudo cargar el proyecto. Actualiza la vista para volver a intentarlo.",
+  "The selected engineering project changed. Refresh and try again.": "El proyecto seleccionado cambió. Actualiza la vista y vuelve a intentarlo.",
+  "Confirm the project from the delivery receipt before merging.": "Antes de fusionar, confirma el proyecto que figura en el informe de entrega.",
+  "Confirm the current candidate by its full SHA. Refresh the delivery and review it again.": "Actualiza la entrega y vuelve a comprobar el SHA completo del candidato actual.",
+  "No Ticket with that id here. It may belong to another engineering project.": "No se encontró esa tarea aquí. Comprueba los demás proyectos.",
+  "No Spec with that id here. It may belong to another engineering project.": "No se encontró esa especificación aquí. Comprueba los demás proyectos.",
   "No recorded diff for this delivery.": "Esta entrega no tiene un diff registrado.",
   "Leads this project in this chat.": "Dirige este proyecto en este chat.",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "Son Bots reales de la barra lateral. Abre un Bot para definir su modelo, instrucciones e historial; cada Ticket se ejecuta en su propia sesión de tarea.",
@@ -9372,6 +9390,12 @@ var FR = {
   "Needs attention": "À vérifier",
   "Branch changed. Check the new commit before merging.": "La branche a changé. Vérifiez le nouveau commit avant de fusionner.",
   "Ask Chief about the missing checks or review findings.": "Demandez à Chief les vérifications manquantes ou les résultats de la revue.",
+  "Could not load the project. Refresh to try again.": "Impossible de charger le projet. Actualisez la vue pour réessayer.",
+  "The selected engineering project changed. Refresh and try again.": "Le projet sélectionné a changé. Actualisez la vue et réessayez.",
+  "Confirm the project from the delivery receipt before merging.": "Avant la fusion, confirmez le projet indiqué dans le compte rendu de livraison.",
+  "Confirm the current candidate by its full SHA. Refresh the delivery and review it again.": "Actualisez la livraison et vérifiez à nouveau le SHA complet du candidat actuel.",
+  "No Ticket with that id here. It may belong to another engineering project.": "Cette tâche est introuvable ici. Vérifiez les autres projets.",
+  "No Spec with that id here. It may belong to another engineering project.": "Cette spécification est introuvable ici. Vérifiez les autres projets.",
   "No recorded diff for this delivery.": "Cette livraison n’a pas de diff enregistré.",
   "Leads this project in this chat.": "Pilote ce projet dans cette conversation.",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "Ce sont de vrais Bots dans la barre latérale. Ouvrez un Bot pour définir son modèle, ses instructions et son historique ; chaque Ticket s’exécute dans sa propre session de tâche.",
@@ -11887,6 +11911,12 @@ var DE = {
   "Needs attention": "Prüfung nötig",
   "Branch changed. Check the new commit before merging.": "Branch geändert. Vor dem Zusammenführen neuen Commit prüfen.",
   "Ask Chief about the missing checks or review findings.": "Frag Chief nach fehlenden Prüfungen oder Review-Ergebnissen.",
+  "Could not load the project. Refresh to try again.": "Das Projekt konnte nicht geladen werden. Bitte aktualisieren Sie die Ansicht.",
+  "The selected engineering project changed. Refresh and try again.": "Das ausgewählte Projekt hat sich geändert. Bitte aktualisieren Sie die Ansicht und versuchen Sie es erneut.",
+  "Confirm the project from the delivery receipt before merging.": "Bestätigen Sie vor dem Zusammenführen das Projekt aus dem Übergabebericht.",
+  "Confirm the current candidate by its full SHA. Refresh the delivery and review it again.": "Aktualisieren Sie den Übergabebericht. Prüfen und bestätigen Sie den vollständigen SHA des aktuellen Kandidaten.",
+  "No Ticket with that id here. It may belong to another engineering project.": "Diese Aufgabe wurde hier nicht gefunden. Prüfen Sie die anderen Projekte.",
+  "No Spec with that id here. It may belong to another engineering project.": "Diese Spezifikation wurde hier nicht gefunden. Prüfen Sie die anderen Projekte.",
   "No recorded diff for this delivery.": "Für diese Lieferung ist kein Diff gespeichert.",
   "Leads this project in this chat.": "Führt dieses Projekt in diesem Chat.",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "Das sind echte Bots in der Seitenleiste. Öffne einen Bot, um Modell, Rollenbeschreibung und Verlauf festzulegen; jedes Ticket läuft in seiner eigenen Aufgabensitzung.",
@@ -14306,6 +14336,12 @@ var ZH = {
   "Needs attention": "需要处理",
   "Branch changed. Check the new commit before merging.": "分支已更新，合入前请核对新提交。",
   "Ask Chief about the missing checks or review findings.": "可询问 Chief 还缺哪些检查、评审发现了什么。",
+  "Could not load the project. Refresh to try again.": "无法加载项目，请刷新后重试。",
+  "The selected engineering project changed. Refresh and try again.": "已切换工程项目，请刷新后重试。",
+  "Confirm the project from the delivery receipt before merging.": "请先确认交付回执里的项目，再合入。",
+  "Confirm the current candidate by its full SHA. Refresh the delivery and review it again.": "请刷新交付记录并重新核对当前候选的完整 SHA。",
+  "No Ticket with that id here. It may belong to another engineering project.": "当前项目没有这个任务单，请检查其他项目。",
+  "No Spec with that id here. It may belong to another engineering project.": "当前项目没有这份规格，请检查其他项目。",
   "No recorded diff for this delivery.": "这次交付没有记录 Diff。",
   "Leads this project in this chat.": "在本聊天里带领这个项目。",
   "These are real Bots in the sidebar. Open a Bot to set its model, role instructions and history; each Ticket runs in its own task Session with the Bot’s identity.": "这些是侧边栏里的真实 Bot。打开任一 Bot 可设置它的模型和角色说明并查看历史；每张工单都在该 Bot 自己的任务会话里运行。",
@@ -37246,8 +37282,17 @@ function EngineeringSection({ owner, roster, actions, run: run2 }) {
   const readOnly = roster?.readOnly === true;
   const load = async () => {
     const request = ++latest.current;
-    const next = await Promise.resolve(actions?.engineeringState?.(owner)).catch(() => void 0);
-    if (next && request === latest.current) setSnapshot({ owner, data: next });
+    try {
+      const next = await actions.engineeringState(owner);
+      if (request === latest.current) setSnapshot({ owner, data: next });
+    } catch {
+      if (request === latest.current) setSnapshot({ owner, data: null });
+    }
+  };
+  const reloadProject = () => {
+    setSnapshot(null);
+    setPage(null);
+    return load();
   };
   (0, import_react52.useEffect)(() => {
     if (actions?.engineeringState) void load();
@@ -37265,31 +37310,38 @@ function EngineeringSection({ owner, roster, actions, run: run2 }) {
   const visible = [...current2, ...history.slice(0, limit)];
   const selectProject = (repo) => {
     if (!repo || repo === activeRepo) return;
-    void run2(actions.engineeringSelect({ owner, repo }).then(load));
+    void run2(actions.engineeringSelect({ owner, repo }).then(reloadProject));
   };
   const addProject = () => {
     const repo = draft.trim();
     if (!repo) return;
     return run2(actions.engineeringRegister({ owner, repo }).then(async () => {
       setDraft("");
-      await load();
+      await reloadProject();
     }));
   };
   const removeActive = () => {
     if (!activeRepo) return;
-    void run2(actions.engineeringRemove({ owner, repo: activeRepo }).then(load));
+    void run2(actions.engineeringRemove({ owner, repo: activeRepo }).then(reloadProject));
   };
+  const header = (0, import_react52.createElement)(
+    "div",
+    { className: "bt-eng-head" },
+    (0, import_react52.createElement)("div", { className: "bt-section-title" }, t("Engineering project")),
+    (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => {
+      void load();
+    } }, t("Refresh"))
+  );
+  if (!data) return (0, import_react52.createElement)(
+    "div",
+    { className: "bt-eng" },
+    header,
+    snapshot?.owner === owner ? (0, import_react52.createElement)("div", { className: "bt-eng-err", role: "alert" }, t("Could not load the project. Refresh to try again.")) : (0, import_react52.createElement)("div", { className: "bt-note" }, t("Loading…"))
+  );
   return (0, import_react52.createElement)(
     "div",
     { className: "bt-eng" },
-    (0, import_react52.createElement)(
-      "div",
-      { className: "bt-eng-head" },
-      (0, import_react52.createElement)("div", { className: "bt-section-title" }, t("Engineering project")),
-      (0, import_react52.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => {
-        void load();
-      } }, t("Refresh"))
-    ),
+    header,
     projects2.length > 0 ? (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-row" },
