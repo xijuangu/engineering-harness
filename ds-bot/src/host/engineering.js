@@ -8,7 +8,7 @@ import { branchTip, manualCandidate, mergeDelivered, openAdoptedCheckout, openCh
 import { reviewPair, reviewResult, sessionRunner, verificationRecord } from './engineering-sessions.js'
 import { ensureRoster, ROSTER_ROLES, rosterBot, rosterView } from './engineering-roster.js'
 import { installSpec } from './engineering-spec.js'
-import { atomicWrite, checkMergeApproval, checkSelectedProject, inOrder, isRecordKey, projectRecords, promptEvidence, recordedDiff, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
+import { atomicWrite, checkMergeApproval, checkSelectedProject, inOrder, isRecordKey, projectRecords, promptEvidence, recordedDiff, recordId, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
 import { output } from './tools.js'
 import { looksSecret } from './memory-entries.js'
 import { MAIN_GUIDANCE } from './engineering-guidance.js'
@@ -233,7 +233,7 @@ export function install(rt) {
     let unreadable = 0
     for (const id of await storedIds(root)) {
       try {
-        const summary = await inOrder(commands, id.split('@')[0], async () => {
+        const summary = await inOrder(commands, recordId(id), async () => {
           const wasActive = active.has(id)
           const ticket = await records.read(id)
           if (ticket?.owner !== owner || !await sameProject(ticket, repo)) return
@@ -1321,7 +1321,7 @@ export function install(rt) {
     prepareRosters,
     async recover() {
       if (closing || rt.readOnly() !== undefined || !rt.ownsHomeLock()) return
-      await Promise.all((await storedIds(root)).map(id => inOrder(commands, id.split('@')[0], async () => {
+      await Promise.all((await storedIds(root)).map(id => inOrder(commands, recordId(id), async () => {
         const ticket = await records.read(id)
         if (ticket?.batch === undefined) await reconcileTicket(ticket)
       })))

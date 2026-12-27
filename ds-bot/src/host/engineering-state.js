@@ -61,6 +61,7 @@ export async function readState(directory) {
 // qualification. Keep this disk identity out of user-visible IDs and receipts.
 const slot = Symbol('engineering record directory')
 export const recordKey = record => record[slot] ?? record.id
+export const recordId = key => key.split('@')[0]
 export const isRecordKey = name => ticketId.test(name) || /^[a-z0-9][a-z0-9-]{0,39}@[a-f0-9]{24}$/.test(name)
 const qualified = (id, repo) => `${id}@${createHash('sha256').update(repo).digest('hex').slice(0, 24)}`
 
@@ -85,7 +86,11 @@ export function projectRecords(root) {
   async function find(id, project) {
     if (!project?.repo) return
     const first = await read(id)
-    if (await sameProject(first, project.repo)) return first
+    if (await sameProject(first, project.repo)) {
+      // The alias in an old receipt locates the record, but the roster and
+      // subsequent approvals refer to the registry's physical project root.
+      return { ...first, project: { ...first.project, repo: project.repo } }
+    }
     const scoped = await read(qualified(id, project.repo))
     if (scoped && scoped.project?.repo !== project.repo) throw new Error('Engineering project identity mismatch.')
     return scoped

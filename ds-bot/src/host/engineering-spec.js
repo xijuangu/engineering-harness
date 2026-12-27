@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path'
 import { within } from './folders.js'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { reviewPair, reviewResult, verificationRecord } from './engineering-sessions.js'
-import { atomicWrite, checkMergeApproval, checkSelectedProject, inOrder, projectRecords, recordedDiff, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
+import { atomicWrite, checkMergeApproval, checkSelectedProject, inOrder, projectRecords, recordedDiff, recordId, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
 import { advanceIntegration, branchTip, createIntegration, inspectIntegration, integrationTip, isAncestor,
   mergeDelivered, projectBase, removeTicketCheckout } from './engineering-worktree.js'
 import { output } from './tools.js'
@@ -120,7 +120,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
 
   async function details(owner, activeProject, panel, signal) {
     const integrations = new Map()
-    const summaries = await Promise.all((await storedIds(directory)).map(id => inOrder(commands, id.split('@')[0], async () => {
+    const summaries = await Promise.all((await storedIds(directory)).map(id => inOrder(commands, recordId(id), async () => {
       const wasActive = active.has(id)
       const batch = await load(id)
       if (batch?.owner !== owner || !await sameProject(batch, activeProject.repo)) return
@@ -654,7 +654,7 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     await Promise.allSettled(running.map(entry => entry.finished))
   }
   async function recoverAll() {
-    await Promise.all((await storedIds(directory)).map(id => inOrder(commands, id.split('@')[0], async () => {
+    await Promise.all((await storedIds(directory)).map(id => inOrder(commands, recordId(id), async () => {
       const batch = await load(id)
       if (batch !== undefined) await recover(batch)
     })))

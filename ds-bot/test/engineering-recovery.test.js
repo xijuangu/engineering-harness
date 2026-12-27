@@ -338,6 +338,20 @@ test('a Merger and a batch review continue interrupted conversations only on the
   assert.equal(calls.filter(call => call.title.endsWith('standards Reviewer')).length, 1)
 })
 
+// Older Hosts saved the platform alias in project.repo, while the approved Git
+// base and the project registry already held the physical path.
+async function restartFromAlias(host, ...directories) {
+  const alias = join(host.home, 'project-alias')
+  await symlink(host.repo, alias, 'junction')
+  for (const key of directories) {
+    const file = join(host.home, 'engineering', key, 'state.json')
+    const saved = JSON.parse(await readFile(file, 'utf8'))
+    saved.project.repo = alias
+    await writeFile(file, JSON.stringify(saved))
+  }
+  await host.restart()
+}
+
 test('Chief resumes a failed batch member in the same Bot Session without redoing integrated work', async t => {
   let first = true
   const host = await harness(t, async ({ title, cwd }) => {
@@ -366,11 +380,13 @@ test('Chief resumes a failed batch member in the same Bot Session without redoin
   assert.equal(failed.status, 'blocked')
   const prior = await host.settle('member', 1)
   assert.equal(prior.status, 'failed')
+  await restartFromAlias(host, join('.specs', batch), 'member', 'setup')
   const request = { action: 'resume', id: batch, ticketId: 'member', attempt: 1 }
   await assert.rejects(host.spec(request), /confirmation/)
   await host.spec({ ...request, confirm: true })
   const done = await settled()
   assert.equal(done.status, 'delivered', done.error)
+  assert.equal(done.repo, host.repo)
   const next = await host.settle('member', 2)
   assert.equal(next.sessions.implementer, prior.sessions.implementer)
   assert.equal(next.worktree, prior.worktree)
@@ -408,6 +424,7 @@ test('an interrupted review resumes only the missing axis on its original candid
   await assert.rejects(host.call(resume), /busy/)
   host.runtime.live.clear()
   assert.equal((await host.state('axis-retry')).attempts.length, 1)
+  await restartFromAlias(host, 'axis-retry')
   await host.call(resume)
   const next = await host.settle('axis-retry', 2)
   assert.equal(next.status, 'delivered', next.error)
@@ -419,6 +436,7 @@ test('an interrupted review resumes only the missing axis on its original candid
   assert.equal(next.reviews.standards.verdict, 'pass')
   assert.equal(next.continuation.reviewCommit, first.candidate)
   const receipt = JSON.parse(await host.call({ action: 'status', id: 'axis-retry' }))
+  assert.equal(receipt.repo, host.repo)
   assert.equal(receipt.verificationFrom, 1)
   assert.equal(receipt.history[1].verificationFrom, 1)
   assert.equal(host.sessions.get(next.sessions.spec).session.mode, 'read-only')
