@@ -51,7 +51,7 @@ body:
     id: file
     attributes:
       label: File you downloaded / 下载的文件名
-      placeholder: engineering-harness-ds-bot-0.1.0.tgz
+      placeholder: engineering-harness-ds-bot-0.1.1.tgz
   - type: textarea
     id: more
     attributes:
