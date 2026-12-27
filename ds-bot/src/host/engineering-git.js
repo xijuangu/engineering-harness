@@ -91,17 +91,16 @@ function attributeField(name, value) {
   return name + '=' + value
 }
 
-// A conflict must leave the original bytes intact. When a divergent
-// candidate changes attributes, resolve them before touching the checkout.
-// Otherwise a rollback could apply the incoming EOL to the old contents.
+// A user macro may be referenced by either side's new attributes. Only
+// calculate a combined tree if both sets of attributes have changed.
 async function attributeTree(cwd, { tree, incoming }, signal) {
   if (!incoming) return tree
   const base = (await git(cwd, ['merge-base', 'HEAD', incoming], signal)).trim()
-  const changed = await git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only',
-    base, incoming, '--', '.gitattributes', ':(glob)**/.gitattributes'], signal)
-  if (!changed) return
+  const changed = tip => git(cwd, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only',
+    base, tip, '--', '.gitattributes', ':(glob)**/.gitattributes'], signal)
+  if (!await changed(incoming)) return
   const head = (await git(cwd, ['rev-parse', 'HEAD'], signal)).trim()
-  if (base === head) return incoming
+  if (base === head || !await changed(head)) return incoming
 
   // Use the same objects without the local config. A custom merge driver
   // must run only for the actual merge, never for the attribute lookup.
@@ -111,6 +110,11 @@ async function attributeTree(cwd, { tree, incoming }, signal) {
   try {
     await git(dir, ['init', '--bare', '--quiet', '--template=', '--object-format=' + format], signal)
     const result = await git(dir, ['--attr-source=' + head, 'merge-tree', '--write-tree', head, incoming], signal, { objects })
+      .catch(error => {
+        // A local merge driver can still resolve conflicts in this provisional tree.
+        if (error.code === 1 && /^(?:[0-9a-f]{40}|[0-9a-f]{64})\n/.test(error.stdout)) return error.stdout
+        throw error
+      })
     return result.split('\n')[0]
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 3 })
@@ -118,6 +122,7 @@ async function attributeTree(cwd, { tree, incoming }, signal) {
 }
 
 async function checkoutAttributes(cwd, file, context, signal) {
+  const empty = (await git(cwd, ['hash-object', '-t', 'tree', '--stdin'], signal, { input: Buffer.alloc(0) })).trim()
   const source = await attributeTree(cwd, context, signal)
   const list = ['ls-files', '-z', '--cached']
   const revision = source ?? context.incoming
@@ -131,14 +136,21 @@ async function checkoutAttributes(cwd, file, context, signal) {
     const input = batch.join('\0') + '\0'
     const user = await attributesByPath(cwd, source, input, file, signal)
     const project = await attributesByPath(cwd, source, input, undefined, signal)
+    // Abort checks the in-progress files before restoring HEAD. Let Git
+    // switch project rules itself. Supplement the lower layer only where
+    // HEAD depends on a user macro that Git cannot see in isolation.
+    const defaults = context.rollback ? await attributesByPath(cwd, empty, input, file, signal) : undefined
     for (const path of batch) {
       const text = user.get(path)
       const local = project.get(path)
-      if (TEXT_FIELDS.some(key => text?.get(key) !== local?.get(key))) changed = true
-      if (!text && !local) continue
+      const fallback = defaults?.get(path)
+      if (!text && !local && !fallback) continue
+      const fromUser = key => text?.get(key) !== local?.get(key)
+      if (fallback || TEXT_FIELDS.some(fromUser)) changed = true
+      const textValue = key => context.rollback && !fromUser(key) ? fallback?.get(key) : text?.get(key)
       const fields = [
-        ...TEXT_FIELDS.map(key => attributeField(key, text?.get(key))),
-        ...PROJECT_FIELDS.map(key => attributeField(key, local?.get(key))),
+        ...TEXT_FIELDS.map(key => attributeField(key, textValue(key))),
+        ...PROJECT_FIELDS.map(key => attributeField(key, context.rollback ? undefined : local?.get(key))),
       ]
       const pattern = JSON.stringify('/' + path.replace(/[\\*?[\]]/g, '\\$&'))
       rules.push([pattern, ...fields].join(' '))
@@ -147,8 +159,7 @@ async function checkoutAttributes(cwd, file, context, signal) {
   if (!changed) return
   // Reading from the empty tree prevents project macros from expanding
   // the already resolved attributes again.
-  const empty = (await git(cwd, ['hash-object', '-t', 'tree', '--stdin'], signal, { input: Buffer.alloc(0) })).trim()
-  return { empty, text: rules.join('\n') + '\n' }
+  return { source: context.rollback ? [] : ['--attr-source=' + empty], text: rules.join('\n') + '\n' }
 }
 
 export async function checkoutGit(cwd, args, signal, context = {}) {
@@ -162,7 +173,7 @@ export async function checkoutGit(cwd, args, signal, context = {}) {
   const path = join(tmpdir(), 'engineering-eol-' + randomUUID())
   await writeFile(path, attributes.text, { flag: 'wx', mode: 0o600 })
   try {
-    return await git(cwd, [...options, '--attr-source=' + attributes.empty, '-c', 'core.attributesFile=' + path, ...args], signal)
+    return await git(cwd, [...options, ...attributes.source, '-c', 'core.attributesFile=' + path, ...args], signal)
   } finally {
     await unlink(path)
   }

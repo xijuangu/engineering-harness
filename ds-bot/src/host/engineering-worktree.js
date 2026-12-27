@@ -582,7 +582,7 @@ export async function mergeDelivered(repoPath, { branch, commit, base, targetBra
   try {
     await mergeCandidate(repo, commit, { subject, id, redact }, signal)
   } catch (error) {
-    await checkoutGit(repo, ['merge', '--abort'], signal).catch(() => {})
+    await checkoutGit(repo, ['merge', '--abort'], signal, { rollback: true, tree: head }).catch(() => {})
     throw new Error(error.stdout?.trim() || error.message, { cause: error })
   }
   const mergeCommit = (await git(repo, ['rev-parse', 'HEAD'], signal)).trim()

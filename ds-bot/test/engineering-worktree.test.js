@@ -60,7 +60,7 @@ async function lineEndingClone(t, { global = '[core]\n  autocrlf = true\n', syst
   await writeFile(settings.GIT_CONFIG_SYSTEM, system)
   await writeFile(settings.GIT_CONFIG_GLOBAL, global)
   if (attributes) {
-    const target = join(home, attributes.path)
+    const target = join(home, attributes.path ?? 'settings/git/attributes')
     await mkdir(join(target, '..'), { recursive: true })
     await writeFile(target, attributes.content)
   }
@@ -241,7 +241,7 @@ function requireExternalFilter(repo) {
 
 test('user attributes cannot activate a filter command or expand identifiers alongside EOL rules', async t => {
   const config = await lineEndingClone(t, {
-    attributes: { path: 'settings/git/attributes', content: '*.txt text eol=lf filter=external ident\n' },
+    attributes: { content: '*.txt text eol=lf filter=external ident\n' },
   })
   const base = await projectBase(config)
   requireExternalFilter(base.repo)
@@ -254,7 +254,7 @@ test('user attributes cannot activate a filter command or expand identifiers alo
 
 test('a user attribute leaves project identifier expansion active on other paths', async t => {
   const config = await lineEndingClone(t, {
-    attributes: { path: 'settings/git/attributes', content: '*.txt -text ident\n' },
+    attributes: { content: '*.txt -text ident\n' },
     files: { '.gitattributes': '*.md ident\n', 'raw.txt': '$Id$\n', 'doc.md': '$Id$\n' },
   })
   const base = await projectBase(config)
@@ -266,7 +266,7 @@ test('a user attribute leaves project identifier expansion active on other paths
 
 test('user attribute macros preserve raw bytes without activating other attributes', async t => {
   const config = await lineEndingClone(t, {
-    attributes: { path: 'settings/git/attributes', content: '[attr]exact -text ident\n*.dat exact\n*.bin binary\n' },
+    attributes: { content: '[attr]exact -text ident\n*.dat exact\n*.bin binary\n' },
     files: { 'raw.dat': '$Id$\n', 'raw.bin': 'data\n' },
   })
   const base = await projectBase(config)
@@ -287,7 +287,7 @@ async function mergeRawText(base, checkout, eol = '\n') {
 
 test('user attributes can refer to a project macro and the project can unset binary', async t => {
   const config = await lineEndingClone(t, {
-    attributes: { path: 'settings/git/attributes', content: 'raw.txt exact\nother.txt binary\n' },
+    attributes: { content: 'raw.txt exact\nother.txt binary\n' },
     files: { '.gitattributes': '[attr]exact -text\nother.txt !binary\n', 'raw.txt': 'old\n', 'other.txt': 'other\n' },
   })
   const base = await projectBase(config)
@@ -300,7 +300,7 @@ test('user attributes can refer to a project macro and the project can unset bin
 
 test('user attributes invoking a redefined macro cannot start a repository filter', async t => {
   const config = await lineEndingClone(t, {
-    attributes: { path: 'settings/git/attributes', content: '[attr]exact -text\n*.txt exact\n' },
+    attributes: { content: '[attr]exact -text\n*.txt exact\n' },
     files: { '.gitattributes': '[attr]exact -text filter=external\n' },
   })
   const base = await projectBase(config)
@@ -315,7 +315,7 @@ test('user attributes invoking a redefined macro cannot start a repository filte
 
 test('a user attribute macro named ident preserves line endings without expanding identifiers', async t => {
   const config = await lineEndingClone(t, {
-    attributes: { path: 'settings/git/attributes', content: '[attr]ident -text\n*.dat ident\n' },
+    attributes: { content: '[attr]ident -text\n*.dat ident\n' },
     files: { 'original.dat': '$Id$\n' },
   })
   const base = await projectBase(config)
@@ -325,7 +325,7 @@ test('a user attribute macro named ident preserves line endings without expandin
 
 test('user attribute macros referenced from the project cannot activate nested filters', async t => {
   const config = await lineEndingClone(t, {
-    attributes: { path: 'settings/git/attributes', content: '[attr]exact internal\n' },
+    attributes: { content: '[attr]exact internal\n' },
     files: { '.gitattributes': '[attr]internal -text filter=external\n* text=auto\n*.txt exact\n', 'raw.txt': 'original\n' },
   })
   const base = await projectBase(config)
@@ -370,7 +370,7 @@ for (const [name, rules, projectRules, eol] of [
 ]) {
   test('user attributes respect the ' + name + ' on checkout and merge', async t => {
     const config = await lineEndingClone(t, {
-      attributes: { path: 'settings/git/attributes', content: rules },
+      attributes: { content: rules },
       files: { '.gitattributes': projectRules, 'raw.txt': 'old\n' },
     })
     await checkTextRoundTrip(config, eol)
@@ -383,7 +383,7 @@ for (const [name, extra, project] of [
 ]) {
   test('a shared user attribute macro cannot transfer a ' + name + ' between files', async t => {
     const config = await lineEndingClone(t, {
-      attributes: { path: 'settings/git/attributes', content: '[attr]platform eol=crlf\n' + extra },
+      attributes: { content: '[attr]platform eol=crlf\n' + extra },
       files: {
         '.gitattributes': '[attr]ident -text\n* text=auto\nraw.txt ident\n*.txt platform\n' + project,
         'raw.txt': 'old\n', 'other.txt': 'other\n',
@@ -403,7 +403,7 @@ for (const [name, userRules, before, after, expected, withFilter] of [
 ]) {
   test('user attributes remain isolated when the target ' + name + ' after delivery', async t => {
     const config = await lineEndingClone(t, {
-      attributes: { path: 'settings/git/attributes', content: userRules },
+      attributes: { content: userRules },
       files: { '.gitattributes': before, 'seed.md': 'original\n' },
     })
     const base = await projectBase(config)
@@ -424,7 +424,7 @@ for (const [name, userRules, before, after, expected, withFilter] of [
 
 test('a user attribute enabling text cannot invoke a project filter through text', async t => {
   const config = await lineEndingClone(t, {
-    attributes: { path: 'settings/git/attributes', content: '[attr]platform text\n' },
+    attributes: { content: '[attr]platform text\n' },
     files: { '.gitattributes': '[attr]text filter=external\n*.txt platform\n', 'raw.txt': 'original\n' },
   })
   const base = await projectBase(config)
@@ -436,7 +436,7 @@ test('a user attribute enabling text cannot invoke a project filter through text
 test('a project can unset a user attribute macro with a built-in name', async t => {
   const config = await lineEndingClone(t, {
     global: '[core]\n  autocrlf = false\n',
-    attributes: { path: 'settings/git/attributes', content: '[attr]ident text eol=crlf\n*.txt ident\n' },
+    attributes: { content: '[attr]ident text eol=crlf\n*.txt ident\n' },
     files: { '.gitattributes': '*.txt !ident\n', 'raw.txt': 'old\n' },
   })
   await checkTextRoundTrip(config)
@@ -444,7 +444,7 @@ test('a project can unset a user attribute macro with a built-in name', async t 
 
 test('a user attribute for binary line endings leaves project merge drivers alone', async t => {
   const config = await lineEndingClone(t, {
-    attributes: { path: 'settings/git/attributes', content: '*.txt binary\n' },
+    attributes: { content: '*.txt binary\n' },
     files: { 'raw.txt': 'a\nb\nc\nd\ne\n' },
   })
   const base = await projectBase(config)
@@ -465,7 +465,7 @@ for (const [macro, initial, user] of [
 ]) {
   test('user attributes cannot run a filter added to ' + macro + ' by the candidate', async t => {
     const config = await lineEndingClone(t, {
-      attributes: { path: 'settings/git/attributes', content: user },
+      attributes: { content: user },
       files: { '.gitattributes': initial, 'seed.md': 'original\n' },
     })
     const base = await projectBase(config)
@@ -489,7 +489,7 @@ for (const [side, initial, updated, expected] of [
 ]) {
   test('a user attribute collision follows a changed ' + side + ' rule in a divergent merge', async t => {
     const config = await lineEndingClone(t, {
-      attributes: { path: 'settings/git/attributes', content: '[attr]ident -text\n*.txt ident\n' },
+      attributes: { content: '[attr]ident -text\n*.txt ident\n' },
       files: { '.gitattributes': initial, 'seed.md': 'base\n', 'raw.txt': 'old\n' },
     })
     const base = await projectBase(config)
@@ -512,7 +512,7 @@ for (const [side, initial, updated, expected] of [
 for (const pattern of ['"[attr]text"', '"\\133attr\\135text"']) {
   test('a quoted user attribute reference cannot start a project filter through ' + pattern, async t => {
     const config = await lineEndingClone(t, {
-      attributes: { path: 'settings/git/attributes', content: '*.txt text\n' },
+      attributes: { content: '*.txt text\n' },
       files: { '.gitattributes': pattern + ' filter=external\n', 'raw.txt': 'original\n' },
     })
     const base = await projectBase(config)
@@ -523,9 +523,65 @@ for (const pattern of ['"[attr]text"', '"\\133attr\\135text"']) {
   })
 }
 
+for (const [policy, rule, driver, result] of [
+  ['private union', 'merge=union', undefined, 'target\r\ncandidate\r\n'],
+  ['custom resolution', 'merge=tracked', 'echo run >> .git/driver-calls', 'target\r\n'],
+  ['private binary', '-merge', undefined, null],
+  ['custom conflict', 'merge=tracked', 'echo run >> .git/driver-calls && exit 1', null],
+]) {
+  test('user attributes preserve a ' + policy + ' when a candidate changes text rules', async t => {
+    const attributes = driver ? 'clash.txt ' + rule + '\n' : '# default\n'
+    const config = await lineEndingClone(t, {
+      attributes: { content: 'raw.txt -text\nspecial.md -text\n' },
+      files: { '.gitattributes': attributes, 'special.md': 'unchanged\n', 'raw.txt': 'old\n', 'clash.txt': 'old\nb\nc\nd\ne\n' },
+    })
+    const base = await projectBase(config)
+    if (driver) {
+      git(base.repo, 'config', 'merge.tracked.driver', driver)
+    } else {
+      const info = join(base.repo, '.git', 'info')
+      await mkdir(info, { recursive: true })
+      await writeFile(join(info, 'attributes'), 'clash.txt ' + rule + '\n')
+    }
+    const checkout = await openCheckout(config, base, 'driver')
+    await checkout.write('.gitattributes', attributes + 'raw.txt text eol=crlf\n')
+    await checkout.write('raw.txt', 'candidate\r\n')
+    await checkout.write('clash.txt', 'candidate\nb\nc\nd\ne\n')
+    const { commit } = await checkout.commit()
+    const clash = join(base.repo, 'clash.txt')
+    const target = result ? 'target\r\nb\r\nc\r\nd\r\ne\r\n' : 'old\r\nb\r\nc\r\nd\r\ntarget\r\n'
+    await writeFile(clash, target)
+    await mkdir(join(base.repo, 'sub'))
+    await writeFile(join(base.repo, 'sub', '.gitattributes'), '*.md text eol=lf\n')
+    git(base.repo, 'add', 'sub/.gitattributes')
+    commitTracked(base.repo, 'Make a concurrent change')
+    const head = git(base.repo, 'rev-parse', 'HEAD')
+    const raw = join(base.repo, 'raw.txt')
+    const merge = mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+    if (result) {
+      await merge
+      assert.equal(git(base.repo, 'show', '-s', '--format=%P', 'HEAD'), head + ' ' + commit)
+      assert.equal(await readFile(clash, 'utf8'), result + 'b\r\nc\r\nd\r\ne\r\n')
+      assert.equal(await readFile(raw, 'utf8'), 'candidate\r\n')
+    } else {
+      await assert.rejects(merge, /conflict/i)
+      assert.equal(git(base.repo, 'rev-parse', 'HEAD'), head)
+      assert.equal(await readFile(raw, 'utf8'), 'old\n')
+      assert.equal(await readFile(clash, 'utf8'), target)
+    }
+    if (driver) {
+      const calls = await readFile(join(base.repo, '.git', 'driver-calls'), 'utf8')
+      assert.equal(calls.trim(), 'run')
+    }
+    await ageFile(raw)
+    assert.equal(git(base.repo, 'status', '--porcelain'), '')
+    await assert.rejects(realpath(join(base.repo, '.git', 'MERGE_HEAD')), { code: 'ENOENT' })
+  })
+}
+
 test('user attributes do not run a local merge driver twice when text rules change', async t => {
   const config = await lineEndingClone(t, {
-    attributes: { path: 'settings/git/attributes', content: '*.md -text\n' },
+    attributes: { content: '*.md -text\n' },
     files: { '.gitattributes': 'both.txt merge=tracked\n', 'keep.md': 'keep\n', 'both.txt': 'one\ntwo\nthree\nfour\nfive\n' },
   })
   const base = await projectBase(config)
@@ -542,34 +598,41 @@ test('user attributes do not run a local merge driver twice when text rules chan
   assert.equal(git(base.repo, 'status', '--porcelain'), '')
 })
 
-test('a conflicting merge restores the original user attributes and exact bytes', async t => {
-  const config = await lineEndingClone(t, {
-    attributes: { path: 'settings/git/attributes', content: 'raw.txt -text\nspecial.md -text\n' },
-    files: { '.gitattributes': '# default\n', 'special.md': 'unchanged\n', 'raw.txt': 'old\n', 'clash.txt': 'old\n' },
+for (const [name, user, before, after, startEol, endEol] of [
+  ['old macro', '[attr]exact -text\n', 'raw.txt exact\n', 'raw.txt text eol=crlf\n', '\n', '\r\n'],
+  ['removed raw override', '*.txt text eol=crlf\n', 'raw.txt -text\n', '# default\n', '\n', '\r\n'],
+  ['removed CRLF override', 'raw.txt -text\n', 'raw.txt text eol=crlf\n', '# default\n', '\r\n', '\n'],
+  ['old direct', 'raw.txt -text\n', '# default\n', 'raw.txt text eol=crlf\n', '\n', '\r\n'],
+]) {
+  test('a user attribute restores ' + name + ' across a conflict', async t => {
+    const config = await lineEndingClone(t, {
+      attributes: { content: user + 'keep.md -text\n' },
+      files: { '.gitattributes': before, 'raw.txt': 'old\n', 'keep.md': 'keep\n', 'clash.txt': 'old\n' },
+    })
+    const base = await projectBase(config)
+    const checkout = await openCheckout(config, base, 'clash')
+    await checkout.write('.gitattributes', after)
+    await checkout.write('raw.txt', 'candidate' + endEol)
+    await checkout.write('clash.txt', 'incoming\r\n')
+    const { commit } = await checkout.commit()
+    await writeFile(join(base.repo, 'clash.txt'), 'target\r\n')
+    commitTracked(base.repo, 'Change the same line')
+    const head = git(base.repo, 'rev-parse', 'HEAD')
+    const original = join(base.repo, 'raw.txt')
+    assert.equal(await readFile(original, 'utf8'), 'old' + startEol)
+    await assert.rejects(mergeDelivered(base.repo, { base, branch: checkout.branch, commit }), /conflict/i)
+    assert.equal(git(base.repo, 'rev-parse', 'HEAD'), head)
+    assert.equal(await readFile(original, 'utf8'), 'old' + startEol)
+    assert.equal(await readFile(join(base.repo, 'clash.txt'), 'utf8'), 'target\r\n')
+    await ageFile(original)
+    assert.equal(git(base.repo, 'status', '--porcelain'), '')
+    await assert.rejects(realpath(join(base.repo, '.git', 'MERGE_HEAD')), { code: 'ENOENT' })
   })
-  const base = await projectBase(config)
-  const checkout = await openCheckout(config, base, 'clash')
-  await checkout.write('.gitattributes', 'raw.txt text eol=crlf\n')
-  await checkout.write('raw.txt', 'candidate\r\n')
-  await checkout.write('clash.txt', 'incoming\r\n')
-  const { commit } = await checkout.commit()
-  await writeFile(join(base.repo, 'clash.txt'), 'target\r\n')
-  commitTracked(base.repo, 'Change the same line')
-  const head = git(base.repo, 'rev-parse', 'HEAD')
-  const original = join(base.repo, 'raw.txt')
-  assert.equal(await readFile(original, 'utf8'), 'old\n')
-  await assert.rejects(mergeDelivered(base.repo, { base, branch: checkout.branch, commit }), /conflict/i)
-  assert.equal(git(base.repo, 'rev-parse', 'HEAD'), head)
-  assert.equal(await readFile(original, 'utf8'), 'old\n')
-  assert.equal(await readFile(join(base.repo, 'clash.txt'), 'utf8'), 'target\r\n')
-  await ageFile(original)
-  assert.equal(git(base.repo, 'status', '--porcelain'), '')
-  await assert.rejects(realpath(join(base.repo, '.git', 'MERGE_HEAD')), { code: 'ENOENT' })
-})
+}
 
 test('user attributes cannot activate a private info/attributes filter via text', async t => {
   const config = await lineEndingClone(t, {
-    attributes: { path: 'settings/git/attributes', content: '*.txt text\n' },
+    attributes: { content: '*.txt text\n' },
     files: { 'raw.txt': '$Id$\n' },
   })
   const base = await projectBase(config)
@@ -588,7 +651,7 @@ test('user attributes cannot activate a private info/attributes filter via text'
 
 test('user attributes distinguish a literal bracket in a new path from a wildcard', async t => {
   const config = await lineEndingClone(t, {
-    attributes: { path: 'settings/git/attributes', content: '"docs/a \\\\[1\\\\].txt" -text\n' },
+    attributes: { content: '"docs/a \\\\[1\\\\].txt" -text\n' },
   })
   const base = await projectBase(config)
   const checkout = await openCheckout(config, base, 'literal')
