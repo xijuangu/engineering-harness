@@ -523,6 +523,67 @@ for (const pattern of ['"[attr]text"', '"\\133attr\\135text"']) {
   })
 }
 
+async function assertSettledCheckout(repo, path) {
+  await ageFile(path)
+  assert.equal(git(repo, 'status', '--porcelain'), '')
+  await assert.rejects(realpath(join(repo, '.git', 'MERGE_HEAD')), { code: 'ENOENT' })
+}
+
+test('user attributes follow the project resolution of a conflict in .gitattributes', async t => {
+  const config = await lineEndingClone(t, {
+    attributes: { content: 'note.md -text\n' },
+    files: { '.gitattributes': '# default\n', 'note.md': 'keep\n' },
+  })
+  const base = await projectBase(config)
+  const info = join(base.repo, '.git', 'info')
+  await mkdir(info, { recursive: true })
+  await writeFile(join(info, 'attributes'), '.gitattributes merge=keep\n')
+  git(base.repo, 'config', 'merge.keep.driver', 'echo keep >> .git/driver-calls')
+  const checkout = await openCheckout(config, base, 'attr-driver')
+  await checkout.write('.gitattributes', 'raw.txt text eol=crlf\n')
+  await checkout.write('raw.txt', 'candidate\n')
+  const { commit } = await checkout.commit()
+  await writeFile(join(base.repo, '.gitattributes'), 'raw.txt -text\r\n')
+  commitTracked(base.repo, 'Keep raw files unchanged')
+  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+  const raw = join(base.repo, 'raw.txt')
+  assert.equal((await readFile(join(base.repo, '.git', 'driver-calls'), 'utf8')).trim(), 'keep')
+  assert.equal(await readFile(raw, 'utf8'), 'candidate\n')
+  await assertSettledCheckout(base.repo, raw)
+})
+
+for (const [before, after, success] of [
+  ['# default\n', 'clash.txt merge=union\n', false],
+  ['clash.txt merge=union\n', '# default\n', true],
+]) {
+  test('a user attribute keeps the target merge rule when the candidate ' + (success ? 'removes' : 'adds') + ' union', async t => {
+    const config = await lineEndingClone(t, {
+      attributes: { content: 'note.md -text\n' },
+      files: { '.gitattributes': before, 'note.md': 'keep\n', 'clash.txt': 'base\n' },
+    })
+    const base = await projectBase(config)
+    const checkout = await openCheckout(config, base, 'change-driver')
+    await checkout.write('.gitattributes', after)
+    await checkout.write('clash.txt', 'candidate\r\n')
+    const { commit } = await checkout.commit()
+    const path = join(base.repo, 'clash.txt')
+    await writeFile(path, 'target\r\n')
+    commitTracked(base.repo, 'Change the same line')
+    const head = git(base.repo, 'rev-parse', 'HEAD')
+    const merge = mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+    if (success) {
+      await merge
+      assert.equal(git(base.repo, 'show', '-s', '--format=%P', 'HEAD'), head + ' ' + commit)
+      assert.equal(await readFile(path, 'utf8'), 'target\r\ncandidate\r\n')
+    } else {
+      await assert.rejects(merge, /conflict/i)
+      assert.equal(git(base.repo, 'rev-parse', 'HEAD'), head)
+      assert.equal(await readFile(path, 'utf8'), 'target\r\n')
+    }
+    assert.equal(git(base.repo, 'status', '--porcelain'), '')
+  })
+}
+
 for (const [policy, rule, driver, result] of [
   ['private union', 'merge=union', undefined, 'target\r\ncandidate\r\n'],
   ['custom resolution', 'merge=tracked', 'echo run >> .git/driver-calls', 'target\r\n'],
@@ -573,9 +634,7 @@ for (const [policy, rule, driver, result] of [
       const calls = await readFile(join(base.repo, '.git', 'driver-calls'), 'utf8')
       assert.equal(calls.trim(), 'run')
     }
-    await ageFile(raw)
-    assert.equal(git(base.repo, 'status', '--porcelain'), '')
-    await assert.rejects(realpath(join(base.repo, '.git', 'MERGE_HEAD')), { code: 'ENOENT' })
+    await assertSettledCheckout(base.repo, raw)
   })
 }
 
@@ -624,9 +683,7 @@ for (const [name, user, before, after, startEol, endEol] of [
     assert.equal(git(base.repo, 'rev-parse', 'HEAD'), head)
     assert.equal(await readFile(original, 'utf8'), 'old' + startEol)
     assert.equal(await readFile(join(base.repo, 'clash.txt'), 'utf8'), 'target\r\n')
-    await ageFile(original)
-    assert.equal(git(base.repo, 'status', '--porcelain'), '')
-    await assert.rejects(realpath(join(base.repo, '.git', 'MERGE_HEAD')), { code: 'ENOENT' })
+    await assertSettledCheckout(base.repo, original)
   })
 }
 

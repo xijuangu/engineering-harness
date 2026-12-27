@@ -60,7 +60,8 @@ async function checkoutRules(cwd, signal) {
 }
 
 const TEXT_FIELDS = ['text', 'crlf', 'eol']
-const PROJECT_FIELDS = ['diff', 'merge', 'whitespace', 'conflict-marker-size', 'working-tree-encoding', 'ident', 'filter']
+const MERGE_FIELDS = ['diff', 'merge', 'conflict-marker-size']
+const CHECKOUT_FIELDS = ['whitespace', 'working-tree-encoding', 'ident', 'filter']
 const ATTRIBUTE_BUFFER = 64 * 1024 * 1024
 const BATCH_SIZE = 2048
 
@@ -122,44 +123,57 @@ async function attributeTree(cwd, { tree, incoming }, signal) {
 }
 
 async function checkoutAttributes(cwd, file, context, signal) {
-  const empty = (await git(cwd, ['hash-object', '-t', 'tree', '--stdin'], signal, { input: Buffer.alloc(0) })).trim()
   const source = await attributeTree(cwd, context, signal)
   const list = ['ls-files', '-z', '--cached']
   const revision = source ?? context.incoming
   if (revision) list.push('--with-tree=' + revision)
   const tracked = (await git(cwd, list, signal, { maxBuffer: ATTRIBUTE_BUFFER })).split('\0').filter(Boolean)
   const paths = [...new Set([...tracked, ...(context.paths ?? [])])]
-  const rules = []
-  let changed = false
+  const empty = (await git(cwd, ['hash-object', '-t', 'tree', '--stdin'], signal, { input: Buffer.alloc(0) })).trim()
+  const userRules = []
+  const resolvedRules = []
+  let overridesProject = false
   for (let start = 0; start < paths.length; start += BATCH_SIZE) {
     const batch = paths.slice(start, start + BATCH_SIZE)
     const input = batch.join('\0') + '\0'
     const user = await attributesByPath(cwd, source, input, file, signal)
     const project = await attributesByPath(cwd, source, input, undefined, signal)
-    // Abort checks the in-progress files before restoring HEAD. Let Git
-    // switch project rules itself. Supplement the lower layer only where
-    // HEAD depends on a user macro that Git cannot see in isolation.
+    // The branch being merged into chooses the merge driver, even when
+    // the incoming changes also redefine it.
+    const target = context.incoming && source ? await attributesByPath(cwd, undefined, input, undefined, signal) : project
+    // Abort checks the in-progress files before restoring HEAD. Git must
+    // be able to switch the project's attributes during the operation.
     const defaults = context.rollback ? await attributesByPath(cwd, empty, input, file, signal) : undefined
     for (const path of batch) {
       const text = user.get(path)
       const local = project.get(path)
       const fallback = defaults?.get(path)
-      if (!text && !local && !fallback) continue
       const fromUser = key => text?.get(key) !== local?.get(key)
-      if (fallback || TEXT_FIELDS.some(fromUser)) changed = true
-      const textValue = key => context.rollback && !fromUser(key) ? fallback?.get(key) : text?.get(key)
-      const fields = [
-        ...TEXT_FIELDS.map(key => attributeField(key, textValue(key))),
-        ...PROJECT_FIELDS.map(key => attributeField(key, context.rollback ? undefined : local?.get(key))),
-      ]
       const pattern = JSON.stringify('/' + path.replace(/[\\*?[\]]/g, '\\$&'))
-      rules.push([pattern, ...fields].join(' '))
+      if (fallback || TEXT_FIELDS.some(fromUser)) {
+        if (TEXT_FIELDS.some(key => local?.has(key) && fromUser(key))) overridesProject = true
+        const fields = [
+          ...TEXT_FIELDS.map(key => attributeField(key, fromUser(key) ? text?.get(key) : fallback?.get(key))),
+          ...MERGE_FIELDS.map(key => '!' + key),
+          ...CHECKOUT_FIELDS.map(key => '!' + key),
+        ]
+        userRules.push([pattern, ...fields].join(' '))
+      }
+      if (!text && !local && !target.has(path)) continue
+      const fields = [
+        ...TEXT_FIELDS.map(key => attributeField(key, text?.get(key))),
+        ...MERGE_FIELDS.map(key => attributeField(key, target.get(path)?.get(key))),
+        ...CHECKOUT_FIELDS.map(key => attributeField(key, local?.get(key))),
+      ]
+      resolvedRules.push([pattern, ...fields].join(' '))
     }
   }
-  if (!changed) return
-  // Reading from the empty tree prevents project macros from expanding
-  // the already resolved attributes again.
-  return { source: context.rollback ? [] : ['--attr-source=' + empty], text: rules.join('\n') + '\n' }
+  if (!userRules.length) return
+  // Keep project rules live, so a merge uses the current driver and checks
+  // out files with the rules actually chosen by that driver. Only a project
+  // invoking a user macro above its own default needs resolved values.
+  if (overridesProject && !context.rollback) return { source: ['--attr-source=' + empty], text: resolvedRules.join('\n') + '\n' }
+  return { source: [], text: userRules.join('\n') + '\n' }
 }
 
 export async function checkoutGit(cwd, args, signal, context = {}) {
