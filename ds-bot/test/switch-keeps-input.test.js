@@ -251,7 +251,7 @@ for (const [where, failure] of [['old inbox', 1], ['fresh handoff', 2], ['persis
   })
 }
 
-for (const cut of ['publication', 'forwarding', 'claiming']) {
+for (const cut of ['publication', 'forwarding', 'claiming', 'a card answer']) {
   test(`a restart after ${cut} keeps the claimed input once and ahead of the second message`, async t => {
     const host = await start({ services })
     t.after(host.stop)
@@ -282,8 +282,18 @@ for (const cut of ['publication', 'forwarding', 'claiming']) {
         if (session.id === 's1') capture()
       }
     }
-    const first = said('first', 'first')
-    first.source.rpcId = 'first'
+    let first
+    if (cut === 'a card answer') {
+      host.rt.state.questions.b = { id: 'q1', callId: 'pick-1', question: 'Continue?', options: [{ label: 'yes' }] }
+      const reply = await host.call('answer-question', { sessionId: 'b', questionId: 'q1', answer: { selected: ['yes'] } })
+      assert.equal(reply.ok, true)
+      first = before.calls.find(([kind]) => kind === 'followup')[1]
+      assert.equal(first.source.callId, 'pick-1')
+      assert.equal(first.source.rpcId, undefined)
+    } else {
+      first = said('first', 'first')
+      first.source.rpcId = 'first'
+    }
     await moveWriter(host, [first], 1)
     await until(() => snapshot && host.archived.length > 0)
     const restarted = await start({ services, home })
@@ -297,7 +307,7 @@ for (const cut of ['publication', 'forwarding', 'claiming']) {
     await restarted.rt.heldBack()
     const inputs = [...history, ...fresh.inbox.nextTurn, ...fresh.calls.map(([, message]) => message)]
     assert.equal(inputs.filter(m => m.source?.handoff).length, 1)
-    assert.deepEqual(inputs.filter(m => !m.source?.handoff).map(text), ['first', 'second'])
+    assert.deepEqual(inputs.filter(m => !m.source?.handoff).map(text), [text(first), 'second'])
     assert.equal(restarted.rt.chatOf('b'), 's1')
   })
 }

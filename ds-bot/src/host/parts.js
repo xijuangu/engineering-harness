@@ -16,7 +16,7 @@
 // word, and where the rest is. Input that arrives meanwhile waits and moves along.
 // read_own_chat searches every part, the condensed messages included.
 import { randomUUID } from 'node:crypto'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
 import { openTurnAt } from './btw.js'
 import { HANDOFF_ACK, HISTORY_PAGE, HISTORY_TIMEOUT_MS, REPLY_KIND, SOURCE_KIND } from './constants.js'
 import { assembleLlmStream } from './models.js'
@@ -1081,7 +1081,11 @@ export function install(rt) {
       // that goes on has its own folder, which its handoff names.
       if (kind === 'working-directory') continue
       if (received.some(item => sameInput(message, item))) continue
-      const copy = createUserMessage({ content: message.content, ...(message.source ? { source: message.source } : {}) })
+      // Moving a message is not a second request. Card answers, for example, can
+      // have neither a Web request id nor a team exchange id.
+      const copy = message.id === undefined
+        ? createUserMessage({ content: message.content, ...(message.source ? { source: message.source } : {}) })
+        : freezeMessage(message)
       if (kind === 'user' || kind === SOURCE_KIND || kind === REPLY_KIND) agent.followup(copy)
       else agent.inject(copy)
       received.push(copy)
