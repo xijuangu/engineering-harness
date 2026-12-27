@@ -4,7 +4,7 @@ import { access, mkdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createProjectRegistry } from './engineering-projects.js'
-import { branchTip, manualCandidate, mergeDelivered, openAdoptedCheckout, openCheckout, openRetainedCheckout, projectBase, removeTicketCheckout } from './engineering-worktree.js'
+import { branchTip, manualCandidate, mergeDelivered, observeBranch, openAdoptedCheckout, openCheckout, openRetainedCheckout, projectBase, removeTicketCheckout } from './engineering-worktree.js'
 import { reviewPair, reviewResult, sessionRunner, verificationRecord } from './engineering-sessions.js'
 import { ensureRoster, ROSTER_ROLES, rosterBot, rosterView } from './engineering-roster.js'
 import { installSpec } from './engineering-spec.js'
@@ -402,7 +402,9 @@ export function install(rt) {
     }
     const reviewed = typeof attempt.candidate === 'string' ? attempt.candidate : undefined
     if (!['delivered', 'rework'].includes(attempt.status) || reviewed === undefined) return { state: 'pending', reviewRequested }
-    const tip = await branchTip(ticket.project?.repo, deliveryBranch(ticket), signal)
+    const observed = await observeBranch(() => branchTip(ticket.project?.repo, deliveryBranch(ticket), signal), signal)
+    if (observed.unavailable) return { state: 'blocked', ...observed, reviewRequested, verification, axes, missing }
+    const { tip } = observed
     const final = tip ?? reviewed
     const moved = tip !== undefined && tip !== reviewed
     const activeMissing = moved ? ['verification', ...REVIEW_AXES] : missing
@@ -1165,7 +1167,7 @@ export function install(rt) {
       throw new Error('Acceptance must name the exact candidate in the current Ticket receipt.')
     }
     const delivery = await deliveryOf(current, signal)
-    const accepted = delivery.state === 'blocked' && !delivery.moved && acceptEvidenceFor === last.candidate
+    const accepted = delivery.state === 'blocked' && !delivery.moved && !delivery.unavailable && acceptEvidenceFor === last.candidate
     if (delivery.state !== 'ready' && !accepted) {
       throw new Error(delivery.reason ?? 'The Ticket is not ready for delivery.')
     }

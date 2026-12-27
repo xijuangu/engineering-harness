@@ -1867,6 +1867,7 @@ var JA = {
   "Commit": "コミット",
   "Ready to merge": "マージ可能",
   "Needs attention": "要確認",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "プロジェクトのブランチを確認できません。元の Git フォルダーを復元して再読み込みしてください。",
   "Branch changed. Check the new commit before merging.": "ブランチが更新されました。マージ前に新しいコミットを確認してください。",
   "Ask Chief about the missing checks or review findings.": "不足しているチェックやレビュー結果を Chief に確認してください。",
   "Could not load the project. Refresh to try again.": "プロジェクトを読み込めませんでした。更新して再試行してください。",
@@ -4388,6 +4389,7 @@ var KO = {
   "Commit": "커밋",
   "Ready to merge": "병합 준비 완료",
   "Needs attention": "확인 필요",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "프로젝트 브랜치를 확인할 수 없습니다. 원래 Git 폴더를 복원한 후 새로 고치세요.",
   "Branch changed. Check the new commit before merging.": "브랜치가 변경되었습니다. 병합 전에 새 커밋을 확인하세요.",
   "Ask Chief about the missing checks or review findings.": "누락된 검사나 검토 결과를 Chief에게 문의하세요.",
   "Could not load the project. Refresh to try again.": "프로젝트를 불러오지 못했습니다. 새로 고침 후 다시 시도하세요.",
@@ -6910,6 +6912,7 @@ var ES = {
   "Commit": "Commit",
   "Ready to merge": "Listo para fusionar",
   "Needs attention": "Requiere atención",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "No se puede comprobar la rama del proyecto. Restaura la carpeta Git original y actualiza la vista.",
   "Branch changed. Check the new commit before merging.": "La rama cambió. Revisa el nuevo commit antes de fusionar.",
   "Ask Chief about the missing checks or review findings.": "Pregunta a Chief por las verificaciones pendientes o los resultados de la revisión.",
   "Could not load the project. Refresh to try again.": "No se pudo cargar el proyecto. Actualiza la vista para volver a intentarlo.",
@@ -9388,6 +9391,7 @@ var FR = {
   "Commit": "Commit",
   "Ready to merge": "Prêt à fusionner",
   "Needs attention": "À vérifier",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "Impossible de vérifier la branche du projet. Restaurez le dossier Git d’origine et actualisez la vue.",
   "Branch changed. Check the new commit before merging.": "La branche a changé. Vérifiez le nouveau commit avant de fusionner.",
   "Ask Chief about the missing checks or review findings.": "Demandez à Chief les vérifications manquantes ou les résultats de la revue.",
   "Could not load the project. Refresh to try again.": "Impossible de charger le projet. Actualisez la vue pour réessayer.",
@@ -11909,6 +11913,7 @@ var DE = {
   "Commit": "Commit",
   "Ready to merge": "Bereit zum Zusammenführen",
   "Needs attention": "Prüfung nötig",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "Der Projektbranch lässt sich nicht prüfen. Stelle den ursprünglichen Git-Ordner wieder her und aktualisiere die Ansicht.",
   "Branch changed. Check the new commit before merging.": "Branch geändert. Vor dem Zusammenführen neuen Commit prüfen.",
   "Ask Chief about the missing checks or review findings.": "Frag Chief nach fehlenden Prüfungen oder Review-Ergebnissen.",
   "Could not load the project. Refresh to try again.": "Das Projekt konnte nicht geladen werden. Bitte aktualisieren Sie die Ansicht.",
@@ -14334,6 +14339,7 @@ var ZH = {
   "Commit": "提交",
   "Ready to merge": "可合入",
   "Needs attention": "需要处理",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "无法核对项目分支。请恢复原 Git 目录后刷新。",
   "Branch changed. Check the new commit before merging.": "分支已更新，合入前请核对新提交。",
   "Ask Chief about the missing checks or review findings.": "可询问 Chief 还缺哪些检查、评审发现了什么。",
   "Could not load the project. Refresh to try again.": "无法加载项目，请刷新后重试。",
@@ -37084,6 +37090,22 @@ function outstandingChecks(delivery) {
   }
   return checks.join(" · ");
 }
+function deliveryNotice(delivery) {
+  if (delivery?.unavailable) {
+    return (0, import_react52.createElement)("div", { className: "bt-eng-err" }, t("Cannot check the project branch. Restore the original Git folder and refresh."));
+  }
+  if (delivery?.moved) {
+    return (0, import_react52.createElement)(
+      "div",
+      { className: "bt-eng-err" },
+      t("Branch changed. Check the new commit before merging."),
+      " ",
+      (0, import_react52.createElement)("span", { className: "bt-eng-mono", title: delivery.final }, shortSha(delivery.final))
+    );
+  }
+  if (delivery?.state === "blocked") return (0, import_react52.createElement)("div", { className: "bt-note" }, t("Ask Chief about the missing checks or review findings."));
+  return null;
+}
 function DeliveryRow({ kind, item, repo, owner, actions, run: run2, onReload, readOnly }) {
   const [approved, setApproved] = (0, import_react52.useState)(null);
   const [viewing, setViewing] = (0, import_react52.useState)(null);
@@ -37137,13 +37159,7 @@ function DeliveryRow({ kind, item, repo, owner, actions, run: run2, onReload, re
     ),
     item.batch ? (0, import_react52.createElement)("div", { className: "bt-note" }, t("Batch"), " · ", item.batch) : null,
     blocked && item.delivery?.missing?.length ? (0, import_react52.createElement)("div", { className: "bt-eng-err" }, outstandingChecks(item.delivery)) : null,
-    item.delivery?.moved ? (0, import_react52.createElement)(
-      "div",
-      { className: "bt-eng-err" },
-      t("Branch changed. Check the new commit before merging."),
-      " ",
-      (0, import_react52.createElement)("span", { className: "bt-eng-mono", title: item.delivery.final }, shortSha(item.delivery.final))
-    ) : blocked ? (0, import_react52.createElement)("div", { className: "bt-note" }, t("Ask Chief about the missing checks or review findings.")) : null,
+    deliveryNotice(item.delivery),
     item.branch || sha || item.merge?.mergeCommit ? (0, import_react52.createElement)(
       "div",
       { className: "bt-eng-meta" },

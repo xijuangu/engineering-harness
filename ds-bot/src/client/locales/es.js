@@ -1779,6 +1779,7 @@ export const ES = {
   "Commit": "Commit",
   "Ready to merge": "Listo para fusionar",
   "Needs attention": "Requiere atención",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "No se puede comprobar la rama del proyecto. Restaura la carpeta Git original y actualiza la vista.",
   "Branch changed. Check the new commit before merging.": "La rama cambió. Revisa el nuevo commit antes de fusionar.",
   "Ask Chief about the missing checks or review findings.": "Pregunta a Chief por las verificaciones pendientes o los resultados de la revisión.",
   "Could not load the project. Refresh to try again.": "No se pudo cargar el proyecto. Actualiza la vista para volver a intentarlo.",

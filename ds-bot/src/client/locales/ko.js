@@ -1779,6 +1779,7 @@ export const KO = {
   "Commit": "커밋",
   "Ready to merge": "병합 준비 완료",
   "Needs attention": "확인 필요",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "프로젝트 브랜치를 확인할 수 없습니다. 원래 Git 폴더를 복원한 후 새로 고치세요.",
   "Branch changed. Check the new commit before merging.": "브랜치가 변경되었습니다. 병합 전에 새 커밋을 확인하세요.",
   "Ask Chief about the missing checks or review findings.": "누락된 검사나 검토 결과를 Chief에게 문의하세요.",
   "Could not load the project. Refresh to try again.": "프로젝트를 불러오지 못했습니다. 새로 고침 후 다시 시도하세요.",

@@ -572,6 +572,7 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
     batches: [{ ...currentState.batches[0], delivery: { state: 'blocked', moved: true, final: 'e'.repeat(40) } }],
     tickets: [
       { id: 'member', batch: 'spec-batch', status: 'ready', candidate: ticketSha, integrated: batchSha },
+      { id: 'offline', status: 'delivered', candidate: batchSha, delivery: { state: 'blocked', unavailable: true } },
       { id: 'awaiting', batch: 'spec-batch', status: 'ready', candidate: ticketSha },
       { id: 'to-fix', status: 'rework', candidate: ticketSha,
         delivery: { state: 'blocked', reviewRequested: true, missing: ['spec'], axes: { standards: 'pass', spec: 'rework' } } },
@@ -586,6 +587,10 @@ test('EngineeringSection UI registers/switches projects and guards merge behind 
   assert.equal(button('Merge…', batchView()), undefined)
   assert.equal(button('Merge…', collect(n => n.props?.['data-key'] === 'ticket:member')[0]), undefined)
   const label = key => flatten(collect(n => n.props?.['data-key'] === 'ticket:' + key)[0]).join(' ')
+  assert.match(label('offline'), /Restore the original Git folder/)
+  const offline = collect(n => n.props?.['data-key'] === 'ticket:offline')[0]
+  assert.ok(button('View diff', offline))
+  assert.equal(button('Merge…', offline), undefined)
   assert.match(label('member'), /spec-batch/)
   assert.match(label('member'), /Done/)
   assert.match(label('awaiting'), /Ready/)

@@ -5,8 +5,8 @@ import { within } from './folders.js'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { reviewPair, reviewResult, verificationRecord } from './engineering-sessions.js'
 import { atomicWrite, checkMergeApproval, checkSelectedProject, inOrder, projectRecords, recordedDiff, recordId, recordKey, requiredText, sameProject, storedIds, textParam, ticketId } from './engineering-state.js'
-import { advanceIntegration, branchTip, createIntegration, inspectIntegration, integrationTip, isAncestor,
-  mergeDelivered, projectBase, removeTicketCheckout } from './engineering-worktree.js'
+import { advanceIntegration, createIntegration, inspectIntegration, integrationTip, isAncestor,
+  mergeDelivered, observeBranch, projectBase, removeTicketCheckout } from './engineering-worktree.js'
 import { output } from './tools.js'
 
 export function approvedTickets(input) {
@@ -107,7 +107,9 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
   }
 
   const reserved = async (id, project) => (await manifests(project)).some(batch => batch.tickets.some(member => member.id === id))
-  function deliveryOf(batch, tip) {
+  function deliveryOf(batch, observed) {
+    if (observed.unavailable) return { state: 'blocked', ...observed, reviewRequested: wantsFinalReview(batch) }
+    const { tip } = observed
     const candidate = batch.review?.commit
     if (!candidate) return
     const reviewRequested = wantsFinalReview(batch)
@@ -127,10 +129,9 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       if (batch?.owner !== owner || !sameProject(batch, activeProject.repo)) return
       if (!wasActive) await recover(batch)
       integrations.set(batch.id, batch.integrated)
-      const tip = batch.review?.commit && !batch.merge?.mergeCommit
-        ? await branchTip(batch.project.repo, batch.branch, signal) : undefined
+      const observed = batch.review?.commit || batch.pending ? await observe(batch, signal) : {}
       const summary = { id: batch.id, status: batch.status, stage: batch.stage, targetBranch: batch.merge?.branch ?? batch.base?.branch,
-        delivery: deliveryOf(batch, tip), commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
+        delivery: deliveryOf(batch, observed), commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
         ...(batch.merge?.mergeCommit ? { merged: true, merge: batch.merge } : {}) }
       if (!panel) return summary
       return {
@@ -162,11 +163,17 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
   const tipOf = (batch, signal) => integrationTip(batch.base.repo, batch.branch, signal)
   const includes = (batch, signal) => (before, after) => isAncestor(batch.base.repo, before, after, signal)
 
+  async function observe(batch, signal) {
+    if (batch.merge?.mergeCommit) return {}
+    return observeBranch(() => tipOf(batch, signal), signal)
+  }
+
   async function report(batch) {
     const current = await records(batch)
-    const tip = await tipOf(batch)
+    const observed = await observe(batch)
+    const { tip } = observed
     return JSON.stringify({ id: batch.id, repo: batch.project?.repo, status: batch.status, stage: batch.stage, branch: batch.branch, base: batch.base.commit,
-      targetBranch: batch.merge?.branch ?? batch.base.branch, tip, delivery: deliveryOf(batch, tip), commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
+      targetBranch: batch.merge?.branch ?? batch.base.branch, tip, delivery: deliveryOf(batch, observed), commit: batch.status === 'delivered' ? batch.review?.commit : undefined,
       candidate: checkedIntegrationCommit(batch),
       merge: batch.merge, error: batch.error, reviews: batch.review?.reviews,
       sessions: batch.review?.sessions, bots: batch.bots, config: batch.review?.config, receipt: batch.receipt, integration: batch.integration,
@@ -188,8 +195,8 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
     if (closing || active.has(recordKey(batch)) || rt.readOnly() !== undefined || !rt.ownsHomeLock()) return
     const abandoned = batch.status === 'running'
     const rejected = batch.status !== 'delivered' && reviewRejected(batch.review)
-    const tip = batch.pending || rejected ? await tipOf(batch) : undefined
-    const reconciled = batch.pending && await reconcileIntegration(batch, tip, includes(batch))
+    const { tip, unavailable } = batch.pending || rejected ? await observe(batch) : {}
+    const reconciled = batch.pending && !unavailable && await reconcileIntegration(batch, tip, includes(batch))
     const needsRework = rejected && tip !== undefined && tip === batch.review.commit
     const blockChanged = needsRework && (batch.status !== 'blocked' || batch.stage !== 'review' || batch.error !== REWORK_REQUIRED)
     if (blockChanged) {
@@ -566,6 +573,8 @@ export function installSpec(rt, { project, resolveProject, root, ownerOf, routeO
       if ((batch.status !== 'delivered' && !accepted) || !commit) throw new Error('Merge requires a delivered Spec batch or an explicitly accepted integrated candidate.')
       checkMergeApproval(expectedCommit, commit)
       if (batch.merge?.mergeCommit) return report(batch)
+      const observed = await observe(batch, signal)
+      if (observed.unavailable) throw new Error(observed.reason)
       const result = await mergeDelivered(batch.project.repo, { branch: batch.branch, commit, base: batch.base, targetBranch, subject: `Merge batch ${batch.id}` }, signal)
       batch.merge = { ...result, mergedAt: Date.now() }
       if (accepted) {

@@ -1744,6 +1744,7 @@ export const JA = {
   "Commit": "コミット",
   "Ready to merge": "マージ可能",
   "Needs attention": "要確認",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "プロジェクトのブランチを確認できません。元の Git フォルダーを復元して再読み込みしてください。",
   "Branch changed. Check the new commit before merging.": "ブランチが更新されました。マージ前に新しいコミットを確認してください。",
   "Ask Chief about the missing checks or review findings.": "不足しているチェックやレビュー結果を Chief に確認してください。",
   "Could not load the project. Refresh to try again.": "プロジェクトを読み込めませんでした。更新して再試行してください。",

@@ -435,11 +435,23 @@ export async function isAncestor(repo, before, after, signal) {
   return true
 }
 
+// A read may outlive the checkout. Retain the recorded evidence, but never
+// treat a failed lookup as a missing branch or permission to accept a gap.
+export async function observeBranch(readTip, signal) {
+  try {
+    return { tip: await readTip() }
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return { unavailable: true, reason: 'Cannot check the project branch. Restore the original Git folder and refresh.' }
+  }
+}
+
 // The delivery gate follows the Ticket branch so a commit that landed after
 // review cannot inherit the earlier candidate's verification or verdicts.
 export async function branchTip(repoPath, branch, signal) {
-  if (typeof repoPath !== 'string' || typeof branch !== 'string' || !branch) return undefined
+  if (typeof repoPath !== 'string') return undefined
   await checkRegisteredRoot(repoPath)
+  if (typeof branch !== 'string' || !branch) return undefined
   try {
     const tip = (await git(repoPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], signal)).trim()
     return tip || undefined

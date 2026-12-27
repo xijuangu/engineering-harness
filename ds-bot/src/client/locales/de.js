@@ -1779,6 +1779,7 @@ export const DE = {
   "Commit": "Commit",
   "Ready to merge": "Bereit zum Zusammenführen",
   "Needs attention": "Prüfung nötig",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "Der Projektbranch lässt sich nicht prüfen. Stelle den ursprünglichen Git-Ordner wieder her und aktualisiere die Ansicht.",
   "Branch changed. Check the new commit before merging.": "Branch geändert. Vor dem Zusammenführen neuen Commit prüfen.",
   "Ask Chief about the missing checks or review findings.": "Frag Chief nach fehlenden Prüfungen oder Review-Ergebnissen.",
   "Could not load the project. Refresh to try again.": "Das Projekt konnte nicht geladen werden. Bitte aktualisieren Sie die Ansicht.",

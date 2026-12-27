@@ -26,6 +26,18 @@ function outstandingChecks(delivery) {
   return checks.join(' · ')
 }
 
+function deliveryNotice(delivery) {
+  if (delivery?.unavailable) {
+    return h('div', { className: 'bt-eng-err' }, t('Cannot check the project branch. Restore the original Git folder and refresh.'))
+  }
+  if (delivery?.moved) {
+    return h('div', { className: 'bt-eng-err' }, t('Branch changed. Check the new commit before merging.'), ' ',
+      h('span', { className: 'bt-eng-mono', title: delivery.final }, shortSha(delivery.final)))
+  }
+  if (delivery?.state === 'blocked') return h('div', { className: 'bt-note' }, t('Ask Chief about the missing checks or review findings.'))
+  return null
+}
+
 function DeliveryRow({ kind, item, repo, owner, actions, run, onReload, readOnly }) {
   const [approved, setApproved] = useState(null)
   const [viewing, setViewing] = useState(null)
@@ -77,12 +89,7 @@ function DeliveryRow({ kind, item, repo, owner, actions, run, onReload, readOnly
     blocked && item.delivery?.missing?.length
       ? h('div', { className: 'bt-eng-err' }, outstandingChecks(item.delivery))
       : null,
-    item.delivery?.moved
-      ? h('div', { className: 'bt-eng-err' }, t('Branch changed. Check the new commit before merging.'), ' ',
-          h('span', { className: 'bt-eng-mono', title: item.delivery.final }, shortSha(item.delivery.final)))
-      : blocked
-        ? h('div', { className: 'bt-note' }, t('Ask Chief about the missing checks or review findings.'))
-        : null,
+    deliveryNotice(item.delivery),
     item.branch || sha || item.merge?.mergeCommit
       ? h('div', { className: 'bt-eng-meta' },
           item.branch ? h('span', { className: 'bt-eng-mono' }, item.branch) : null,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -87,6 +87,33 @@ test('concurrent Main requests reserve a Ticket once and keep batch state privat
   const claimed = JSON.parse(attempts.find(result => result.status === 'fulfilled').value).id
   await assert.rejects(call({ action: 'status', id: claimed }, 'other-chat'), /another Main Bot/)
   await assert.rejects(call({ action: 'status', id: claimed }, 'worker'), /Only a Main Bot/)
+})
+
+test('an offline batch preserves a pending integration until the original checkout returns', async t => {
+  const { home, repo, git, call } = await openProject(t)
+  const id = 'paused'
+  await call({ action: 'status', id })
+  const branch = 'engineering/spec-paused'
+  const directory = join(home, 'engineering', '.specs', id)
+  const path = join(directory, 'state.json')
+  const commit = git('rev-parse', 'HEAD')
+  git('branch', branch, commit)
+  const pending = { id: 'alpha', attempt: 1, candidate: commit, commit }
+  await mkdir(directory, { recursive: true })
+  await writeFile(path, JSON.stringify({ id, owner: 'main', project: { repo }, base: { repo, commit }, branch,
+    status: 'running', stage: 'integration', tickets: [a], integrated: {}, failures: {}, pending }))
+  const moved = join(home, 'moved')
+  await rename(repo, moved)
+  const status = async () => JSON.parse(await call({ action: 'status', id }))
+  const interrupted = await status()
+  assert.equal(interrupted.status, 'interrupted')
+  assert.equal(interrupted.delivery.unavailable, true)
+  const read = async () => JSON.parse(await readFile(path, 'utf8'))
+  assert.deepEqual((await read()).pending, pending)
+  await rename(moved, repo)
+  await status()
+  assert.equal((await read()).pending, undefined)
+  assert.deepEqual((await read()).integrated.alpha, pending)
 })
 
 test('a recorded final rework verdict blocks the same integration commit across restart and resume', async t => {

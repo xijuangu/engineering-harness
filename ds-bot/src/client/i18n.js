@@ -1693,6 +1693,7 @@ const ZH = {
   "Commit": "提交",
   "Ready to merge": "可合入",
   "Needs attention": "需要处理",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "无法核对项目分支。请恢复原 Git 目录后刷新。",
   "Branch changed. Check the new commit before merging.": "分支已更新，合入前请核对新提交。",
   "Ask Chief about the missing checks or review findings.": "可询问 Chief 还缺哪些检查、评审发现了什么。",
   "Could not load the project. Refresh to try again.": "无法加载项目，请刷新后重试。",

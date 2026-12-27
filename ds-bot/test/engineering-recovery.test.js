@@ -699,6 +699,53 @@ for (const sameBranch of [false, true]) {
   })
 }
 
+for (const merged of [true, false]) {
+  test('offline project keeps ' + (merged ? 'merged receipts replayable' : 'unmerged evidence visible without a merge action'), async t => {
+    const f = await harness(t, async ({ title, cwd }) => {
+      if (title.endsWith('Implementer')) await writeFile(join(cwd, title.split(' ')[0] + '.mjs'), 'export const n = 1\n')
+      return { text: 'Checked', commandResults: [{ command: 'node --test', output: 'ok' }] }
+    })
+    const { repo } = f
+    const verify = []
+    const clone = join(f.home, 'clone')
+    git(repo, 'clone', '-q', '--no-local', repo, clone)
+    for (const kind of ['ticket', 'batch']) {
+      const id = kind + '-test'
+      const send = kind === 'batch' ? f.spec : async args => JSON.parse(await f.call(args))
+      const work = kind === 'batch' ? { tickets: [{ id: 'module', ticket: 'Add module' }] } : { ticket: 'Update' }
+      const read = () => send({ action: 'status', id })
+      const settled = Promise.withResolvers()
+      f.runtime.deliver = async () => settled.resolve()
+      await send({ action: 'start', id, spec: 'Finish', review: false, ...work })
+      await settled.promise
+      const receipt = await read()
+      assert.equal(receipt.status, 'delivered', receipt.error)
+      const expectedCommit = receipt.commit ?? receipt.candidate
+      const approve = { action: 'merge', id, repo, confirm: true, expectedCommit }
+      const original = merged && (await send(approve)).merge
+      verify.push(async () => {
+        const stored = await read()
+        assert.equal(stored.delivery.state, merged ? 'merged' : 'blocked')
+        assert.equal((await f.runtime.engineering.diff({ owner: 'main', kind, id, repo })).sha, expectedCommit)
+        if (merged) assert.deepEqual((await send(approve)).merge, original)
+        else {
+          assert.equal(stored.delivery.unavailable, true)
+          await assert.rejects(send({ ...approve, acceptEvidenceFor: expectedCommit }), /project|checkout/i)
+        }
+      })
+    }
+    await rename(repo, join(f.home, 'original'))
+    await symlink(clone, repo, 'junction')
+    await f.restart()
+    for (const check of verify) await check()
+    const overview = JSON.parse(await f.call({ action: 'overview' }))
+    assert.equal(overview.repo, repo)
+    assert.equal(overview.tickets.find(item => item.id === 'ticket-test').delivery.state, merged ? 'merged' : 'blocked')
+    assert.equal(overview.batches[0].delivery.state, merged ? 'merged' : 'blocked')
+    assert.equal(git(clone, 'rev-parse', 'HEAD'), f.base)
+  })
+}
+
 test('a registered path redirected to another registered project never silently selects the clone', async t => {
   const f = await harness(t, async () => { throw new Error('no dispatch expected') })
   const { repo } = f

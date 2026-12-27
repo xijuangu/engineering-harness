@@ -1744,6 +1744,7 @@ export const FR = {
   "Commit": "Commit",
   "Ready to merge": "Prêt à fusionner",
   "Needs attention": "À vérifier",
+  "Cannot check the project branch. Restore the original Git folder and refresh.": "Impossible de vérifier la branche du projet. Restaurez le dossier Git d’origine et actualisez la vue.",
   "Branch changed. Check the new commit before merging.": "La branche a changé. Vérifiez le nouveau commit avant de fusionner.",
   "Ask Chief about the missing checks or review findings.": "Demandez à Chief les vérifications manquantes ou les résultats de la revue.",
   "Could not load the project. Refresh to try again.": "Impossible de charger le projet. Actualisez la vue pour réessayer.",
