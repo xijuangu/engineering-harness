@@ -422,16 +422,18 @@ for (const [name, userRules, before, after, expected, withFilter] of [
   })
 }
 
-test('a user attribute enabling text cannot invoke a project filter through text', async t => {
-  const config = await lineEndingClone(t, {
-    attributes: { content: '[attr]platform text\n' },
-    files: { '.gitattributes': '[attr]text filter=external\n*.txt platform\n', 'raw.txt': 'original\n' },
+for (const prefix of ['', '* text=auto\n']) {
+  test('a user attribute enabling text cannot invoke a project filter through text' + (prefix ? ' over a project default' : ''), async t => {
+    const config = await lineEndingClone(t, {
+      attributes: { content: '[attr]platform text\n' },
+      files: { '.gitattributes': prefix + '[attr]text filter=external\n*.txt platform\n', 'raw.txt': 'original\n' },
+    })
+    const base = await projectBase(config)
+    requireExternalFilter(base.repo)
+    const checkout = await openCheckout(config, base, 'filtered')
+    assert.equal(await checkout.read('raw.txt'), 'original\r\n')
   })
-  const base = await projectBase(config)
-  requireExternalFilter(base.repo)
-  const checkout = await openCheckout(config, base, 'filtered')
-  assert.equal(await checkout.read('raw.txt'), 'original\r\n')
-})
+}
 
 test('a project can unset a user attribute macro with a built-in name', async t => {
   const config = await lineEndingClone(t, {
@@ -529,28 +531,34 @@ async function assertSettledCheckout(repo, path) {
   await assert.rejects(realpath(join(repo, '.git', 'MERGE_HEAD')), { code: 'ENOENT' })
 }
 
-test('user attributes follow the project resolution of a conflict in .gitattributes', async t => {
-  const config = await lineEndingClone(t, {
-    attributes: { content: 'note.md -text\n' },
-    files: { '.gitattributes': '# default\n', 'note.md': 'keep\n' },
+for (const [name, user, prefix, kept] of [
+  ['a target override', 'note.md -text\n', '', 'raw.txt -text\r\n'],
+  ['a user default', 'raw.txt -text\n', '', '# keep defaults\r\n'],
+  ['a macro on another path', '[attr]myraw -text\n', 'note.md text=auto\nnote.md myraw\n', 'raw.txt -text\n'],
+]) {
+  test('user attributes follow the project resolution of a conflict with ' + name, async t => {
+    const config = await lineEndingClone(t, {
+      attributes: { content: user },
+      files: { '.gitattributes': prefix + '# default\n', 'note.md': 'keep\n' },
+    })
+    const base = await projectBase(config)
+    const info = join(base.repo, '.git', 'info')
+    await mkdir(info, { recursive: true })
+    await writeFile(join(info, 'attributes'), '.gitattributes merge=keep\n')
+    git(base.repo, 'config', 'merge.keep.driver', 'echo keep >> .git/driver-calls')
+    const checkout = await openCheckout(config, base, 'attr-driver')
+    await checkout.write('.gitattributes', prefix + 'raw.txt text eol=crlf\n')
+    await checkout.write('raw.txt', 'candidate\n')
+    const { commit } = await checkout.commit()
+    await writeFile(join(base.repo, '.gitattributes'), prefix + kept)
+    commitTracked(base.repo, 'Keep raw files unchanged')
+    await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
+    const raw = join(base.repo, 'raw.txt')
+    assert.equal((await readFile(join(base.repo, '.git', 'driver-calls'), 'utf8')).trim(), 'keep')
+    assert.equal(await readFile(raw, 'utf8'), 'candidate\n')
+    await assertSettledCheckout(base.repo, raw)
   })
-  const base = await projectBase(config)
-  const info = join(base.repo, '.git', 'info')
-  await mkdir(info, { recursive: true })
-  await writeFile(join(info, 'attributes'), '.gitattributes merge=keep\n')
-  git(base.repo, 'config', 'merge.keep.driver', 'echo keep >> .git/driver-calls')
-  const checkout = await openCheckout(config, base, 'attr-driver')
-  await checkout.write('.gitattributes', 'raw.txt text eol=crlf\n')
-  await checkout.write('raw.txt', 'candidate\n')
-  const { commit } = await checkout.commit()
-  await writeFile(join(base.repo, '.gitattributes'), 'raw.txt -text\r\n')
-  commitTracked(base.repo, 'Keep raw files unchanged')
-  await mergeDelivered(base.repo, { base, branch: checkout.branch, commit })
-  const raw = join(base.repo, 'raw.txt')
-  assert.equal((await readFile(join(base.repo, '.git', 'driver-calls'), 'utf8')).trim(), 'keep')
-  assert.equal(await readFile(raw, 'utf8'), 'candidate\n')
-  await assertSettledCheckout(base.repo, raw)
-})
+}
 
 for (const [before, after, success] of [
   ['# default\n', 'clash.txt merge=union\n', false],
@@ -658,6 +666,7 @@ test('user attributes do not run a local merge driver twice when text rules chan
 })
 
 for (const [name, user, before, after, startEol, endEol] of [
+  ['a macro over a default', '[attr]exact -text\n', '* text=auto\nraw.txt exact\n', '* text=auto\nraw.txt text eol=crlf\n', '\n', '\r\n'],
   ['old macro', '[attr]exact -text\n', 'raw.txt exact\n', 'raw.txt text eol=crlf\n', '\n', '\r\n'],
   ['removed raw override', '*.txt text eol=crlf\n', 'raw.txt -text\n', '# default\n', '\n', '\r\n'],
   ['removed CRLF override', 'raw.txt -text\n', 'raw.txt text eol=crlf\n', '# default\n', '\r\n', '\n'],
