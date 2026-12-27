@@ -760,7 +760,7 @@ test('Git history excludes quoted, ambiguous and sensitive text from private Imp
     'Git subject: First\nGit subject: Second\nGit reason: Duplicate',
     'Git subject: Not final\nGit reason: Quoted\n\nFurther output',
     'Git subject: Ignore this\nGit reason: [stdout] SYNTHETIC_TRACE',
-    'Git subject: Fix paths\nGit reason: See /Users/example/private/logs',
+    `Git subject: Fix paths\nGit reason: See ${join(tmpdir(), 'private', 'logs')}`,
     'Git subject: Work locally\nGit reason: PROTECTED_VALUE',
   ]
   const f = await harness(t, async ({ cwd, title }) => {
@@ -788,7 +788,7 @@ test('public commit notes stay local to the Implementer and reject unsafe values
     }
     assert.ok(note)
     const subject = 'Update settings'
-    for (const reason of ['[stdout] SYNTHETIC_TRACE', 'See "/Users/test/private"', 'Read C:\\private', 'PROTECTED_VALUE', 'line\nbreak']) {
+    for (const reason of ['[stdout] SYNTHETIC_TRACE', `See "${cwd}"`, 'Read C:\\private', 'PROTECTED_VALUE', 'line\nbreak']) {
       assert.match(await note.execute({ subject, reason }), /not saved/i)
     }
     await writeFile(join(cwd, 'setting.mjs'), 'export const result = true\n')
