@@ -916,42 +916,80 @@ test('large changes and base standards stay readable without injecting the whole
   assert.match(diff.diff, /Last changed line\./)
 })
 
-test('a Ticket keeps tracking its own delivery branch after adopting a later tip', async t => {
+for (const provenance of ['delivered', 'branch', 'worktree', 'inferred']) {
+  const initial = provenance === 'delivered' ? 'delivered' : 'rework'
+  test(`a Ticket keeps tracking its own delivery branch after adopting a later tip (${provenance})`, async t => {
+    let review = 0
+    const host = await harness(t, async ({ title, cwd }) => {
+      if (title.endsWith('Implementer')) await writeFile(join(cwd, 'value.mjs'), 'export const n = 1\n')
+      if (title.endsWith('standards Reviewer') && ++review === 1 && initial === 'rework') {
+        return JSON.stringify({ verdict: 'rework', findings: ['The original version needs a fix.'] })
+      }
+      if (title.endsWith('Reviewer')) return pass
+      return { text: 'Verified', commandResults: [{ command: 'node --test', output: 'ok' }] }
+    })
+    const id = 'follow-tip'
+    const call = async args => JSON.parse(await host.call({ id, ...args }))
+    await call({ action: 'start', spec: 'Change', ticket: 'Update value' })
+    const first = await host.settle(id, 1)
+    assert.equal(first.status, initial)
+    let previous = first
+    for (const number of [2, 3]) {
+      await writeFile(join(first.worktree, 'value.mjs'), `export const n = ${number}\n`)
+      git(first.worktree, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qam', 'Update value')
+      const commit = git(first.worktree, 'rev-parse', 'HEAD')
+      const current = await call({ action: 'status' })
+      assert.equal(current.delivery.state, 'blocked')
+      assert.equal(current.delivery.final, commit)
+      const overview = JSON.parse(await host.call({ action: 'overview' }))
+      assert.deepEqual(overview.tickets[0].delivery, current.delivery)
+      assert.equal(overview.tickets[0].branch, first.branch)
+      await assert.rejects(call({ action: 'merge', repo: host.repo, confirm: true, expectedCommit: previous.candidate,
+        acceptEvidenceFor: previous.candidate }), /branch moved/)
+      assert.equal(git(host.repo, 'rev-parse', 'HEAD'), host.base)
+      const source = {}
+      if (number === 2 && provenance === 'branch') source.sourceBranch = first.branch
+      if (number === 2 && provenance === 'worktree') source.sourceWorktree = first.worktree
+      await call({ action: 'adopt', commit, confirm: true, ...source })
+      const next = await host.settle(id, number)
+      assert.equal(next.status, 'delivered', next.error)
+      assert.equal((await call({ action: 'status' })).branch, first.branch)
+      assert.equal(next.verificationCommit, commit)
+      assert.notEqual(previous.sessions.standards, next.sessions.standards)
+      assert.notEqual(previous.sessions.spec, next.sessions.spec)
+      previous = next
+    }
+    const merged = await call({ action: 'merge', repo: host.repo, confirm: true, expectedCommit: previous.candidate })
+    assert.equal(merged.merge.merged, previous.candidate)
+    assert.equal(merged.history.length, 3)
+  })
+}
+
+test('an independently finished rework follows its chosen commit, not the rejected Ticket branch', async t => {
+  let review = 0
   const host = await harness(t, async ({ title, cwd }) => {
-    if (title.endsWith('Implementer')) await writeFile(join(cwd, 'value.mjs'), 'export const n = 1\n')
+    if (title.endsWith('Implementer')) await writeFile(join(cwd, 'n.mjs'), 'export const n = 1\n')
+    if (title.endsWith('standards Reviewer') && ++review === 1) {
+      return JSON.stringify({ verdict: 'rework', findings: ['Incorrect n.'] })
+    }
     if (title.endsWith('Reviewer')) return pass
     return { text: 'Verified', commandResults: [{ command: 'node --test', output: 'ok' }] }
   })
-  const id = 'follow-tip'
-  const call = async args => JSON.parse(await host.call({ id, ...args }))
-  await call({ action: 'start', spec: 'Change', ticket: 'Update value' })
+  const id = 'outside-fix'
+  await host.call({ action: 'start', id, spec: 'Update n', ticket: 'Fix n' })
   const first = await host.settle(id, 1)
-  let previous = first
-  for (const number of [2, 3]) {
-    await writeFile(join(first.worktree, 'value.mjs'), `export const n = ${number}\n`)
-    git(first.worktree, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qam', 'Update value')
-    const commit = git(first.worktree, 'rev-parse', 'HEAD')
-    const current = await call({ action: 'status' })
-    assert.equal(current.delivery.state, 'blocked')
-    assert.equal(current.delivery.final, commit)
-    const overview = JSON.parse(await host.call({ action: 'overview' }))
-    assert.deepEqual(overview.tickets[0].delivery, current.delivery)
-    assert.equal(overview.tickets[0].branch, first.branch)
-    await assert.rejects(call({ action: 'merge', repo: host.repo, confirm: true, expectedCommit: previous.candidate,
-      acceptEvidenceFor: previous.candidate }), /branch moved/)
-    assert.equal(git(host.repo, 'rev-parse', 'HEAD'), host.base)
-    await call({ action: 'adopt', commit, confirm: true })
-    const next = await host.settle(id, number)
-    assert.equal(next.status, 'delivered', next.error)
-    assert.equal(next.adopt.branch, first.branch)
-    assert.equal(next.verificationCommit, commit)
-    assert.notEqual(previous.sessions.standards, next.sessions.standards)
-    assert.notEqual(previous.sessions.spec, next.sessions.spec)
-    previous = next
-  }
-  const merged = await call({ action: 'merge', repo: host.repo, confirm: true, expectedCommit: previous.candidate })
-  assert.equal(merged.merge.merged, previous.candidate)
-  assert.equal(merged.history.length, 3)
+  assert.equal(first.status, 'rework')
+  git(host.repo, 'switch', '-qc', 'outside')
+  await writeFile(join(host.repo, 'n.mjs'), 'export const n = 2\n')
+  git(host.repo, 'add', 'n.mjs')
+  git(host.repo, '-c', 'user.name=Test', '-c', 'user.email=t@local.invalid', 'commit', '-qm', 'Correct n')
+  const commit = git(host.repo, 'rev-parse', 'HEAD')
+  git(host.repo, 'switch', '-q', host.targetBranch)
+  await host.call({ action: 'adopt', id, sourceBranch: 'outside', commit, confirm: true })
+  assert.equal((await host.settle(id, 2)).status, 'delivered')
+  const status = JSON.parse(await host.call({ action: 'status', id }))
+  assert.equal(status.delivery.state, 'ready')
+  assert.equal(status.delivery.final, commit)
 })
 
 test('a failed adoption cannot release the original branch when retrying from its worktree', async t => {

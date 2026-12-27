@@ -363,7 +363,14 @@ export function install(rt) {
     // A retry after failed verification can name just the worktree. Follow the
     // last implementation through the whole series of detached verifications.
     const origin = ticket.attempts.findLast(run => !run.adopt)
-    return origin?.status === 'delivered' ? origin.branch : undefined
+    if (origin?.status === 'delivered') return origin.branch
+    if (origin?.status !== 'rework' || !origin.branch) return
+    // A contributor can fix a rejected version either in place or on an
+    // independent branch. Explicit provenance takes precedence over aliases.
+    const source = attempt.adopt
+    if (source.branch) return source.branch === origin.branch ? origin.branch : undefined
+    if (source.worktree) return source.worktree === origin.worktree ? origin.branch : undefined
+    return source.branches?.includes(origin.branch) ? origin.branch : undefined
   }
 
   // A stored merge is the delivery record: a branch that moves later cannot
